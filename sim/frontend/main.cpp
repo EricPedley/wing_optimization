@@ -6,6 +6,8 @@
 #include <cstring>
 #include <string>
 #include <filesystem>
+#include <algorithm>
+#include <vector>
 #include <cmath>
 #include <raylib.h>
 #include <raymath.h>
@@ -107,6 +109,31 @@ static void toggleWindowedFullscreen() {
   }
 }
 
+// -- wing selector -----------------------------------------------------------
+// The wing the sim starts with (--wing), then every sim/wings/*.json: design
+// variants of the same airframe (see sim/wing_variants.py).  A variant's
+// optional "label" names it on the HUD.
+
+struct WingChoice { std::string label, path; };
+
+static std::string wingLabel(const std::string& path, const char* fallback) {
+  auto j = json::parseFile(path);
+  return j.has("label") ? j.get("label").asString() : std::string(fallback);
+}
+
+static std::vector<WingChoice> findWings(const std::string& first, const std::string& dir) {
+  std::vector<WingChoice> w{{wingLabel(first, "as built"), first}};
+  std::vector<std::string> more;
+  std::error_code ec;
+  for (const auto& e : std::filesystem::directory_iterator(dir, ec))
+    if (e.path().extension() == ".json") more.push_back(e.path().string());
+  std::sort(more.begin(), more.end());
+  for (const auto& m : more)
+    if (!std::filesystem::equivalent(m, first, ec))
+      w.push_back({wingLabel(m, std::filesystem::path(m).stem().c_str()), m});
+  return w;
+}
+
 // -- main --------------------------------------------------------------------
 
 int main(int argc, char** argv) {
@@ -183,9 +210,12 @@ int main(int argc, char** argv) {
     memcpy(si.eepromName, eeprom.c_str(), std::min(eeprom.size(), (size_t)511));
   }
   WingGeom wg = loadWingGeom(wingPath);
+  const std::vector<WingChoice> wings = findWings(wingPath, "../wings");
+  size_t wingIdx = 0;
   // before simitl_init: the FC reads the blackbox path when it arms
   FlightLog flog;
   if (!logDir.empty()) flog.init(logDir);
+  flog.wing = wings[wingIdx].label;
   simitl_init(si);
 
   StateInput in{};
@@ -261,6 +291,7 @@ int main(int argc, char** argv) {
 
   bool crashed = false;
   bool showHelp = true;
+  float wingMsgTimer = 0.0f;   // "disarm to switch wings" notice
 
   // Launch hold: after a (re)launch the aircraft stays at the preset pose,
   // as if held in the hand, until Betaflight is armed and driving the motors
@@ -300,6 +331,26 @@ int main(int argc, char** argv) {
     if (IsKeyPressed(KEY_THREE)) { preset = P_CRUISE; launch(); }
     if (IsKeyPressed(KEY_R))     launch();
     if (IsKeyPressed(KEY_H))     showHelp = !showHelp;
+    // next wing model: swaps the airframe physics in place (Betaflight keeps
+    // running on the same config) and relaunches.  Disarmed only, so a
+    // flight log is always one wing.
+    if (IsKeyPressed(KEY_M) && wings.size() > 1) {
+      if (simitl_get_state().armed) {
+        wingMsgTimer = 2.0f;
+      } else {
+        wingIdx = (wingIdx + 1) % wings.size();
+        StateInit next = si;
+        loadWingConfigInto(wings[wingIdx].path, next);
+        memcpy(next.eepromName, si.eepromName, sizeof(si.eepromName));   // the runtime copy
+        si = next;
+        simitl_reinit_physics(si);
+        wg = loadWingGeom(wings[wingIdx].path);
+        flog.wing = wings[wingIdx].label;
+        printf("wing: %s (%s)\n", wings[wingIdx].label.c_str(), wings[wingIdx].path.c_str());
+        launch();
+      }
+    }
+    wingMsgTimer = fmaxf(0.0f, wingMsgTimer - dt);
     if (IsKeyPressed(KEY_F11))   toggleWindowedFullscreen();
     if (IsKeyPressed(KEY_EQUAL) || IsKeyPressed(KEY_KP_ADD))      loscam.zoomIn();
     if (IsKeyPressed(KEY_MINUS) || IsKeyPressed(KEY_KP_SUBTRACT)) loscam.zoomOut();
@@ -424,9 +475,12 @@ int main(int argc, char** argv) {
     }
 
     DrawFPS(10, 10);
-    DrawText(TextFormat("preset: %s   (1=hand 2=hover 3=cruise, R reset)",
-                        presetName[preset]),
+    DrawText(TextFormat("preset: %s   (1=hand 2=hover 3=cruise, R reset)   wing: %s%s",
+                        presetName[preset], wings[wingIdx].label.c_str(),
+                        wings.size() > 1 ? "  (M to switch)" : ""),
              10, 34, 16, WHITE);
+    if (wingMsgTimer > 0.0f)
+      DrawText("disarm to switch wings", 320, 240, 24, ORANGE);
     DrawText(TextFormat("armed:%d  batt:%.2fV  alt:%.1f  spd:%.1f m/s",
                         (int)out.armed, out.batteryVoltage,
                         in.position.y,
@@ -452,7 +506,7 @@ int main(int argc, char** argv) {
                320, 200, 26, YELLOW);
     if (showHelp) {
       int y = GetScreenHeight() - 90;
-      DrawText("keys: 1/2/3 launch presets  R reset  H help  +/- zoom  F11 window", 10, y,
+      DrawText("keys: 1/2/3 launch presets  R reset  M wing  H help  +/- zoom  F11 window", 10, y,
                14, WHITE); y += 18;
       DrawText(joy ? "joystick active"
                    : "keyboard: arrows pitch/roll, W/S thr, A/D yaw, SPACE ch5 switch",

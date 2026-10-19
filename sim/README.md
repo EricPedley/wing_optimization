@@ -64,6 +64,14 @@ cd sim/frontend
   with the preset's launch velocity. The camera re-aims on every launch.
 - The sim flies on a copy (`frontend/wing_runtime.bin`), so `wing.bin` only
   changes when `load_cli.py` rebuilds it.
+- Wing models: `M` (while disarmed) cycles between the starting wing and every
+  `sim/wings/*.json`; the HUD names the one flying and each flight log's
+  `truth.bin` header records it. The variants are the built wing with design
+  changes applied (`uv run python -m sim.wing_variants` regenerates them from
+  `as_built.json`): `redesign` has the levers the lateral-constrained
+  optimizer chose (-10 deg washout, 40% chord elevons, tip camber +0.02). They
+  keep the built airframe's mass, CG and CAD, so the drawn wing does not show
+  the twist or the larger elevons.
 
 - Site: Black Mountain Ranch Park, pilot at the photo-sphere spot
   (32.99064, -117.12827), launching toward 308.8 deg true. `terrain.py`

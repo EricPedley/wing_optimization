@@ -1,0 +1,131 @@
+{
+  "vehicleType": 1,
+  "mass": 0.08,
+  "cgX": 0.08462096475760679,
+  "inertia": {
+    "xx": 0.00038979444975325965,
+    "yy": 6.75816843231571e-05,
+    "zz": 0.00045737613407641675,
+    "xy": 0.0,
+    "xz": 0.0,
+    "yz": 0.0
+  },
+  "span": 0.32658601183280617,
+  "rootChord": 0.1539263439226385,
+  "tipChord": 0.07994468345694287,
+  "rootHalfWidth": 0.005,
+  "leSweepDeg": 40.944140833462015,
+  "quarterChordSweepDeg": 36.04511714383376,
+  "hingeSweepDeg": 21.20379999999999,
+  "thicknessRatioRoot": 0.10439633604389978,
+  "thicknessRatioTip": 0.11982921463799728,
+  "camber": {
+    "a1Root": 0.10537981454543004,
+    "a2Root": 0.13649307031875477,
+    "a1Tip": 0.12537981454543004,
+    "a2Tip": 0.15649307031875476
+  },
+  "xHinge": 0.6,
+  "elevonInboardY": 0.008994017856574898,
+  "elevonOutboardY": 0.14162154657321846,
+  "elevonMaxDeg": 18.28730014139533,
+  "hinge": {
+    "pointR": {
+      "x": -0.03666152485855939,
+      "y": 0.021708208254532336,
+      "z": -0.0012793405912816525
+    },
+    "axisR": {
+      "x": -0.3616864033428107,
+      "y": 0.9322998153152996,
+      "z": 0.0
+    },
+    "pointL": {
+      "x": -0.03666152485855939,
+      "y": -0.021708208254532336,
+      "z": -0.0012793405912816525
+    },
+    "axisL": {
+      "x": 0.3616864033428107,
+      "y": 0.9322998153152996,
+      "z": -0.0
+    }
+  },
+  "motorY": 0.06,
+  "motorXAft": 0.029459371356088292,
+  "motorZ": -0.003,
+  "motorSpinDir": {
+    "right": 1,
+    "left": -1
+  },
+  "motorIndex": {
+    "right": 1,
+    "left": 0
+  },
+  "thrustScale": 1.0,
+  "propDiameter": 0.051,
+  "propStoppedCd": 0.15,
+  "aero": {
+    "clMaxBase": 0.8,
+    "clMaxCamberGain": 8.0,
+    "clMaxTcGain": 1.5,
+    "clMaxTcRef": 0.085,
+    "clMaxReGain": 0.12,
+    "clMaxReRef": 40000.0,
+    "clMaxCeiling": 1.35,
+    "flapEffectiveness": 0.65,
+    "flapStallDeg": 15.0,
+    "flapSaturationDeg": 30.0,
+    "slipstreamDevelopment": 0.5,
+    "slipstreamWidthFactor": 1.0,
+    "cd0": 0.02,
+    "cdInduced": 0.0,
+    "cdmaxViterna": 0.0,
+    "numStrips": 33,
+    "flapDragK": 0.9
+  },
+  "servo": {
+    "indexL": 0,
+    "indexR": 1,
+    "centerUs": 1500.0,
+    "degPerUs": 0.04063844475865629,
+    "signL": -1.0,
+    "signR": 1.0,
+    "tauSec": 0.02,
+    "rateDps": 600.0,
+    "minUs": 500.0,
+    "maxUs": 2500.0
+  },
+  "fcYawDeg": 180.0,
+  "motor": {
+    "kv": 21000.0,
+    "r": 0.07,
+    "i0": 0.845,
+    "rth": 35.0,
+    "cth": 2.5,
+    "maxT": 180.0
+  },
+  "propeller": {
+    "bladeCount": 3,
+    "maxRpm": 30000.0,
+    "aFactor": 5.2746e-10,
+    "torqueFactor": 0.0065823,
+    "inertia": 1.154e-07,
+    "thrustFactor": {
+      "x": 0.0,
+      "y": -0.009626,
+      "z": 0.4747
+    }
+  },
+  "battery": {
+    "maxVoltageSag": 0.35,
+    "cellCount": 1,
+    "capacityCharged": 480.0,
+    "capacity": 480.0
+  },
+  "ambientTemp": 25.0,
+  "eepromName": "wing.bin",
+  "label": "redesign: -10 deg washout, 40% elevons, tip camber +0.02",
+  "twistTipDeg": -10.0,
+  "twistExponent": 1.0
+}

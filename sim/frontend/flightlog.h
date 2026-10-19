@@ -28,6 +28,7 @@ struct FlightLog {
   std::string root;           // sim/logs
   std::string next;           // folder the FC's next log goes to
   std::string current;        // folder of the flight in progress
+  std::string wing;           // which wing model is flying (front end's label)
   FILE* truth = nullptr;
   uint64_t fcUs0 = 0;
   bool wasArmed = false;
@@ -153,7 +154,8 @@ struct FlightLog {
     for (size_t i = 0; i < c.size(); i++)
       hdr += std::string(i ? ", \"" : "\"") + c[i] + "\"";
     hdr += "], \"fc_us0\": " + std::to_string(fcUs0)
-         + ", \"wall_start\": " + std::to_string((long long)now) + "}\n";
+         + ", \"wall_start\": " + std::to_string((long long)now)
+         + ", \"wing\": \"" + wing + "\"}\n";
     fputs(hdr.c_str(), truth);
   }
 

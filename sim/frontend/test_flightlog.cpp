@@ -19,11 +19,13 @@ using namespace SimITL;
 
 int main(int argc, char** argv) {
   std::string wingPath = "../as_built.json", eeprom = "../wing.bin", logDir = "../logs";
+  std::string switchTo;   // --switch: swap to this wing before arming, as the M key does
   for (int i = 1; i + 1 < argc; i += 2) {
     const std::string a = argv[i];
     if (a == "--logs") logDir = argv[i + 1];
     else if (a == "--eeprom") eeprom = argv[i + 1];
     else if (a == "--wing") wingPath = argv[i + 1];
+    else if (a == "--switch") switchTo = argv[i + 1];
   }
   StateInit si{};
   loadWingConfigInto(wingPath, si);
@@ -46,7 +48,17 @@ int main(int argc, char** argv) {
   in.position = {0.0f, 50.0f, 0.0f};
 
   bool wasArmed = false;
+  flog.wing = "start";
   for (float t = 0.0f; t < 18.0f; t += in.delta) {
+    if (!switchTo.empty() && t >= 3.0f && t < 3.0f + in.delta) {
+      StateInit next = si;
+      loadWingConfigInto(switchTo, next);
+      memcpy(next.eepromName, si.eepromName, sizeof(si.eepromName));
+      si = next;
+      simitl_reinit_physics(si);
+      simitl_command(CommandType::Repair);   // fresh pack, as the front end's launch()
+      flog.wing = switchTo;
+    }
     for (int i = 0; i < 8; i++) in.rcData[i] = 0.0f;
     in.rcData[2] = -1.0f;
     in.rcData[4] = (t >= 5.5f && t < 16.0f) ? 1.0f : -1.0f;      // arm, then disarm
