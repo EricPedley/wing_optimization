@@ -81,7 +81,8 @@
     "cd0": 0.02,
     "cdInduced": 0.0,
     "cdmaxViterna": 0.0,
-    "numStrips": 33
+    "numStrips": 33,
+    "flapDragK": 0.9
   },
   "servo": {
     "indexL": 0,

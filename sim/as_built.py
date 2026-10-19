@@ -199,7 +199,11 @@ def hinge_chord_fraction(cad, g, y_abs):
 def build():
     with open(OPTIMUM) as f:
         opt = json.load(f)
-    p = np.array(opt["x"], dtype=float)
+    # by name: a variable added to the optimizer since this design was saved
+    # (e.g. twist_tip_deg) takes its baseline value, which is what was built
+    saved = dict(zip(opt["design_vars"], opt["x"]))
+    p = np.array([saved.get(n, float(am.BASELINE[i]))
+                  for i, n in enumerate(am.DESIGN_VARS)], dtype=float)
     g = am.unpack(p)
     cad = load_cad()
 
@@ -310,6 +314,9 @@ def build():
             "slipstreamDevelopment": 0.5,
             "slipstreamWidthFactor": 1.0,
             "cd0": 0.02,
+            # elevon deflection drag, dCd = K cf/c sin^2(delta): plain flap
+            # with a gap, ~0.025 at 25% chord and 20 deg (assumed)
+            "flapDragK": 0.9,
             "cdInduced": 0.0,
             "cdmaxViterna": 0.0,
             "numStrips": 33,

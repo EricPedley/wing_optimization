@@ -109,8 +109,12 @@ BOUNDS = {
     # departure into a nose drop.  A little the other way is allowed so the
     # bound is not silently doing the choosing, but a tip more cambered than the
     # root is a bad idea and the box says so.
-    "tip_camber_da1": (-0.10, 0.02),
-    "tip_camber_da2": (-0.10, 0.02),
+    # Widened from -0.10 so aerodynamic twist can reach the 4-8 deg of
+    # washout a bell-shaped (proverse-yaw) load needs.  The tip's own camber
+    # is floored at zero by the tip_camber_floor constraint, so the extra
+    # room is decambering, not an upside-down tip.
+    "tip_camber_da1": (-0.30, 0.02),
+    "tip_camber_da2": (-0.30, 0.02),
     # --- Linkage, all in millimetres.  These feed linkage_model directly, which
     # works in mm; airfoil.linkage_coupling is where the two unit systems meet.
     #
@@ -140,6 +144,15 @@ BOUNDS = {
     # proud of the surface, so what limits it is how long a printed horn can be
     # before it flexes under the hinge load, not the section depth.
     "flap_y_mm": (5.0, 18.0),
+    # Geometric twist at the tip, degrees, washout negative.  The floor is
+    # about where a wing twisted further would carry negative lift at the tip
+    # in fast cruise; a little wash-in is allowed so the bound is not what
+    # chooses washout.
+    "twist_tip_deg": (-10.0, 2.0),
+    # Spanwise shape of the twist and of the camber blend, t^n: 1 is linear,
+    # 4 puts nearly all of it in the outer third.
+    "twist_exponent": (1.0, 4.0),
+    "camber_blend_exponent": (1.0, 4.0),
 }
 
 

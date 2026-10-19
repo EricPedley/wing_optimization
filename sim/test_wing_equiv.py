@@ -70,14 +70,14 @@ def make_grid():
     return np.array(rows)
 
 
-def run_cpp(grid, out_csv):
+def run_cpp(grid, out_csv, wing=AS_BUILT):
     import tempfile
     with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False) as f:
         np.savetxt(f.name, grid, delimiter=",",
                    header="u,v,w,p,q,r,dl,dr,Tl,Tr", comments="")
         grid_path = f.name
     r = subprocess.run(
-        [TOOL, "forces", "--wing", AS_BUILT, "--grid", grid_path,
+        [TOOL, "forces", "--wing", wing, "--grid", grid_path,
          "--out", out_csv],
         capture_output=True, text=True, timeout=120)
     if r.returncode != 0:
@@ -85,10 +85,10 @@ def run_cpp(grid, out_csv):
     return np.loadtxt(out_csv, delimiter=",", skiprows=1)
 
 
-def compare(grid):
-    p, strips = wing_model.load_as_built(AS_BUILT)
+def compare(grid, wing=AS_BUILT):
+    p, strips = wing_model.load_as_built(wing)
     out_csv = os.path.join(ROOT, "sim", "forces_cpp.csv")
-    data = run_cpp(grid, out_csv)
+    data = run_cpp(grid, out_csv, wing)
 
     errs_f, errs_m = [], []
     worst = (0.0, None)
@@ -108,9 +108,43 @@ def compare(grid):
     return np.array(errs_f), np.array(errs_m), worst, data
 
 
+def twisted_wing(tmp_path, twist_deg=-4.0, twist_exp=2.0, camber_exp=1.5):
+    """The as-built wing with geometric twist and nonlinear spanwise twist and
+    camber blends (none of which the real aircraft has)."""
+    import json
+    with open(AS_BUILT) as f:
+        doc = json.load(f)
+    doc["twistTipDeg"] = twist_deg
+    doc["twistExponent"] = twist_exp
+    doc["camberBlendExponent"] = camber_exp
+    path = tmp_path / "twisted.json"
+    path.write_text(json.dumps(doc))
+    return str(path)
+
+
+def test_cpp_python_equivalence_twisted(tmp_path):
+    check(compare(make_grid(), twisted_wing(tmp_path)))
+
+
+def test_twist_lowers_tip_incidence(tmp_path):
+    """Washout unloads the tips: same alpha, less lift, less tip-borne roll
+    from sideslip, and a nose-up pitch change (the tips are aft of the CG)."""
+    p0, s0 = wing_model.load_as_built(AS_BUILT)
+    p1, s1 = wing_model.load_as_built(twisted_wing(tmp_path))
+    a = np.radians(5.0)
+    v = 12.0 * np.array([np.cos(a), 0.0, np.sin(a)])
+    F0, M0 = wing_model.forces_moments(p0, s0, v, np.zeros(3), 0, 0, (0, 0))
+    F1, M1 = wing_model.forces_moments(p1, s1, v, np.zeros(3), 0, 0, (0, 0))
+    assert -F1[2] < -F0[2], "washout should cut lift at a given alpha"
+    assert M1[1] > M0[1], "unloading the aft tips should pitch the nose up"
+
+
 def test_cpp_python_equivalence():
-    grid = make_grid()
-    errs_f, errs_m, worst, _ = compare(grid)
+    check(compare(make_grid()))
+
+
+def check(result):
+    errs_f, errs_m, worst, _ = result
 
     f_tol = 1e-5   # N - implementations should be numerically identical
     m_tol = 1e-6   # N.m - f_tol at the ~0.1 m moment arms of this airframe

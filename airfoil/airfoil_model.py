@@ -35,11 +35,12 @@ pitching moment positive nose-up.
 """
 
 import functools
+import sys
 
 import jax
 import jax.numpy as jnp
 
-from airfoil import linkage_coupling
+from airfoil import lateral, linkage_coupling
 
 jax.config.update("jax_enable_x64", True)
 
@@ -1607,7 +1608,16 @@ DESIGN_VARS = ["span",
                # length is solved for rather than chosen, because it is what sets
                # the throw symmetric about zero -- see linkage_model._solve_rod_length.
                "servo_height", "servo_rod_dy", "servo_travel_mm",
-               "flap_x_mm", "flap_y_mm"]
+               "flap_x_mm", "flap_y_mm",
+               # Geometric twist at the tip, degrees, linear from the root;
+               # washout is negative.  Seen only by the strip aerodynamics in
+               # airfoil.lateral, which also prices it here (stall speed and
+               # trim).  Last, so older design vectors keep their indices.
+               "twist_tip_deg",
+               # Spanwise shape of that twist and of the root->tip camber
+               # blend: weight t^n over the taper, 1 = linear, larger puts it
+               # outboard (towards a bell-shaped load).  Strip model only.
+               "twist_exponent", "camber_blend_exponent"]
 
 
 def unpack(p):
@@ -1671,6 +1681,9 @@ def unpack(p):
         "servo_travel_mm": v["servo_travel_mm"],
         "flap_x_mm": v["flap_x_mm"],
         "flap_y_mm": v["flap_y_mm"],
+        "twist_tip_deg": v["twist_tip_deg"],
+        "twist_exponent": v["twist_exponent"],
+        "camber_blend_exponent": v["camber_blend_exponent"],
     }
 
 
@@ -2143,6 +2156,11 @@ MAX_TRIM_DEFLECTION = 5.0
 # nothing and washout costs Cl_max.
 MIN_WASHOUT = 0.005
 
+# Lateral departure constraints from the strip aerodynamics (airfoil.lateral).
+# False restores the old problem -- camber-washout floor, no sideslip, twist
+# invisible -- so the two optima can be compared.
+LATERAL_CONSTRAINTS = True
+
 # Reynolds number below which the section data underpinning this model stops
 # meaning much.  Not a hard physical limit, but a statement that the model
 # should not be trusted to rank designs past it.
@@ -2250,13 +2268,39 @@ def _excess(value, ceiling):
     return jnp.maximum(0.0, value - ceiling) / jnp.maximum(jnp.abs(ceiling), 1e-9)
 
 
-def constraints(p, cl_max=None, deflection_deg=None):
-    """Each constraint's fractional shortfall.  All zero means feasible."""
+def constraints(p, cl_max=None, deflection_deg=None, _r=None, _lat=None):
+    """Each constraint's fractional shortfall.  All zero means feasible.
+
+    ``_r`` and ``_lat`` let cost() pass in the evaluation it already has, so
+    the (large) model is traced once per cost rather than twice."""
     g = unpack(p)
-    r = evaluate(p, cl_max=cl_max, deflection_deg=deflection_deg)
+    r = evaluate(p, cl_max=cl_max, deflection_deg=deflection_deg) if _r is None else _r
     cruise = r["authority"]["cruise"]
+    if LATERAL_CONSTRAINTS:
+        lat = lateral_evaluate(p, r) if _lat is None else _lat
+        lateral_terms = {
+            # Lateral departure: where the stall starts, whether the outboard
+            # elevons outlive it, and whether they can hold a wing up in
+            # gust-level sideslip at the edge of stall.  See airfoil.lateral.
+            **lateral.constraints(_this_module(), lat),
+            # The tip's own section is not allowed negative camber: washout
+            # by decambering is fine, an upside-down tip that carries negative
+            # lift (which the optimizer found as a loophole) is not.  Per 0.02
+            # of A1, about 0.6 deg of zero-lift angle.
+            "tip_camber_floor": jnp.maximum(0.0, -g["tip_camber_a1"]) / 0.02,
+            # Twist shifts the trim too, which the analytic Cm cannot see; the
+            # strip model adds it.
+            "trim_deflection": _excess(jnp.abs(r["eta_trim"] + lat["d_eta_twist"]),
+                                       MAX_TRIM_DEFLECTION),
+        }
+    else:
+        lateral_terms = {
+            "trim_deflection": _excess(jnp.abs(r["eta_trim"]), MAX_TRIM_DEFLECTION),
+            "washout": _shortfall(r["washout"], MIN_WASHOUT),
+        }
 
     return {
+        **lateral_terms,
         # Hover pitch and roll authority are not checked at an assumed
         # deflection any more.  The floors are inverted for the deflection they
         # need and the mechanism is asked whether it can reach it, which is the
@@ -2295,11 +2339,12 @@ def constraints(p, cl_max=None, deflection_deg=None):
         # spent its elevon before any control input arrives, and it also flies
         # with a permanently deflected surface, which is draggy and stalls
         # earlier than the section data assumes.
-        "trim_deflection": _excess(jnp.abs(r["eta_trim"]), MAX_TRIM_DEFLECTION),
-        # Tip stall protection.  The tip has to be less cambered than the root
-        # so the root stalls first -- see MIN_WASHOUT.  Normalized by the floor
-        # like the other fractional shortfalls.
-        "washout": _shortfall(r["washout"], MIN_WASHOUT),
+        # (trim_deflection is in lateral_terms above.)  Tip stall protection
+        # used to be a floor on camber washout (MIN_WASHOUT).  The strip
+        # aerodynamics showed it barely moves the stall -- a decambered tip
+        # loses Cl_max about as fast as lift -- so with the lateral
+        # constraints on, the requirement is stated directly by stall_break
+        # and outer_stall instead.
         # The prop has to miss the wing.  Only binds once the motors are pulled
         # inboard, which the wiring reach and the packaging both encourage.
         "prop_clearance": jnp.maximum(0.0, -r["prop_clearance"]) / 0.001,
@@ -2361,16 +2406,33 @@ def cost(p, cl_max=None, deflection_deg=None):
     the answer is to make it see, not to nudge it.
     """
     r = evaluate(p, cl_max=cl_max, deflection_deg=deflection_deg)
-    violations = constraints(p, cl_max=cl_max, deflection_deg=deflection_deg)
+    lat = lateral_evaluate(p, r) if LATERAL_CONSTRAINTS else None
+    violations = constraints(p, cl_max=cl_max, deflection_deg=deflection_deg,
+                             _r=r, _lat=lat)
     penalty = sum(v ** 2 for v in violations.values())
+    # Twist changes the wing's lift at first stall, which the analytic Cl_max
+    # cannot see; scale the stall speed by the strip model's ratio.
+    v_stall = r["v_stall"]
+    if LATERAL_CONSTRAINTS:
+        v_stall = v_stall / jnp.sqrt(jnp.maximum(lat["cl_max_twist_ratio"], 1e-3))
 
     # Yaw authority beyond the floor is worth having, so it is subtracted rather
     # than merely permitted.  See YAW_AUTHORITY_WEIGHT: this is what makes the
     # motors want to sit apart, in place of the tie-break that used to say so.
     yaw_reward = jnp.abs(r["authority"]["cruise"]["alpha_yaw"])
 
-    return (r["v_stall"] + CONSTRAINT_WEIGHT * penalty
+    return (v_stall + CONSTRAINT_WEIGHT * penalty
             - YAW_AUTHORITY_WEIGHT * yaw_reward)
+
+
+def _this_module():
+    return sys.modules[__name__]
+
+
+def lateral_evaluate(p, r=None):
+    """airfoil.lateral's quantities for a design vector."""
+    r = evaluate(p) if r is None else r
+    return lateral.evaluate(_this_module(), unpack(p), r)
 
 
 cost_jit = jax.jit(cost)
@@ -2502,6 +2564,9 @@ BASELINE = jnp.array([
     9.0,     # servo_travel_mm, the servo's stroke
     0.0,     # flap_x_mm, horn offset along the flap
     10.0,    # flap_y_mm, horn radius.  8.19 mm advantage at +/-26.7 deg.
+    0.0,     # twist_tip_deg: untwisted, as built, so any washout is chosen
+    1.0,     # twist_exponent: linear
+    1.0,     # camber_blend_exponent: linear, as built
 ])
 
 

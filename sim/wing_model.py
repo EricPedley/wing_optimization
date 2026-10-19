@@ -41,6 +41,11 @@ class Params:
         self.le_sweep_deg = doc["leSweepDeg"]
         self.sweep_c4_deg = doc.get("quarterChordSweepDeg", 0.0)
         self.hinge_sweep_deg = doc.get("hingeSweepDeg", 0.0)
+        # geometric twist at the tip, linear from the root; washout < 0
+        self.twist_tip_deg = doc.get("twistTipDeg", 0.0)
+        # spanwise shape of the twist and of the root->tip camber blend: t^n
+        self.twist_exponent = doc.get("twistExponent", 1.0)
+        self.camber_blend_exponent = doc.get("camberBlendExponent", 1.0)
         self.tc_root = doc["thicknessRatioRoot"]
         self.tc_tip = doc["thicknessRatioTip"]
 
@@ -76,6 +81,7 @@ class Params:
         self.slipstream_dev = a.get("slipstreamDevelopment", 0.5)
         self.slipstream_width = a.get("slipstreamWidthFactor", 1.0)
         self.cd0 = a.get("cd0", 0.02)
+        self.flap_drag_k = a.get("flapDragK", 0.9)
         self.cd_induced = a.get("cdInduced", 0.0)
         self.cdmax_viterna = a.get("cdmaxViterna", 0.0)
         self.num_strips = int(a.get("numStrips", 33))
@@ -106,14 +112,16 @@ def build_strips(p):
         chord = p.root_chord + (p.tip_chord - p.root_chord) * t
         tc = p.tc_root + (p.tc_tip - p.tc_root) * t
         le_x = sweep * max(abs(y) - p.root_half_width, 0.0)
-        a1 = p.a1_root + (p.a1_tip - p.a1_root) * t
-        a2 = p.a2_root + (p.a2_tip - p.a2_root) * t
+        tcb = t ** p.camber_blend_exponent
+        a1 = p.a1_root + (p.a1_tip - p.a1_root) * tcb
+        a2 = p.a2_root + (p.a2_tip - p.a2_root) * tcb
         ay = abs(y)
         flap_side = -1
         if p.elevon_in <= ay <= p.elevon_out:
             flap_side = 0 if y < 0 else 1     # 0 = left (y<0), 1 = right
         rows.append(dict(y=y, dy=dy, chord=chord, tc=tc, leX=le_x,
-                         a1=a1, a2=a2, flap_side=flap_side))
+                         a1=a1, a2=a2, flap_side=flap_side,
+                         twist=p.twist_tip_deg * DEG2RAD * t ** p.twist_exponent))
     p.downwash = downwash_matrix(p, rows)
     return rows
 
@@ -235,9 +243,14 @@ def forces_moments(p, strips, vel_aero, omega_aero, elevon_l_deg,
 
         lam = p.sweep_c4_deg * DEG2RAD if ay > p.root_half_width else 0.0
         side = 1.0 if s["y"] > 0 else -1.0
-        c_hat = np.array([np.cos(lam), side * np.sin(lam), 0.0])
         s_hat = np.array([-np.sin(lam), side * np.cos(lam), 0.0])
-        un, wn, vs = float(v @ c_hat), float(v[2]), float(v @ s_hat)
+        # geometric twist turns the section about s_hat (nose-up positive)
+        c_flat = np.array([np.cos(lam), side * np.sin(lam), 0.0])
+        z_down = np.array([0.0, 0.0, 1.0])
+        ct, stw = np.cos(s["twist"]), np.sin(s["twist"])
+        c_hat = c_flat * ct - z_down * stw
+        n_hat = c_flat * stw + z_down * ct
+        un, wn, vs = float(v @ c_hat), float(v @ n_hat), float(v @ s_hat)
         v2 = un * un + wn * wn
         reversed_flow = un < 0.0
         alpha = np.arctan2(wn, -un) if reversed_flow else np.arctan2(wn, un)
@@ -265,10 +278,13 @@ def forces_moments(p, strips, vel_aero, omega_aero, elevon_l_deg,
 
         alpha_l0 = 0.0 if reversed_flow else -0.5 * s["a1"]
         re = RHO * np.sqrt(v2) * s["chord"] / MU
-        st.append(dict(c_hat=c_hat, s_hat=s_hat, vs=vs, v2=v2, vn=np.sqrt(v2),
+        st.append(dict(c_hat=c_hat, s_hat=s_hat, n_hat=n_hat, vs=vs, v2=v2, vn=np.sqrt(v2),
                        reversed=reversed_flow, alpha=alpha,
                        shift=flap_lift_slope * delta_rad / (2.0 * np.pi) - alpha_l0,
                        flap_m=flap_moment_slope * delta_rad,
+                       # deflected plain flap profile drag (none in reversed flow)
+                       flap_cd=(p.flap_drag_k * (1.0 - p.x_hinge) * np.sin(delta_rad) ** 2
+                                if s["flap_side"] >= 0 and not reversed_flow else 0.0),
                        cl_max=cl_max_for(p, s, re)))
 
     # --- pass 2: lifting line --------------------------------------------------
@@ -296,10 +312,10 @@ def forces_moments(p, strips, vel_aero, omega_aero, elevon_l_deg,
     # --- pass 3: forces, lift perpendicular to the downwashed inflow --------
     F = np.zeros(3)
     M = np.zeros(3)
-    z_hat = np.array([0.0, 0.0, 1.0])
     for i, (s, q) in enumerate(zip(strips, st)):
         a_flow = q["alpha"] - a_ind[i]
         cl, cd = section_cl_cd_cm(p, q["cl_max"], a_flow + q["shift"])
+        cd = cd + q["flap_cd"]
         cm = 0.0 if q["reversed"] else 0.25 * np.pi * (s["a2"] - s["a1"]) + q["flap_m"]
         qd = 0.5 * RHO * q["v2"]
         dA = s["chord"] * s["dy"]
@@ -308,8 +324,8 @@ def forces_moments(p, strips, vel_aero, omega_aero, elevon_l_deg,
         # lift is perpendicular to the relative wind (-cos a, -sin a in the
         # section plane): (+sin a, -cos a), mirrored for reversed flow.  (The
         # model used to have -sin a here, tilting lift back by 2 alpha.)
-        f_dir = q["c_hat"] * (sa * xs) + z_hat * (-ca)
-        d_dir = q["c_hat"] * (-ca * xs) + z_hat * (-sa)
+        f_dir = q["c_hat"] * (sa * xs) + q["n_hat"] * (-ca)
+        d_dir = q["c_hat"] * (-ca * xs) + q["n_hat"] * (-sa)
         f_span = q["s_hat"] * (-0.5 * RHO * abs(q["vs"]) * q["vs"] * 0.5 * p.cd0 * dA)
         f = f_dir * (qd * dA * cl) + d_dir * (qd * dA * cd) + f_span
         xa = 0.75 if q["reversed"] else 0.25
