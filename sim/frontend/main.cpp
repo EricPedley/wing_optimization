@@ -22,6 +22,7 @@
 #include "skybox.h"
 #include "terrain.h"
 #include "scenery.h"
+#include "flightlog.h"
 #include <rlgl.h>
 
 using namespace SimITL;
@@ -119,6 +120,8 @@ int main(int argc, char** argv) {
   // low-poly ground mesh from sim/terrain.py (USGS 3DEP elevation)
   std::string terrainPath = "../assets/terrain/local.bin";
   int preset = P_HAND;
+  // one folder per armed flight: blackbox + sim truth -> flight.mcap
+  std::string logDir = "../logs";
   for (int i = 1; i < argc; i++) {
     const std::string a = argv[i];
     auto val = [&](const char* n) {
@@ -136,6 +139,8 @@ int main(int argc, char** argv) {
     else if (a == "--no-sky") skyPath.clear();
     else if (a == "--terrain") terrainPath = val("terrain");
     else if (a == "--no-terrain") terrainPath.clear();
+    else if (a == "--logs") logDir = val("logs");
+    else if (a == "--no-log") logDir.clear();
     else if (a == "--listaxes") {
       SDL_Init(SDL_INIT_JOYSTICK);
       const int n = SDL_NumJoysticks();
@@ -178,6 +183,9 @@ int main(int argc, char** argv) {
     memcpy(si.eepromName, eeprom.c_str(), std::min(eeprom.size(), (size_t)511));
   }
   WingGeom wg = loadWingGeom(wingPath);
+  // before simitl_init: the FC reads the blackbox path when it arms
+  FlightLog flog;
+  if (!logDir.empty()) flog.init(logDir);
   simitl_init(si);
 
   StateInput in{};
@@ -326,6 +334,7 @@ int main(int argc, char** argv) {
           in.position.y += o.linearVelocity.y * h;
           in.position.z += o.linearVelocity.z * h;
         }
+        if (!logDir.empty()) flog.step(in, o, held, crashed);
         acc -= h;
         steps++;
       }
@@ -452,6 +461,7 @@ int main(int argc, char** argv) {
     EndDrawing();
   }
 
+  flog.close();
   simitl_stop();
   UnloadRenderTexture(pip);
   sky.unload();

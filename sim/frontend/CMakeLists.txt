@@ -60,3 +60,20 @@ target_link_directories(test_wingmesh PRIVATE "${RAYLIB_ROOT}/lib")
 target_link_libraries(test_wingmesh PRIVATE raylib m pthread dl rt)
 enable_testing()
 add_test(NAME wingmesh COMMAND test_wingmesh "${CMAKE_CURRENT_SOURCE_DIR}/../as_built.json")
+
+# headless per-flight logging check: arm, fly, disarm -> sim/bbl2mcap.py
+add_executable(test_flightlog test_flightlog.cpp)
+target_compile_features(test_flightlog PUBLIC cxx_std_17)
+target_include_directories(test_flightlog PRIVATE
+  "${SIMITL_ROOT}/src"
+  "${SIMITL_ROOT}/extern"
+  "${SIMITL_ROOT}/tools/simitl-wing"       # wingcfg.h
+  "${SIMITL_ROOT}/tools/simitl-playback"   # json.h
+  "${SIMITL_ROOT}/extern/fmt/include"
+)
+target_link_libraries(test_flightlog PRIVATE "${SIMITL_BUILD}/src/libSimITL.so" m pthread dl rt)
+set_target_properties(test_flightlog PROPERTIES BUILD_RPATH "${SIMITL_BUILD}/src")
+
+# flightlog.h runs sim/bbl2mcap.py from the repo root
+target_compile_definitions(wingsim PRIVATE WINGSIM_REPO_ROOT="${REPO_ROOT}")
+target_compile_definitions(test_flightlog PRIVATE WINGSIM_REPO_ROOT="${REPO_ROOT}")

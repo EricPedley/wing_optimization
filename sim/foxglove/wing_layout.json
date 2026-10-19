@@ -1,0 +1,262 @@
+{
+  "configById": {
+    "3D!wing": {
+      "followTf": "body",
+      "followMode": "follow-position",
+      "topics": {
+        "/scene": {
+          "visible": true
+        }
+      },
+      "transforms": {
+        "frame:body_fc": {
+          "visible": true
+        }
+      },
+      "cameraState": {
+        "distance": 2.5,
+        "perspective": true,
+        "phi": 60,
+        "thetaOffset": 45,
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fovy": 45,
+        "near": 0.01,
+        "far": 5000
+      },
+      "scene": {
+        "enableStats": false
+      }
+    },
+    "Plot!rollrate": {
+      "foxglovePanelTitle": "Roll rate (deg/s)",
+      "paths": [
+        {
+          "value": "/fc/blackbox.setpoint[0]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "setpoint"
+        },
+        {
+          "value": "/fc/blackbox.gyroADC[0]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "gyro"
+        }
+      ],
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp"
+    },
+    "Plot!rollpid": {
+      "foxglovePanelTitle": "Roll PID terms",
+      "paths": [
+        {
+          "value": "/fc/blackbox.axisP[0]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "P"
+        },
+        {
+          "value": "/fc/blackbox.axisI[0]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "I"
+        },
+        {
+          "value": "/fc/blackbox.axisD[0]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "D"
+        },
+        {
+          "value": "/fc/blackbox.axisF[0]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "F"
+        }
+      ],
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp"
+    },
+    "Plot!rollmom": {
+      "foxglovePanelTitle": "Roll moment about CG (N m, + right wing down)",
+      "paths": [
+        {
+          "value": "/sim/truth.elevon_mx",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "elevons"
+        },
+        {
+          "value": "/sim/truth.airframe_mx",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "airframe aero"
+        },
+        {
+          "value": "/sim/truth.prop_mx",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "props"
+        }
+      ],
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp"
+    },
+    "Plot!flow": {
+      "foxglovePanelTitle": "Flow (deg, m/s)",
+      "paths": [
+        {
+          "value": "/sim/truth.alpha",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "alpha"
+        },
+        {
+          "value": "/sim/truth.beta",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "beta"
+        },
+        {
+          "value": "/sim/truth.airspeed",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "airspeed"
+        }
+      ],
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp"
+    },
+    "Plot!stall": {
+      "foxglovePanelTitle": "Stalled strips per side / elevons (deg)",
+      "paths": [
+        {
+          "value": "/sim/truth.stalled_l",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "stalled L"
+        },
+        {
+          "value": "/sim/truth.stalled_r",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "stalled R"
+        },
+        {
+          "value": "/sim/truth.elevon_l",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "elevon L"
+        },
+        {
+          "value": "/sim/truth.elevon_r",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "elevon R"
+        }
+      ],
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp"
+    },
+    "Plot!pitch": {
+      "foxglovePanelTitle": "Pitch rate (deg/s) and I",
+      "paths": [
+        {
+          "value": "/fc/blackbox.setpoint[1]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "setpoint"
+        },
+        {
+          "value": "/fc/blackbox.gyroADC[1]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "gyro"
+        },
+        {
+          "value": "/fc/blackbox.axisI[1]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "I"
+        }
+      ],
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp"
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "playbackConfig": {
+    "speed": 1
+  },
+  "layout": {
+    "first": "3D!wing",
+    "second": {
+      "first": {
+        "first": "Plot!rollrate",
+        "second": "Plot!rollpid",
+        "direction": "row",
+        "splitPercentage": 50
+      },
+      "second": {
+        "first": {
+          "first": "Plot!rollmom",
+          "second": "Plot!flow",
+          "direction": "row",
+          "splitPercentage": 50
+        },
+        "second": {
+          "first": "Plot!stall",
+          "second": "Plot!pitch",
+          "direction": "row",
+          "splitPercentage": 50
+        },
+        "direction": "column",
+        "splitPercentage": 50
+      },
+      "direction": "column",
+      "splitPercentage": 33.3
+    },
+    "direction": "row",
+    "splitPercentage": 38
+  }
+}

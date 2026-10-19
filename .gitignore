@@ -12,3 +12,4 @@ sim/frontend/calib.json
 sim/frontend/wing_runtime.bin
 sim/__pycache__/
 sim/assets/terrain/scenery.bin
+sim/logs/

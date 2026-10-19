@@ -85,6 +85,10 @@ SIM_EXTRA = [
      "sensitivity unchanged (70); apply to the real wing too"),
     ("set pitch_srate = 40", "see roll_srate"),
     ("set yaw_srate = 40", "see roll_srate"),
+    ("set blackbox_device = SERIAL",
+     "the SITL has no flash chip; its SERIAL device writes a file (one per "
+     "flight, path from SIMITL_BLACKBOX_PATH; the front end sets it)"),
+    ("set blackbox_mode = NORMAL", "log while armed, as on the real wing"),
     ("set angle_tailsitter = ON",
      "patched Betaflight: ANGLE mode levels the nose-up hover "
      "(SimITL/patches/betaflight/0001-tailsitter-hover-angle-mode.patch)"),

@@ -97,6 +97,42 @@ cd sim/frontend
 The aircraft is the Onshape CAD (`assets/*.stl`, right half mirrored), with
 each elevon rotated about its mated hinge axis.
 
+## Flight logs (blackbox + sim truth -> Foxglove)
+
+Every armed flight gets a folder `sim/logs/<date_time>/` (`--logs <dir>`,
+`--no-log`):
+
+- `fc.bbl`: Betaflight's own blackbox, as the real wing would record it
+  (`blackbox_device = SERIAL`; the SITL writes it to the path the front end
+  sets in `SIMITL_BLACKBOX_PATH`): PID P/I/D/F terms, setpoints, gyro,
+  the FC's attitude quaternion, motors, servos, at 2 kHz.
+- `truth.bin`: the sim's ground truth at every 1 ms step, on the FC's clock:
+  position, attitude, rates, airspeed, alpha/beta, moments about the CG
+  split into elevons / airframe aero / props, elevon angles, thrust, rpm,
+  stalled strips per side, sticks.
+- `flight.mcap`: both, merged on disarm (or exit) by `sim/bbl2mcap.py`
+  (`convert.log` has its output). Needs `blackbox_decode` from
+  betaflight/blackbox-tools on PATH.
+
+Open the MCAP in Foxglove and import `sim/foxglove/wing_layout.json`: a 3D
+view (true attitude in white, the FC's estimate in faint green, flight path)
+and plots of the roll loop (setpoint/gyro, P/I/D/F), the roll moments, flow
+angles, stalled strips/elevons, and pitch. Reading a flip or oscillation:
+- I-term: `axisI[0]` ramps or saturates before the event while `elevon_mx`
+  follows it; elevons near their 18 deg limit.
+- Aerodynamics: `airframe_mx` jumps and outweighs `elevon_mx`, usually with
+  beta growing or `stalled_l`/`stalled_r` going asymmetric (tip stall).
+
+Convert any blackbox by hand, including the real wing's:
+
+```sh
+uv run --with foxglove-sdk python -m sim.bbl2mcap sim/logs/20261019_113548
+uv run --with foxglove-sdk python -m sim.bbl2mcap ~/Downloads/LOG00012.BFL
+```
+
+`sim/frontend/build/test_flightlog --logs /tmp/wing_logs` flies a scripted
+headless flight through the same path.
+
 ## Strip aerodynamics: sweep, sideslip, reversed flow
 
 Each spanwise strip uses simple sweep theory: the section sees the flow
@@ -123,6 +159,16 @@ instead of perpendicular to the wind (+sin a, -cos a), adding a bogus drag of
 ~2 alpha x lift; and the post-stall lift curve (cl_s sin 2a / sin 2a_s) peaked
 at ~3x stall lift near 45 deg -- now Viterna-Corrigan. All unvalidated
 without flight data.
+
+Twist and elevon drag (none of the twist is on the real wing; defaults keep
+it untwisted): `twistTipDeg` turns each section about its own span axis
+(washout < 0), distributed as `t^twistExponent` over the taper, and
+`camberBlendExponent` shapes the root->tip camber blend the same way.  A
+deflected elevon adds profile drag `flapDragK (1 - xHinge) sin^2(delta)`
+(0.9, assumed: ~0.025 at 25% chord and 20 deg); this is what yaws the wing
+adversely to its elevons.  `sim/wing_jax.py` is the same model in JAX for
+the design optimizer (`airfoil/lateral.py`), held to the numpy and C++
+versions by `test_wing_jax.py` / `test_wing_equiv.py`.
 
 ## Props: braking and stopped-prop drag
 
