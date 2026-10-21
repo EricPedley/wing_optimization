@@ -19,6 +19,19 @@ import airfoil.linkage_coupling as lc  # noqa: E402
 import airfoil.optimize as ao  # noqa: E402
 
 
+@pytest.fixture
+def stall_speed_objective(monkeypatch):
+    """The optimizer machinery tests below do not depend on which objective is
+    minimized, and the stall-speed one is analytic and cheap -- the default
+    aero3d objective runs the strip aerodynamics over the whole flight
+    envelope, which turns a full _solve into a 25-minute, multi-GB job.
+    _solve is jitted with the objective baked in at trace time, so its cache
+    is cleared on the way in and out."""
+    monkeypatch.setattr(am, "OBJECTIVE", "stall_speed")
+    ao._solve.clear_cache()
+    yield
+    ao._solve.clear_cache()
+
 
 def test_flap_efficiency_is_flat_below_stall():
     """required_deflection_deg inverts a floor by dividing by the slope at one
@@ -112,7 +125,7 @@ def test_advantage_times_throw_is_the_servo_stroke():
     assert product == pytest.approx(float(g["servo_travel_mm"]), rel=0.2)
 
 
-def test_pinned_variable_does_not_poison_the_optimizer():
+def test_pinned_variable_does_not_poison_the_optimizer(stall_speed_objective):
     """servo_travel_mm has a zero-width box.  Without the scale guard in
     _solve, dividing the gradient by that zero width sends an inf through the
     shared Adam state and NaNs every variable, not just the pinned one."""
@@ -227,12 +240,15 @@ def test_trim_consumes_control_throw():
     assert float(r["delta_max"]) <= float(r["delta_geom_net"]) + 1e-12
 
 
-def test_cost_gradient_is_finite_across_the_box():
+@pytest.mark.parametrize("objective", ["stall_speed", "aero3d"])
+def test_cost_gradient_is_finite_across_the_box(objective, monkeypatch):
     """Camber and balance added arccos, log, and a division by a moment slope,
     each of which can produce a NaN that poisons the whole gradient vector
-    rather than just its own entry."""
+    rather than just its own entry.  Checked for both objectives: the aero3d
+    one runs the strip aerodynamics at the corners of the box too."""
+    monkeypatch.setattr(am, "OBJECTIVE", objective)
     lower, upper = ao._bounds_arrays()
-    grad = jax.grad(am.cost)
+    grad = jax.jit(jax.grad(am.cost))      # one compile, five evaluations
     for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
         x = lower + frac * (upper - lower)
         assert bool(jnp.all(jnp.isfinite(grad(x)))), f"non-finite gradient at {frac}"
@@ -454,7 +470,7 @@ def test_prop_disc_is_drawn_ahead_of_the_leading_edge():
         abs=1e-6)
 
 
-def test_yaw_authority_pulls_the_motors_apart():
+def test_yaw_authority_pulls_the_motors_apart(stall_speed_objective):
     """Yaw is the weakest axis and its authority is the moment arm, so all else
     equal the motors should sit further apart.  That used to be asserted by a
     tie-break; it is now in the objective, and this pins it there.

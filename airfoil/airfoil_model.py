@@ -40,7 +40,7 @@ import sys
 import jax
 import jax.numpy as jnp
 
-from airfoil import lateral, linkage_coupling
+from airfoil import aero3d, lateral, linkage_coupling
 
 jax.config.update("jax_enable_x64", True)
 
@@ -2336,6 +2336,20 @@ MIN_WASHOUT = 0.005
 # invisible -- so the two optima can be compared.
 LATERAL_CONSTRAINTS = True
 
+# What the optimizer minimizes.
+#   "aero3d"       uncommanded moments over a real flight's envelope, relative
+#                  to the control authority there (airfoil.aero3d).  The
+#                  blown-elevon tailsitter can fly at any airspeed, so stall
+#                  speed stops being the limit; 3D flight is.
+#   "stall_speed"  the original objective, kept for comparison.
+OBJECTIVE = "aero3d"
+# With "aero3d": stall speed only has to stay hand-launchable, the FC flies
+# pitch so the static margin may go to zero, and of the lateral constraints
+# only the nose-down stall break is kept (the objective covers the rest).
+MAX_V_STALL = 8.0                 # m/s
+AERO3D_MIN_STATIC_MARGIN = 0.0
+AERO3D_LATERAL_KEEP = ("stall_break",)
+
 # Reynolds number below which the section data underpinning this model stops
 # meaning much.  Not a hard physical limit, but a statement that the model
 # should not be trusted to rank designs past it.
@@ -2457,7 +2471,8 @@ def constraints(p, cl_max=None, deflection_deg=None, _r=None, _lat=None):
             # Lateral departure: where the stall starts, whether the outboard
             # elevons outlive it, and whether they can hold a wing up in
             # gust-level sideslip at the edge of stall.  See airfoil.lateral.
-            **lateral.constraints(_this_module(), lat),
+            **{k: v for k, v in lateral.constraints(_this_module(), lat).items()
+               if OBJECTIVE != "aero3d" or k in AERO3D_LATERAL_KEEP},
             # The tip's own section is not allowed negative camber: washout
             # by decambering is fine, an upside-down tip that carries negative
             # lift (which the optimizer found as a loophole) is not.  Per 0.02
@@ -2512,7 +2527,9 @@ def constraints(p, cl_max=None, deflection_deg=None, _r=None, _lat=None):
         # Normalized by a fixed 5% of MAC rather than by the floor, so the
         # floor can be lowered to zero or below (an FC-stabilized airframe)
         # without the penalty dividing by it.
-        "static_margin": jnp.maximum(0.0, MIN_STATIC_MARGIN - r["static_margin"]) / 0.05,
+        "static_margin": jnp.maximum(
+            0.0, (AERO3D_MIN_STATIC_MARGIN if OBJECTIVE == "aero3d" else MIN_STATIC_MARGIN)
+            - r["static_margin"]) / 0.05,
         # Trim is not free.  A design that needs a large trim deflection has
         # spent its elevon before any control input arrives, and it also flies
         # with a permanently deflected surface, which is draggy and stalls
@@ -2593,6 +2610,12 @@ def cost(p, cl_max=None, deflection_deg=None):
     v_stall = r["v_stall"]
     if LATERAL_CONSTRAINTS:
         v_stall = v_stall / jnp.sqrt(jnp.maximum(lat["cl_max_twist_ratio"], 1e-3))
+    if OBJECTIVE == "aero3d":
+        # stall speed is only a ceiling now; the airframe's own moments over
+        # the flight envelope are what is minimized
+        ceiling = jnp.maximum(0.0, v_stall / MAX_V_STALL - 1.0)
+        return (aero3d_evaluate(p, r)["score"]
+                + CONSTRAINT_WEIGHT * (penalty + ceiling ** 2))
 
     # Yaw authority beyond the floor is worth having, so it is subtracted rather
     # than merely permitted.  See YAW_AUTHORITY_WEIGHT: this is what makes the
@@ -2605,6 +2628,14 @@ def cost(p, cl_max=None, deflection_deg=None):
 
 def _this_module():
     return sys.modules[__name__]
+
+
+def aero3d_evaluate(p, r=None):
+    """airfoil.aero3d's envelope score for a design vector."""
+    from sim import wing_jax
+    r = evaluate(p) if r is None else r
+    w = lateral.strip_wing(_this_module(), unpack(p), r)
+    return aero3d.evaluate(_this_module(), w, wing_jax.strips(w))
 
 
 def lateral_evaluate(p, r=None):
