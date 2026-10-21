@@ -2334,7 +2334,10 @@ def constraints(p, cl_max=None, deflection_deg=None, _r=None, _lat=None):
         # constraint that finally gives le_sweep_deg something to push against:
         # until the balance was modelled, sweep was invisible to the objective
         # and the optimizer left it wherever the random start put it.
-        "static_margin": _shortfall(r["static_margin"], MIN_STATIC_MARGIN),
+        # Normalized by a fixed 5% of MAC rather than by the floor, so the
+        # floor can be lowered to zero or below (an FC-stabilized airframe)
+        # without the penalty dividing by it.
+        "static_margin": jnp.maximum(0.0, MIN_STATIC_MARGIN - r["static_margin"]) / 0.05,
         # Trim is not free.  A design that needs a large trim deflection has
         # spent its elevon before any control input arrives, and it also flies
         # with a permanently deflected surface, which is draggy and stalls

@@ -27,6 +27,7 @@ struct WingGeom {
   float span, cgX;
   Vector3 hingePtR, hingeAxR, hingePtL, hingeAxL;  // sim body frame
   float motorY, motorXAft, motorZ, propDia;
+  std::string meshDir;   // generated model (sim/wing_mesh.py); empty = the CAD
 };
 
 inline Vector3 aeroToSim(float xa, float ya, float za) {
@@ -56,6 +57,11 @@ inline WingGeom loadWingGeom(const std::string& path) {
   g.motorXAft = (float)j.get("motorXAft").asNumber(0.0);
   g.motorZ    = (float)j.get("motorZ").asNumber(0.0);
   g.propDia   = (float)j.get("propDiameter").asNumber(0.05);
+  if (j.has("meshDir")) {   // relative to the config's own folder
+    const std::string dir = j.get("meshDir").asString();
+    const size_t slash = path.find_last_of('/');
+    g.meshDir = (slash == std::string::npos ? std::string() : path.substr(0, slash + 1)) + dir;
+  }
   return g;
 }
 
@@ -160,8 +166,9 @@ struct AircraftModels {
   Model elevon[2];   // 0 = left, 1 = right (StateOutput.elevonDeg order)
 };
 
-inline bool loadAircraft(const std::string& assetDir, const WingGeom& g,
+inline bool loadAircraft(std::string assetDir, const WingGeom& g,
                          AircraftModels& out) {
+  if (!g.meshDir.empty()) assetDir = g.meshDir;   // the wing's own model
   std::vector<Vector3> bodyTris, elevTris;
   if (!readStl(assetDir + "/body_right.stl", bodyTris) ||
       !readStl(assetDir + "/elevon_right.stl", elevTris)) {
@@ -189,6 +196,12 @@ inline bool loadAircraft(const std::string& assetDir, const WingGeom& g,
   out.elevon[1] = LoadModelFromMesh(buildMesh(elevTris, g.cgX, false,
                                               g.hingePtR, elevTop, elevBottom));
   return true;
+}
+
+inline void unloadAircraft(AircraftModels& m) {
+  UnloadModel(m.body);
+  UnloadModel(m.elevon[0]);
+  UnloadModel(m.elevon[1]);
 }
 
 // --- props ---------------------------------------------------------------------

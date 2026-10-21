@@ -1,0 +1,186 @@
+"""A simplified 3D model of a wing, generated from the parameters the physics
+flies (sim/as_built.json or a sim/wings/*.json variant), for the front end.
+
+    uv run python -m sim.wing_mesh sim/wings/sweep20.json [out_dir]
+
+The flight model already knows the wing completely -- planform, sweep,
+thickness, the camber blend and twist along the span, where the elevons are
+-- so the model is built from exactly that, with the design optimizer's own
+section (airfoil_model.thickness_at / camber_line).  Nothing is drawn that the
+physics does not fly, and every variant looks like what it is.
+
+Writes, like `sim/as_built.py --fetch` does for the CAD:
+  body_right.stl     right half of the airframe minus the elevon (the front
+                     end mirrors it for the left)
+  elevon_right.stl   the right elevon
+in the CAD frame (m, x forward, y left, z up, origin at the root leading
+edge), and returns the hinge line in the as_built.json "hinge" convention
+(aero frame, a point on the line and an axis pointing to the aircraft's
+right), so the elevons turn about the line the physics hinges them on.
+Motors, props and the pod are not included: the front end draws its own.
+"""
+
+import json
+import os
+import struct
+import sys
+
+import numpy as np
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+N_CHORD = 28          # points per surface, cosine-spaced (fine at the nose)
+N_SPAN = 24           # span stations, plus the elevon edges
+
+
+def _section_fns():
+    import airfoil.airfoil_model as am
+    th = lambda x, t: np.asarray(am.thickness_at(x, t), float)
+    cb = lambda x, a1, a2: np.asarray(am.camber_line(x, a1, a2), float)
+    return th, cb
+
+
+def station(d, ay, xs, th, cb):
+    """Upper and lower surface points (CAD frame) of the section at |y| = ay
+    on the right wing, for chord fractions xs."""
+    semi = 0.5 * d["span"]
+    rhw = d["rootHalfWidth"]
+    t = np.clip((ay - rhw) / max(semi - rhw, 1e-9), 0.0, 1.0)
+    chord = d["rootChord"] + (d["tipChord"] - d["rootChord"]) * t
+    tc = d["thicknessRatioRoot"] + (d["thicknessRatioTip"] - d["thicknessRatioRoot"]) * t
+    cb_w = t ** d.get("camberBlendExponent", 1.0)
+    c = d["camber"]
+    a1 = c["a1Root"] + (c["a1Tip"] - c["a1Root"]) * cb_w
+    a2 = c["a2Root"] + (c["a2Tip"] - c["a2Root"]) * cb_w
+    twist = np.radians(d.get("twistTipDeg", 0.0) * t ** d.get("twistExponent", 1.0))
+    le = np.tan(np.radians(d["leSweepDeg"])) * max(ay - rhw, 0.0)
+
+    zc = cb(xs, a1, a2)
+    ht = 0.5 * th(xs, tc)
+    out = []
+    for z in (zc + ht, zc - ht):
+        # chordwise (aft) and up, in chords; twist turns the section about its
+        # quarter chord, nose up for positive twist
+        xa, za = xs - 0.25, z
+        xr = xa * np.cos(twist) + za * np.sin(twist)
+        zr = -xa * np.sin(twist) + za * np.cos(twist)
+        aft = le + (0.25 + xr) * chord
+        out.append(np.stack([-aft, np.full_like(xs, -ay), zr * chord], 1))
+    return out[0], out[1]
+
+
+def _loft(rows_a, rows_b):
+    """Quads between two matching point rows -> triangles."""
+    tris = []
+    for i in range(len(rows_a) - 1):
+        p, q, r, s = rows_a[i], rows_a[i + 1], rows_b[i + 1], rows_b[i]
+        tris += [(p, q, r), (p, r, s)]
+    return tris
+
+
+def _cap(upper, lower, flip=False):
+    """Close a section (upper and lower rows sharing their end points)."""
+    ring = np.vstack([upper, lower[::-1][1:-1]])
+    c = ring.mean(0)
+    tris = [(c, ring[i], ring[(i + 1) % len(ring)]) for i in range(len(ring))]
+    return [(a, cc, b) for a, b, cc in tris] if flip else tris
+
+
+def _panel(d, ays, x0, x1, th, cb, close_front=False, close_back=False):
+    """Surface of the chordwise band [x0(ay), x1(ay)] (chord fractions, may
+    vary along the span) between span stations ays."""
+    beta = np.linspace(0.0, np.pi, N_CHORD)
+    w = 0.5 * (1.0 - np.cos(beta))
+    secs = [station(d, ay, x0(ay) + (x1(ay) - x0(ay)) * w, th, cb) for ay in ays]
+    tris = []
+    for (ua, la), (ub, lb) in zip(secs[:-1], secs[1:]):
+        tris += _loft(ua, ub)                       # upper surface, outboard
+        tris += _loft(lb, la)                       # lower surface
+        if close_front:                             # face at x0, looking forward
+            tris += [(ua[0], lb[0], la[0]), (ua[0], ub[0], lb[0])]
+        if close_back:                              # face at x1, looking aft
+            tris += [(ua[-1], lb[-1], ub[-1]), (ua[-1], la[-1], lb[-1])]
+    tris += _cap(*secs[0])                          # inboard end
+    tris += _cap(*secs[-1], flip=True)              # outboard end
+    return tris
+
+
+def build(d):
+    """(body triangles, elevon triangles, hinge dict) for a wing config."""
+    th, cb = _section_fns()
+    semi = 0.5 * d["span"]
+    e_in, e_out, xh = d["elevonInboardY"], d["elevonOutboardY"], d["xHinge"]
+    ays = np.unique(np.concatenate([np.linspace(0.0, semi, N_SPAN), [e_in, e_out]]))
+    inner = ays[ays <= e_in + 1e-12]
+    flap = ays[(ays >= e_in - 1e-12) & (ays <= e_out + 1e-12)]
+    outer = ays[ays >= e_out - 1e-12]
+
+    # The hinge is the straight line the physics hinges on: swept at
+    # hingeSweepDeg, through the mean hinge chord fraction xHinge at the
+    # middle of the elevon -- so its chord fraction varies along the span.
+    rhw = d["rootHalfWidth"]
+    chord = lambda ay: d["rootChord"] + (d["tipChord"] - d["rootChord"]) * np.clip(
+        (ay - rhw) / max(semi - rhw, 1e-9), 0.0, 1.0)
+    le = lambda ay: np.tan(np.radians(d["leSweepDeg"])) * max(ay - rhw, 0.0)
+    mid = 0.5 * (e_in + e_out)
+    tan_h = np.tan(np.radians(d.get("hingeSweepDeg", d["leSweepDeg"])))
+    hinge_aft = lambda ay: le(mid) + xh * chord(mid) + tan_h * (ay - mid)
+    xh_at = lambda ay: float(np.clip((hinge_aft(ay) - le(ay)) / chord(ay), 0.05, 0.98))
+    zero, one = (lambda ay: 0.0), (lambda ay: 1.0)
+
+    body = []
+    if len(inner) > 1:
+        body += _panel(d, inner, zero, one, th, cb)
+    body += _panel(d, flap, zero, xh_at, th, cb, close_back=True)
+    if len(outer) > 1:
+        body += _panel(d, outer, zero, one, th, cb)
+    elevon = _panel(d, flap, xh_at, one, th, cb, close_front=True)
+
+    # hinge line ends on the camber line, in the aero frame (x forward from
+    # the CG, y right, z down)
+    def hinge_pt(ay):
+        u, lo = station(d, ay, np.array([xh_at(ay)]), th, cb)
+        c = 0.5 * (u[0] + lo[0])
+        return np.array([d["cgX"] + c[0], -c[1], -c[2]])
+    a, b = hinge_pt(e_in), hinge_pt(e_out)
+    ax = (b - a) / np.linalg.norm(b - a)
+    vec = lambda v: {"x": float(v[0]), "y": float(v[1]), "z": float(v[2])}
+    hinge = {"pointR": vec(a), "axisR": vec(ax),
+             "pointL": vec([a[0], -a[1], a[2]]),
+             "axisL": vec([-ax[0], ax[1], -ax[2]])}   # mirrored, still pointing right
+    return body, elevon, hinge
+
+
+def write_stl(path, tris):
+    with open(path, "wb") as f:
+        f.write(b"wing_mesh.py".ljust(80, b" "))
+        f.write(struct.pack("<I", len(tris)))
+        for p, q, r in tris:
+            p, q, r = (np.asarray(v, float) for v in (p, q, r))
+            n = np.cross(q - p, r - p)
+            n = n / (np.linalg.norm(n) or 1.0)
+            f.write(struct.pack("<12fH", *n, *p, *q, *r, 0))
+
+
+def generate(d, out_dir):
+    """Write the two meshes into out_dir; returns the hinge dict."""
+    body, elevon, hinge = build(d)
+    os.makedirs(out_dir, exist_ok=True)
+    write_stl(os.path.join(out_dir, "body_right.stl"), body)
+    write_stl(os.path.join(out_dir, "elevon_right.stl"), elevon)
+    return hinge
+
+
+def main():
+    src = sys.argv[1]
+    out = sys.argv[2] if len(sys.argv) > 2 else os.path.splitext(src)[0]
+    with open(src) as f:
+        d = json.load(f)
+    hinge = generate(d, out)
+    print(f"wrote {out}/body_right.stl, elevon_right.stl")
+    print("hinge:", json.dumps(hinge))
+
+
+if __name__ == "__main__":
+    main()

@@ -69,9 +69,29 @@ cd sim/frontend
   `truth.bin` header records it. The variants are the built wing with design
   changes applied (`uv run python -m sim.wing_variants` regenerates them from
   `as_built.json`): `redesign` has the levers the lateral-constrained
-  optimizer chose (-10 deg washout, 40% chord elevons, tip camber +0.02). They
-  keep the built airframe's mass, CG and CAD, so the drawn wing does not show
-  the twist or the larger elevons.
+  optimizer chose (-10 deg washout, 40% chord elevons, tip camber +0.02);
+  `sweep20` / `sweep10` are the built airframe at 20 / 10 deg leading-edge
+  sweep with the CG moved forward to keep 5% static margin. They keep the
+  built mass and inertia. Each is drawn with its own simplified model,
+  generated from the same parameters the physics flies (`sim/wing_mesh.py`:
+  planform, section, twist and camber blend, elevons split on the physics'
+  hinge line; for the as-built config it lands within ~1 mm of the CAD
+  hinge).
+
+## Programmatic CAD
+
+`uv run --with build123d python -m sim.wing_cad <wing.json>` builds the
+airframe as solids (STEP + STL per part, in `sim/cad_out/<name>/`) from the
+same config: the wing loft, the elevons split off with the knuckle hinge
+(5.25 mm nose in a 0.43 mm-clearance socket, ends square to the hinge
+line), the FC cavity with its rib, the battery slot, motor booms with mount
+holes, servo pockets, belly wire grooves and the pushrod channel. Feature
+sizes follow the Onshape "Flying Wing" part studio (and the as-built STL
+where the feature tree only has face references); against the as-built CAD
+the wing thickness agrees to a median 0.1 mm. Not reproduced: chamfers and
+fillets, the FC plate, battery clip and motor-mount part details. The
+cockpit layout (FC, battery, servos) stays at the as-built positions for
+variants.
 
 - Site: Black Mountain Ranch Park, pilot at the photo-sphere spot
   (32.99064, -117.12827), launching toward 308.8 deg true. `terrain.py`

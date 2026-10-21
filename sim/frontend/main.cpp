@@ -345,6 +345,8 @@ int main(int argc, char** argv) {
         si = next;
         simitl_reinit_physics(si);
         wg = loadWingGeom(wings[wingIdx].path);
+        unloadAircraft(aircraft);                      // this wing's own model
+        if (!loadAircraft(assetDir, wg, aircraft)) return 1;
         flog.wing = wings[wingIdx].label;
         printf("wing: %s (%s)\n", wings[wingIdx].label.c_str(), wings[wingIdx].path.c_str());
         launch();
