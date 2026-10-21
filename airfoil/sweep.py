@@ -146,16 +146,16 @@ def main():
     # Skin density is the other soft number: whether the LW-PLA actually foams
     # changes wing mass by a factor of two or more, and it lands directly on TWR.
     print("\n=== Printed density sensitivity ===")
-    saved_rho = am.SKIN_AREAL_DENSITY
+    saved_rho = am.FILAMENT_DENSITY
     for rho in [400.0, 600.0, 900.0, 1240.0]:
-        am.SKIN_AREAL_DENSITY = am.WALL_THICKNESS * rho
+        am.FILAMENT_DENSITY = rho
         r = am.evaluate(am.BASELINE)
         label = "foamed" if rho < 700 else ("partly" if rho < 1000 else "solid PLA")
         print(f"  {rho:6.0f} kg/m^3  ({label:9s})"
               f"  wing={float(am.wing_mass(0.256, 0.105, 0.074, 0.016, 0.006)) * 1e3:5.1f} g"
               f"  all-up={float(r['mass']) * 1e3:5.1f} g"
               f"  TWR={float(r['twr']):.2f}")
-    am.SKIN_AREAL_DENSITY = saved_rho
+    am.FILAMENT_DENSITY = saved_rho
 
     # The servo sets root thickness through the hinge-thickness fraction, and
     # that fraction is an assumption rather than a measurement.  It is worth

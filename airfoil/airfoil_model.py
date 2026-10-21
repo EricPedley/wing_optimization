@@ -71,26 +71,25 @@ G = 9.81             # m/s^2
 # thickness here is a constant -- so expect the optimizer to sit on this bound,
 # and read it as "the printer allows this", not "the structure does".
 MAX_SPAN = 0.512             # m, two printer beds, joined at the centreline
-THRUST_PER_MOTOR = 0.035     # kgf, ~35 g.  UNMEASURED -- see note above.
+# Still not bench-measured: set so total static thrust is 1.3 x the built
+# 80 g airframe, which is what flying the built wing feels like (was 35 g).
+THRUST_PER_MOTOR = 0.5 * 1.3 * 0.080     # kgf per motor, 52 g
 PROP_DIAMETER = 0.051        # m, 2 inch
 
 # --- Mass breakdown -----------------------------------------------------------
 #
-# These used to be a single lumped FIXED_MASS of 25 g, which was enough while
-# nothing asked *where* the mass sat.  The centre of gravity does ask, and the
-# answer decides whether the aircraft is stable in pitch at all, so the lump is
-# split into items with chordwise stations.  The sum is still 25 g -- the split
-# reapportions the same mass rather than changing it, so thrust-to-weight and
-# stall speed are untouched by this refactor and any movement in them is a real
-# consequence of the geometry rather than an accounting change.
+# Weighed, per item, on the built aircraft.  The wiring is not a separate item:
+# it was weighed in with whatever it hangs off.  The FC is an AIO board (FC,
+# receiver, and ESC on one), near the centre where its exact station matters
+# least; the motors are the only significant mass forward of the wing, and the
+# battery the largest aft, which is the part that matters for the CG.
 #
-# The split is estimated, not weighed.  Motors and props dominate the forward
-# group and the battery the aft, which is the part that matters for the CG; the
-# avionics are small and near the middle where their exact station matters least.
-BATTERY_MASS = 0.008         # kg, the 1S cell
-MOTOR_MASS = 0.0075          # kg, both motors with their props, bare
-AVIONICS_MASS = 0.0055       # kg, FC + RX + ESC + wiring, near the centre
-SERVO_MASS = 0.004           # kg, both servos
+# These were estimates once, and the estimates came to 25 g against the 36 g
+# actually on the scale -- 11 g that the TWR constraint never saw.
+BATTERY_MASS = 0.013         # kg, the 1S cell
+MOTOR_MASS = 0.007           # kg, both motors with their props, 3.5 g each
+AVIONICS_MASS = 0.007        # kg, AIO board (FC + RX + ESC) and its wiring
+SERVO_MASS = 0.009           # kg, both servos, 4.5 g each
 
 FIXED_MASS = BATTERY_MASS + MOTOR_MASS + AVIONICS_MASS + SERVO_MASS  # kg
 
@@ -102,18 +101,25 @@ FIXED_MASS = BATTERY_MASS + MOTOR_MASS + AVIONICS_MASS + SERVO_MASS  # kg
 # on the scale and once by putting that mass at the end of a lever, and mass is
 # what the binding TWR constraint is made of.
 #
-# Linear in length, per side, for a strut of roughly constant section printed in
-# the same material as the wing.  The figure is estimated rather than weighed,
-# like the rest of this breakdown: a small solid-ish printed strut of a few mm
-# section comes out near half a gram per centimetre in ordinary PLA, so 0.05
-# kg/m is the right order.  It is the *slope* that matters here rather than the
-# value, since a constant offset would not change any decision.
-BOOM_LINEAR_DENSITY = 0.05   # kg/m of standoff, per side
+# As built, each boom is a cylinder of BOOM_DIAMETER on the motor axis, its
+# front face the motor mount, blended smoothly into the nose behind the leading
+# edge.  It is part of the same printed solid as the wing, so it prints the same
+# way: a shell of WALL_THICKNESS, capped at the mount face, around the same
+# honeycomb as the wing (see INFILL_VOLUME_FRACTION).  Only the length standing
+# proud of the leading edge -- the standoff -- is charged here.  The blend into
+# the nose is not modelled separately; it is the kind of solid material near the
+# shell that SHELL_CALIBRATION absorbs.
+BOOM_DIAMETER = 0.011        # m
 
 
 def boom_mass(standoff):
     """Mass of both motor booms, in kg, for a given standoff length."""
-    return 2.0 * BOOM_LINEAR_DENSITY * jnp.maximum(standoff, 0.0)
+    length = jnp.maximum(standoff, 0.0)
+    section = 0.25 * jnp.pi * BOOM_DIAMETER ** 2
+    shell = (jnp.pi * BOOM_DIAMETER * length + section) * WALL_THICKNESS
+    shell_mass = shell * skin_areal_density() / WALL_THICKNESS
+    infill = INFILL_VOLUME_FRACTION * FILAMENT_DENSITY * section * length
+    return 2.0 * (shell_mass + infill)
 
 # Chord fraction where the avionics stack sits.  Small and centrally placed, so
 # this is a weak lever on the CG compared with the battery and the motors; it is
@@ -149,7 +155,7 @@ AVIONICS_STATION = 0.35
 # forward lever the CG has, and it costs the mass of the boom that does the
 # carrying.  Prop clearance floors it, static margin rewards it, and TWR charges
 # for it, which is what makes it a trade rather than a packaging number.  See
-# BOOM_LINEAR_DENSITY: while the boom was massless the reward had no cost and
+# boom_mass: while the boom was massless the reward had no cost and
 # the standoff ran to whatever the box allowed.
 #
 # What it is *not* coupled to is sweep.  Two earlier versions of
@@ -224,7 +230,14 @@ SERVO_FORCE_MARGIN = 1.5
 # a motor 30 mm outboard on a 22 mm standoff ahead of a swept leading edge is a
 # good deal further from the FC than its spanwise station alone suggests, and
 # the harness has to cover the whole run.
-MAX_MOTOR_WIRE = 0.055       # m of wire, FC to motor
+#
+# The motor limit is read off the build rather than guessed: the motors are 60
+# mm out with their mount faces 30 mm aft of the root leading edge, which on the
+# current planform is a 17.7 mm boom off a leading edge 47.7 mm aft of the root,
+# and a straight run of 65.3 mm from the FC.  The harness reaches that, so it is
+# the floor on what the harness can do; it was 55 mm before, which would have
+# ruled the as-built motor station out.
+MAX_MOTOR_WIRE = 0.0855      # m of wire, FC to motor (longer leads soldered on: +20 mm)
 MAX_SERVO_WIRE = 0.060       # m of wire, FC to servo
 
 # Where the flight controller sits, as a chord fraction of the root.  The
@@ -293,9 +306,69 @@ MAX_THICKNESS_STATION = 0.30
 # figure: LW-PLA foams to roughly 0.4-0.6 g/cm^3 when printed hot enough to
 # activate, and stays near 1.2 g/cm^3 when it does not.  The difference is a
 # factor of two or three in wing mass, which propagates straight into TWR.
+#
+# Calibrated against the built airframe.  OrcaSlicer, slicing the CAD at 0.9
+# g/cm^3, predicts 46 g -- 31 g of shell, 8 g of honeycomb, and about 7 g of
+# other solid infill -- and the printed airframe weighs 44 g, so the as-printed
+# density is 0.9 * 44/46.
 WALL_THICKNESS = 0.4e-3      # m
-FILAMENT_DENSITY = 900.0     # kg/m^3, as printed
-SKIN_AREAL_DENSITY = WALL_THICKNESS * FILAMENT_DENSITY  # kg/m^2 of wetted area
+FILAMENT_DENSITY = 860.0     # kg/m^3, as printed
+
+# The skin model is a perimeter-factor estimate of a single wall, and the slicer
+# also lays solid infill against the shell -- top and bottom layers, around
+# holes, wherever a region is too thin for the honeycomb.  Neither has a model
+# here, so both are folded into the shell as one factor: the one that brings
+# shell plus booms to the slicer's shell plus solid infill (38 g at 0.9 g/cm^3)
+# on the current design with its as-built 17.7 mm booms.  That puts the solid
+# infill at the skin centroid, which is wrong in detail but small against the
+# other unmeasured stations in the CG sum.
+SHELL_CALIBRATION = 1.316
+
+
+def skin_areal_density():
+    """Calibrated shell mass per unit wetted area, kg/m^2.
+
+    A function rather than a constant so that sweeping FILAMENT_DENSITY moves
+    shell and infill together.
+    """
+    return WALL_THICKNESS * FILAMENT_DENSITY * SHELL_CALIBRATION
+
+# Infill.  The shell is not empty: the slicer fills it with a 2D hexagonal
+# lattice in the print plane (XY, which is the planform -- the panels print
+# flat) extruded straight through Z and intersected with the solid body.  So
+# every cell wall is a vertical web running the full local depth of the section,
+# and the infill is a honeycomb core whose mass goes with the section's internal
+# *volume* rather than its surface.  That is the distinction that matters: skin
+# mass charges planform area, infill mass charges area times thickness, so it
+# is the term that finally makes a thick root cost something on the scale.
+#
+# A regular hexagonal lattice with flat-to-flat width d (the inscribed circle's
+# diameter) has 2/d of wall length per unit area -- each cell of area
+# (sqrt(3)/2) d^2 owns three of its six edges of length d/sqrt(3).  Each wall is
+# one extrusion line wide.  The lattice is treated as homogenized: at 26 mm
+# cells there are dozens of them across the wing, so the phase of the lattice
+# against the part shifts the answer by much less than the uncertainty in the
+# as-printed density.  Cut-outs (battery bay, servo pockets) are not modelled,
+# so this errs heavy.
+INFILL_CELL_INSCRIBED_DIAMETER = 0.026  # m, flat-to-flat
+INFILL_LINE_WIDTH = WALL_THICKNESS      # m, one extrusion line per web
+INFILL_WALL_LENGTH_PER_AREA = 2.0 / INFILL_CELL_INSCRIBED_DIAMETER  # m/m^2
+# Volume of web per unit volume of enclosed section: the effective infill
+# fraction the slicer would report, about 3% at these numbers.
+INFILL_VOLUME_FRACTION = INFILL_WALL_LENGTH_PER_AREA * INFILL_LINE_WIDTH
+
+# Mean of the normalized section thickness profile over the chord, so a
+# section's enclosed area is this times chord times maximum thickness.  The
+# integral of the NACA four-digit polynomial in thickness_at, term by term,
+# divided by its 0.1 peak.
+SECTION_AREA_FACTOR = (0.2969 * 2.0 / 3.0 - 0.1260 / 2.0 - 0.3516 / 3.0
+                       + 0.2843 / 4.0 - 0.1015 / 5.0) / 0.1000
+# Thickness-weighted chordwise centroid of the same profile, as a chord
+# fraction: where the infill's mass sits within each section.  Forward of mid
+# chord, because the section is deepest there.
+SECTION_AREA_CENTROID = ((0.2969 * 2.0 / 5.0 - 0.1260 / 3.0 - 0.3516 / 4.0
+                          + 0.2843 / 5.0 - 0.1015 / 6.0) / 0.1000
+                         / SECTION_AREA_FACTOR)
 
 # --- Model constants ----------------------------------------------------------
 
@@ -859,7 +932,43 @@ def wing_mass(span, root_chord, tip_chord, root_thickness, tip_thickness):
         + tip_thickness / jnp.maximum(tip_chord, 1e-9)
     )
     perimeter_factor = 2.0 * (1.0 + 1.5 * mean_thickness_ratio ** 2)
-    return area * perimeter_factor * SKIN_AREAL_DENSITY
+    return area * perimeter_factor * skin_areal_density()
+
+
+def wing_internal_volume(span, root_chord, tip_chord, root_thickness,
+                         tip_thickness):
+    """Volume enclosed by the wing skin, in m^3.
+
+    Each section encloses SECTION_AREA_FACTOR * chord * thickness, less the
+    depth the skin itself takes up top and bottom.  Chord and thickness are both
+    linear across the tapered panel, so their product is quadratic and its
+    integral closed form; the centre strip is a prism of the root section.
+    """
+    f0 = root_section_fraction(span)
+    semi = 0.5 * span
+    span_root = f0 * semi
+    span_taper = (1.0 - f0) * semi
+
+    int_ct_root = root_chord * root_thickness * span_root
+    int_ct_taper = span_taper * (
+        root_chord * root_thickness
+        + 0.5 * (root_chord * tip_thickness + tip_chord * root_thickness)
+        + tip_chord * tip_thickness) / 3.0
+    area, _ = planform(span, root_chord, tip_chord)
+    gross = 2.0 * SECTION_AREA_FACTOR * (int_ct_root + int_ct_taper)
+    return jnp.maximum(gross - 2.0 * WALL_THICKNESS * area, 0.0)
+
+
+def infill_mass(span, root_chord, tip_chord, root_thickness, tip_thickness):
+    """Mass of the honeycomb infill inside the shell, in kg.
+
+    The webs run the full internal depth wherever they fall, so the infill is a
+    fixed volume fraction of the enclosed section -- see
+    INFILL_VOLUME_FRACTION.
+    """
+    return (INFILL_VOLUME_FRACTION * FILAMENT_DENSITY
+            * wing_internal_volume(span, root_chord, tip_chord,
+                                   root_thickness, tip_thickness))
 
 
 def total_mass(span, root_chord, tip_chord, root_thickness, tip_thickness,
@@ -871,6 +980,8 @@ def total_mass(span, root_chord, tip_chord, root_thickness, tip_thickness,
     """
     return (wing_mass(span, root_chord, tip_chord, root_thickness,
                       tip_thickness)
+            + infill_mass(span, root_chord, tip_chord, root_thickness,
+                          tip_thickness)
             + FIXED_MASS
             + boom_mass(standoff))
 
@@ -885,7 +996,9 @@ def total_mass(span, root_chord, tip_chord, root_thickness, tip_thickness,
 
 
 def motor_station(standoff):
-    """Chordwise position of the motor mass centre, in m aft of the root LE.
+    """Chordwise position of the motor mass centre, in m aft of the leading
+    edge *at the motor's own spanwise station*.  See :func:`motor_le_x` for
+    where that leading edge is.
 
     Derived from the prop rather than chosen.  Working forward from the leading
     edge: the mount pad stands proud by ``standoff``, the motor body
@@ -940,6 +1053,20 @@ def prop_clearance_slack(standoff):
     return standoff - PROP_TIP_CLEARANCE
 
 
+def motor_le_x(span, le_sweep_deg, motor_y):
+    """Leading edge at the motor's spanwise station, in m aft of the root LE.
+
+    Where the boom leaves the wing, and so the origin both motor_station and
+    the boom are measured from.  On a swept wing this is well aft of the root:
+    at 41 degrees and 60 mm out it is 48 mm, which is more than the boom is
+    long.  The CG sum and the wire run read it from here so the two cannot
+    disagree about where the motor is.
+    """
+    return leading_edge_x(span, jnp.abs(motor_y) / jnp.maximum(0.5 * span,
+                                                               1e-9),
+                          le_sweep_deg)
+
+
 def fc_station(root_chord):
     """Chordwise position of the flight controller, in m aft of the root LE.
 
@@ -975,10 +1102,7 @@ def motor_wire_length(span, root_chord, le_sweep_deg, motor_y, standoff):
     # Chordwise: FC to the motor's own leading edge, then forward along the boom.
     # motor_station is negative (ahead of the LE), so subtracting it adds length.
     x_fc = fc_station(root_chord)
-    x_motor = (leading_edge_x(span, jnp.abs(motor_y) / jnp.maximum(0.5 * span,
-                                                                  1e-9),
-                              le_sweep_deg)
-               + motor_station(standoff))
+    x_motor = motor_le_x(span, le_sweep_deg, motor_y) + motor_station(standoff)
     dx = x_fc - x_motor
     return jnp.sqrt(dy ** 2 + dx ** 2)
 
@@ -1050,9 +1174,46 @@ def wing_centroid_x(span, root_chord, tip_chord, le_sweep_deg):
     return moment / jnp.maximum(total_area, 1e-12)
 
 
+def infill_centroid_x(span, root_chord, tip_chord, root_thickness,
+                      tip_thickness, le_sweep_deg):
+    """Chordwise centroid of the infill, in m aft of the root LE.
+
+    Weighted by section area (chord times thickness) rather than chord alone,
+    and sitting at SECTION_AREA_CENTROID of each chord rather than mid chord, so
+    it lands inboard and forward of the skin centroid.  The panel integrand is
+    cubic in the taper fraction, which three-point Simpson still integrates
+    exactly.  The skin-thickness deduction in wing_internal_volume is ignored
+    here; it shifts the centroid by a fraction of a millimetre.
+    """
+    f0 = root_section_fraction(span)
+    semi = 0.5 * span
+    span_root = f0 * semi
+    span_taper = (1.0 - f0) * semi
+
+    w_root = root_chord * root_thickness * span_root
+    x_root = SECTION_AREA_CENTROID * root_chord
+
+    def panel_integrand(t):
+        span_fraction = f0 + t * (1.0 - f0)
+        chord = root_chord + (tip_chord - root_chord) * t
+        thickness = root_thickness + (tip_thickness - root_thickness) * t
+        le = leading_edge_x(span, span_fraction, le_sweep_deg)
+        w = chord * thickness
+        return w, w * (le + SECTION_AREA_CENTROID * chord)
+
+    w0, m0 = panel_integrand(0.0)
+    w1, m1 = panel_integrand(0.5)
+    w2, m2 = panel_integrand(1.0)
+    simpson = lambda a, b, c: (a + 4.0 * b + c) / 6.0
+    w_taper = simpson(w0, w1, w2) * span_taper
+    moment_taper = simpson(m0, m1, m2) * span_taper
+
+    return ((w_root * x_root + moment_taper)
+            / jnp.maximum(w_root + w_taper, 1e-12))
+
 def cg_station(span, root_chord, tip_chord, root_thickness, tip_thickness,
                le_sweep_deg, battery_station, servo_chord_frac,
-               servo_span_frac, standoff):
+               servo_span_frac, standoff, motor_y):
     """Centre of gravity, in m aft of the root leading edge.
 
     A mass-weighted sum over every item the aircraft is made of.  The wing skin
@@ -1063,13 +1224,13 @@ def cg_station(span, root_chord, tip_chord, root_thickness, tip_thickness,
 
     The servos are placed at their own spanwise station's leading edge plus
     their chordwise fraction, so moving them fore and aft moves the CG the way
-    it really would.  It is a small term -- 4 g against 42 -- but it is free to
+    it really would.  It is a small term -- 9 g against 80 -- but it is free to
     include and it stops servo_chord_frac from being decided purely by
     packaging.
     """
     items = mass_items(span, root_chord, tip_chord, root_thickness,
                        tip_thickness, le_sweep_deg, battery_station,
-                       servo_chord_frac, servo_span_frac, standoff)
+                       servo_chord_frac, servo_span_frac, standoff, motor_y)
     mass = sum(m for m, _ in items.values())
     moment = sum(m * x for m, x in items.values())
     return moment / jnp.maximum(mass, 1e-12)
@@ -1077,7 +1238,7 @@ def cg_station(span, root_chord, tip_chord, root_thickness, tip_thickness,
 
 def mass_items(span, root_chord, tip_chord, root_thickness, tip_thickness,
                le_sweep_deg, battery_station, servo_chord_frac,
-               servo_span_frac, standoff):
+               servo_span_frac, standoff, motor_y):
     """Every item of mass as ``name -> (mass in kg, station in m aft of root LE)``.
 
     The breakdown :func:`cg_station` sums, exposed rather than kept internal so
@@ -1088,6 +1249,10 @@ def mass_items(span, root_chord, tip_chord, root_thickness, tip_thickness,
     w_mass = wing_mass(span, root_chord, tip_chord, root_thickness,
                        tip_thickness)
     x_wing = wing_centroid_x(span, root_chord, tip_chord, le_sweep_deg)
+    i_mass = infill_mass(span, root_chord, tip_chord, root_thickness,
+                         tip_thickness)
+    x_infill = infill_centroid_x(span, root_chord, tip_chord, root_thickness,
+                                 tip_thickness, le_sweep_deg)
 
     # Battery: a box on the centreline whose forward face is at its station, so
     # its mass acts half its own length aft of that.
@@ -1102,10 +1267,12 @@ def mass_items(span, root_chord, tip_chord, root_thickness, tip_thickness,
     # Avionics: near the centreline at a fixed fraction of the root chord.
     x_avionics = AVIONICS_STATION * root_chord
 
-    # Motors: ahead of the leading edge, hence negative.  Their own station is
-    # swept aft with the wing, so the sweep does not buy as much forward arm as
-    # the bare standoff suggests.
-    x_le_motor = leading_edge_x(span, 0.0, le_sweep_deg)
+    # Motors: ahead of the leading edge at their own spanwise station, which
+    # sweep has carried aft -- so on this wing they sit aft of the root LE
+    # despite the boom, and the sweep buys much less forward arm than the bare
+    # standoff suggests.  This used to read the leading edge at the root, which
+    # put motors 60 mm out some 48 mm further forward than they are.
+    x_le_motor = motor_le_x(span, le_sweep_deg, motor_y)
     x_motor = x_le_motor + motor_station(standoff)
 
     # Booms: struts running from the leading edge forward to the mount face, so
@@ -1120,6 +1287,7 @@ def mass_items(span, root_chord, tip_chord, root_thickness, tip_thickness,
 
     return {
         "wing": (w_mass, x_wing),
+        "infill": (i_mass, x_infill),
         "battery": (BATTERY_MASS, x_battery),
         "servos": (SERVO_MASS, x_servo),
         "avionics": (AVIONICS_MASS, x_avionics),
@@ -1169,7 +1337,7 @@ def aerodynamic_centre_x(span, root_chord, tip_chord, le_sweep_deg):
 
 def static_margin(span, root_chord, tip_chord, root_thickness, tip_thickness,
                   le_sweep_deg, battery_station, servo_chord_frac,
-                  servo_span_frac, standoff, mac):
+                  servo_span_frac, standoff, motor_y, mac):
     """Static margin, as a fraction of the mean aerodynamic chord.
 
     Positive means the centre of gravity is ahead of the aerodynamic centre,
@@ -1184,7 +1352,7 @@ def static_margin(span, root_chord, tip_chord, root_thickness, tip_thickness,
     """
     x_cg = cg_station(span, root_chord, tip_chord, root_thickness,
                       tip_thickness, le_sweep_deg, battery_station,
-                      servo_chord_frac, servo_span_frac, standoff)
+                      servo_chord_frac, servo_span_frac, standoff, motor_y)
     x_ac = aerodynamic_centre_x(span, root_chord, tip_chord, le_sweep_deg)
     return (x_ac - x_cg) / jnp.maximum(mac, 1e-9)
 
@@ -1538,8 +1706,13 @@ def inertia(span, root_chord, tip_chord, root_thickness, tip_thickness,
     Roll uses the span, pitch the chord, and yaw both, which is why a long-span
     low-chord wing is sluggish in roll and quick in pitch.
     """
-    w_mass = wing_mass(span, root_chord, tip_chord, root_thickness,
-                       tip_thickness)
+    # Infill is lumped in with the skin.  It sits more inboard (it follows
+    # chord times thickness, not chord), so b^2/12 overstates its roll share a
+    # little, in the same direction as the taper error below.
+    w_mass = (wing_mass(span, root_chord, tip_chord, root_thickness,
+                        tip_thickness)
+              + infill_mass(span, root_chord, tip_chord, root_thickness,
+                            tip_thickness))
     _, mac = planform(span, root_chord, tip_chord)
 
     # Lamina about its own centroid: b^2/12 for roll, c^2/12 for pitch.  The
@@ -1790,7 +1963,8 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
     margin = static_margin(
         span, g["root_chord"], g["tip_chord"], g["root_thickness"],
         g["tip_thickness"], g["le_sweep_deg"], g["battery_station"],
-        g["servo_chord_frac"], g["servo_span_frac"], g["motor_standoff"], mac)
+        g["servo_chord_frac"], g["servo_span_frac"], g["motor_standoff"],
+        g["motor_y"], mac)
     cl_cruise = cruise_lift_coefficient(mass, area, v_cruise)
     eta_trim = trim_deflection_deg(cm_c4, cl_cruise, margin, g["x_hinge"])
     alpha_trim = trim_alpha_deg(cl_cruise, g["camber_a1"], g["camber_a2"])
@@ -1962,7 +2136,8 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
         "cg_station": cg_station(
             span, g["root_chord"], g["tip_chord"], g["root_thickness"],
             g["tip_thickness"], g["le_sweep_deg"], g["battery_station"],
-            g["servo_chord_frac"], g["servo_span_frac"], g["motor_standoff"]),
+            g["servo_chord_frac"], g["servo_span_frac"], g["motor_standoff"],
+            g["motor_y"]),
         "ac_station": aerodynamic_centre_x(
             span, g["root_chord"], g["tip_chord"], g["le_sweep_deg"]),
         "cl_cruise": cl_cruise,
@@ -2250,7 +2425,7 @@ YAW_AUTHORITY_WEIGHT = 0.002
 # Worth keeping as a worked example of the distinction this file keeps drawing:
 # a flat cost is sometimes a variable the objective genuinely cannot see, and
 # sometimes a term missing from the mass budget.  A tie-break is right for the
-# first and papers over the second.  See BOOM_LINEAR_DENSITY.
+# first and papers over the second.  See boom_mass.
 
 
 def _shortfall(value, floor):

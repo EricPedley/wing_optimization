@@ -145,7 +145,7 @@ def planform_figure(p=None):
         float(g["root_thickness"]), float(g["tip_thickness"]),
         le_sweep, float(g["battery_station"]),
         float(g["servo_chord_frac"]), float(g["servo_span_frac"]),
-        float(g["motor_standoff"]))
+        float(g["motor_standoff"]), float(g["motor_y"]))
     total = sum(float(m) for m, _ in items.values())
     breakdown = "<br>".join(
         f"{k}: {float(m) * 1e3:.1f} g at {float(s) * 1e3:+.0f} mm"

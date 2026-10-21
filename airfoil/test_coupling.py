@@ -19,6 +19,7 @@ import airfoil.linkage_coupling as lc  # noqa: E402
 import airfoil.optimize as ao  # noqa: E402
 
 
+
 def test_flap_efficiency_is_flat_below_stall():
     """required_deflection_deg inverts a floor by dividing by the slope at one
     degree, which is only correct while the efficiency factor is exactly one.
@@ -198,7 +199,7 @@ def test_static_margin_sign_and_sweep_direction():
     _, mac = am.planform(args[0], args[1], args[2])
     tail = [float(g["battery_station"]), float(g["servo_chord_frac"]),
             float(g["servo_span_frac"]), float(g["motor_standoff"]),
-            float(mac)]
+            float(g["motor_y"]), float(mac)]
     margins = [float(am.static_margin(*args, s, *tail)) for s in (0.0, 20.0, 40.0)]
     assert margins[0] < margins[1] < margins[2]
 
@@ -366,22 +367,29 @@ def test_mass_items_reproduce_the_cg():
     args = [float(g[k]) for k in
             ("span", "root_chord", "tip_chord", "root_thickness",
              "tip_thickness", "le_sweep_deg", "battery_station",
-             "servo_chord_frac", "servo_span_frac", "motor_standoff")]
+             "servo_chord_frac", "servo_span_frac", "motor_standoff",
+             "motor_y")]
     items = am.mass_items(*args)
     total = sum(float(m) for m, _ in items.values())
     moment = sum(float(m) * float(x) for m, x in items.values())
     assert moment / total == pytest.approx(float(am.cg_station(*args)))
     # And the mass it accounts for is the whole aircraft, not a subset.
-    expected = (float(am.wing_mass(*args[:5])) + am.FIXED_MASS
+    expected = (float(am.wing_mass(*args[:5]))
+                + float(am.infill_mass(*args[:5])) + am.FIXED_MASS
                 + float(am.boom_mass(float(g["motor_standoff"]))))
     assert total == pytest.approx(expected)
 
 
-def test_only_the_motors_and_their_booms_are_ahead_of_the_wing():
+def test_the_motors_and_their_booms_are_the_forward_most_mass():
     """The motors and the booms carrying them pull the centre of gravity
-    forward and nothing else does.  That is the whole reason a tailless wing
-    with the battery inside it can balance, so if the motor station ever goes
-    positive the balance model has lost its only forward lever.
+    forward and nothing else does as much.  That is the whole reason a tailless
+    wing with the battery inside it can balance, so if the motor station ever
+    goes positive the balance model has lost its only forward lever.
+
+    Positive relative to the leading edge *at the motor*: sweep carries that
+    well aft of the root, so on a swept wing the motors can sit aft of the root
+    LE and still be the forward-most items.  The CG once measured them from the
+    root LE, which put them 48 mm further forward than the build has them.
 
     The boom is the shorter arm of the two: it is a strut spread along the
     standoff, so its mass acts at the midpoint while the motor's acts at the
@@ -391,12 +399,15 @@ def test_only_the_motors_and_their_booms_are_ahead_of_the_wing():
     args = [float(g[k]) for k in
             ("span", "root_chord", "tip_chord", "root_thickness",
              "tip_thickness", "le_sweep_deg", "battery_station",
-             "servo_chord_frac", "servo_span_frac", "motor_standoff")]
+             "servo_chord_frac", "servo_span_frac", "motor_standoff",
+             "motor_y")]
     items = am.mass_items(*args)
     assert float(am.motor_station(float(g["motor_standoff"]))) < 0.0
-    ahead = [k for k, (_, x) in items.items() if float(x) < 0.0]
-    assert sorted(ahead) == ["booms", "motors"]
-    assert float(items["motors"][1]) < float(items["booms"][1]) < 0.0
+    order = sorted(items, key=lambda k: float(items[k][1]))
+    assert order[:2] == ["motors", "booms"]
+    le = float(am.motor_le_x(float(g["span"]), float(g["le_sweep_deg"]),
+                             float(g["motor_y"])))
+    assert float(items["motors"][1]) < float(items["booms"][1]) < le
 
 
 def test_a_longer_boom_costs_mass_and_thrust_to_weight():
@@ -458,9 +469,16 @@ def test_yaw_authority_pulls_the_motors_apart():
     r_in, r_out = am.evaluate(inboard), am.evaluate(outboard)
     assert abs(float(r_out["authority"]["cruise"]["alpha_yaw"])) > \
         abs(float(r_in["authority"]["cruise"]["alpha_yaw"]))
-    # Both are feasible on wire reach at these stations, so the cost difference
-    # is the yaw reward rather than a constraint firing.
-    assert float(am.cost(outboard)) < float(am.cost(inboard))
+    # Both are feasible on wire reach at these stations.  They are not equal on
+    # balance: sweep carries an outboard motor aft, so moving it out costs
+    # static margin, and that is a real price rather than noise.  Net it out so
+    # what is left is the yaw reward.
+    def balance_penalty(q):
+        v = float(am.constraints(q)["static_margin"])
+        return am.CONSTRAINT_WEIGHT * v ** 2
+    assert (float(am.cost(outboard)) - balance_penalty(outboard)
+            < float(am.cost(inboard)) - balance_penalty(inboard))
+    assert (float(r_out["static_margin"]) < float(r_in["static_margin"]))
 
 
 def test_motor_wire_is_measured_from_the_flight_controller():
