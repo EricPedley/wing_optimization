@@ -74,23 +74,37 @@ SOFTMIN_DEG = 0.15
 def strip_wing(am, g, r):
     """The optimizer's geometry as a sim/wing_jax wing dict."""
     span, rc, tc = g["span"], g["root_chord"], g["tip_chord"]
-    semi = 0.5 * span
     rhw = 0.5 * am.ROOT_SECTION_WIDTH
-    tan_le = jnp.tan(jnp.radians(g["le_sweep_deg"]))
+    pf = am.planform_of(g)
+    c4_in, c4_out = am.pf_panel_sweeps(pf, 0.25)
     # hinge line: x_hinge of the local chord behind the local leading edge
-    tan_h = tan_le + g["x_hinge"] * (tc - rc) / jnp.maximum(semi - rhw, 1e-9)
-    motor_le = am.leading_edge_x(span, jnp.abs(g["motor_y"]) / semi, g["le_sweep_deg"])
+    h_in, h_out = am.pf_panel_sweeps(pf, g["x_hinge"])
+    motor_le = am.leading_edge_x(span, jnp.abs(g["motor_y"]) / (0.5 * span),
+                                 g["le_sweep_deg"], pf=pf)
+    # the strips interpolate the thickness ratio linearly; the break's is that
+    # line's value plus the break section's departure from the straight wing
+    # (whose thickness and chord, not their ratio, are linear)
+    tb = g["break_frac"]
+    tau_r, tau_t = g["root_thickness"] / rc, g["tip_thickness"] / tc
+    line = lambda r_, t_: r_ + (t_ - r_) * tb
+    tc_break = (line(tau_r, tau_t) + pf.thick[2] / pf.chord[2]
+                - line(g["root_thickness"], g["tip_thickness"]) / line(rc, tc))
     return {
         "span": span, "root_chord": rc, "tip_chord": tc, "root_half_width": rhw,
         "le_sweep_deg": g["le_sweep_deg"],
-        "sweep_c4_deg": am.quarter_chord_sweep_deg(span, rc, tc, g["le_sweep_deg"]),
-        "hinge_sweep_deg": jnp.degrees(jnp.arctan(tan_h)),
+        "sweep_c4_deg": c4_in, "hinge_sweep_deg": h_in,
         "twist_tip_deg": g["twist_tip_deg"],
         "twist_exponent": g["twist_exponent"],
-        "camber_blend_exponent": g["camber_blend_exponent"],
-        "tc_root": g["root_thickness"] / rc, "tc_tip": g["tip_thickness"] / tc,
+        "camber_blend_exponent": 1.0,
+        "tc_root": tau_r, "tc_tip": tau_t,
         "a1_root": g["camber_a1"], "a2_root": g["camber_a2"],
         "a1_tip": g["tip_camber_a1"], "a2_tip": g["tip_camber_a2"],
+        # the break section and the outer panel
+        "break_t": g["break_frac"], "break_chord": pf.chord[2],
+        "tc_break": tc_break,
+        "a1_break": pf.a1[2], "a2_break": pf.a2[2],
+        "le_sweep_outer_deg": g["le_sweep_deg"] + g["outer_sweep_delta_deg"],
+        "sweep_c4_outer_deg": c4_out, "hinge_sweep_outer_deg": h_out,
         "x_hinge": g["x_hinge"],
         "elevon_in": g["elevon_inboard_y"], "elevon_out": g["elevon_outboard_y"],
         "motor_y": g["motor_y"], "motor_x_aft": motor_le - g["motor_standoff"],

@@ -43,20 +43,43 @@ def _section_fns():
     return th, cb
 
 
+def _pw(u, ub, root, brk, tip):
+    """Piecewise linear in u through (0, root), (ub, brk), (1, tip)."""
+    if u > ub:
+        return brk + (tip - brk) * (u - ub) / max(1.0 - ub, 1e-9)
+    return root + (brk - root) * u / max(ub, 1e-9)
+
+
+def section_geom(d, ay):
+    """(chord, thickness ratio, a1, a2, twist rad, leading edge aft) at
+    |y| = ay, as the physics lays out its strips: linear root to tip, or
+    through the "break" section on two panels."""
+    semi = 0.5 * d["span"]
+    rhw = d["rootHalfWidth"]
+    t = float(np.clip((ay - rhw) / max(semi - rhw, 1e-9), 0.0, 1.0))
+    n = d.get("camberBlendExponent", 1.0)
+    c = d["camber"]
+    b = d.get("break", {})
+    tb = b.get("t", 0.5)
+    lin = lambda r, e, u=tb: r + (e - r) * u
+    cb_w, cb_b = t ** n, tb ** n
+    chord = _pw(t, tb, d["rootChord"], b.get("chord", lin(d["rootChord"], d["tipChord"])), d["tipChord"])
+    tc = _pw(t, tb, d["thicknessRatioRoot"],
+             b.get("thicknessRatio", lin(d["thicknessRatioRoot"], d["thicknessRatioTip"])),
+             d["thicknessRatioTip"])
+    a1 = _pw(cb_w, cb_b, c["a1Root"], b.get("a1", lin(c["a1Root"], c["a1Tip"], cb_b)), c["a1Tip"])
+    a2 = _pw(cb_w, cb_b, c["a2Root"], b.get("a2", lin(c["a2Root"], c["a2Tip"], cb_b)), c["a2Tip"])
+    twist = np.radians(d.get("twistTipDeg", 0.0) * t ** d.get("twistExponent", 1.0))
+    yt, yb = max(ay - rhw, 0.0), tb * (semi - rhw)
+    le = (np.tan(np.radians(d["leSweepDeg"])) * min(yt, yb)
+          + np.tan(np.radians(b.get("leSweepOuterDeg", d["leSweepDeg"]))) * max(yt - yb, 0.0))
+    return chord, tc, a1, a2, twist, le
+
+
 def station(d, ay, xs, th, cb):
     """Upper and lower surface points (CAD frame) of the section at |y| = ay
     on the right wing, for chord fractions xs."""
-    semi = 0.5 * d["span"]
-    rhw = d["rootHalfWidth"]
-    t = np.clip((ay - rhw) / max(semi - rhw, 1e-9), 0.0, 1.0)
-    chord = d["rootChord"] + (d["tipChord"] - d["rootChord"]) * t
-    tc = d["thicknessRatioRoot"] + (d["thicknessRatioTip"] - d["thicknessRatioRoot"]) * t
-    cb_w = t ** d.get("camberBlendExponent", 1.0)
-    c = d["camber"]
-    a1 = c["a1Root"] + (c["a1Tip"] - c["a1Root"]) * cb_w
-    a2 = c["a2Root"] + (c["a2Tip"] - c["a2Root"]) * cb_w
-    twist = np.radians(d.get("twistTipDeg", 0.0) * t ** d.get("twistExponent", 1.0))
-    le = np.tan(np.radians(d["leSweepDeg"])) * max(ay - rhw, 0.0)
+    chord, tc, a1, a2, twist, le = section_geom(d, ay)
 
     zc = cb(xs, a1, a2)
     ht = 0.5 * th(xs, tc)
@@ -112,11 +135,10 @@ def _boom(d):
     """The right motor boom: a cylinder along x from the motor mount back
     into the wing at the motor's span station (the front end draws the motor
     and prop on its own)."""
-    rhw = d["rootHalfWidth"]
     y = -d["motorY"]
     z = -d.get("motorZ", 0.0)
     x_front = -d["motorXAft"] - 0.004               # mount face, behind the motor body
-    le = -np.tan(np.radians(d["leSweepDeg"])) * max(d["motorY"] - rhw, 0.0)
+    le = -section_geom(d, d["motorY"])[5]
     x_back = le - 0.01                              # 10 mm into the wing
     if x_front <= x_back:
         return []
@@ -136,7 +158,9 @@ def build(d):
     th, cb = _section_fns()
     semi = 0.5 * d["span"]
     e_in, e_out, xh = d["elevonInboardY"], d["elevonOutboardY"], d["xHinge"]
-    ays = np.unique(np.concatenate([np.linspace(0.0, semi, N_SPAN), [e_in, e_out]]))
+    rhw = d["rootHalfWidth"]
+    kinks = [rhw + d["break"]["t"] * (semi - rhw)] if "break" in d else []
+    ays = np.unique(np.concatenate([np.linspace(0.0, semi, N_SPAN), [e_in, e_out], kinks]))
     inner = ays[ays <= e_in + 1e-12]
     flap = ays[(ays >= e_in - 1e-12) & (ays <= e_out + 1e-12)]
     outer = ays[ays >= e_out - 1e-12]
@@ -144,13 +168,17 @@ def build(d):
     # The hinge is the straight line the physics hinges on: swept at
     # hingeSweepDeg, through the mean hinge chord fraction xHinge at the
     # middle of the elevon -- so its chord fraction varies along the span.
-    rhw = d["rootHalfWidth"]
-    chord = lambda ay: d["rootChord"] + (d["tipChord"] - d["rootChord"]) * np.clip(
-        (ay - rhw) / max(semi - rhw, 1e-9), 0.0, 1.0)
-    le = lambda ay: np.tan(np.radians(d["leSweepDeg"])) * max(ay - rhw, 0.0)
-    mid = 0.5 * (e_in + e_out)
-    tan_h = np.tan(np.radians(d.get("hingeSweepDeg", d["leSweepDeg"])))
-    hinge_aft = lambda ay: le(mid) + xh * chord(mid) + tan_h * (ay - mid)
+    chord = lambda ay: section_geom(d, ay)[0]
+    le = lambda ay: section_geom(d, ay)[5]
+    if "break" in d:
+        # a hinge is straight: through xHinge of the chord at the elevon's
+        # two ends (the physics sweeps it panel by panel)
+        h0, h1 = le(e_in) + xh * chord(e_in), le(e_out) + xh * chord(e_out)
+        hinge_aft = lambda ay: h0 + (h1 - h0) * (ay - e_in) / max(e_out - e_in, 1e-9)
+    else:
+        mid = 0.5 * (e_in + e_out)
+        tan_h = np.tan(np.radians(d.get("hingeSweepDeg", d["leSweepDeg"])))
+        hinge_aft = lambda ay: le(mid) + xh * chord(mid) + tan_h * (ay - mid)
     xh_at = lambda ay: float(np.clip((hinge_aft(ay) - le(ay)) / chord(ay), 0.05, 0.98))
     zero, one = (lambda ay: 0.0), (lambda ay: 1.0)
 

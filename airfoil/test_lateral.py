@@ -82,8 +82,29 @@ def test_tip_camber_floor(built):
     assert float(am.constraints(bad)["tip_camber_floor"]) > 0.0
 
 
-def test_shape_exponent_gradients(built):
-    p = with_vars(built, twist_tip_deg=-4.0, twist_exponent=1.5, camber_blend_exponent=1.5)
+BREAK_VARS = ("break_frac", "break_chord_frac", "break_thickness_frac",
+              "break_camber_frac", "outer_sweep_delta_deg")
+
+
+def test_shape_gradients(built):
+    """Finite gradients for the twist shape and every break variable, with a
+    break off the straight line (a body that tapers fast past 40% span)."""
+    p = with_vars(built, twist_tip_deg=-4.0, twist_exponent=1.5, break_frac=0.4,
+                  break_chord_frac=0.8, break_thickness_frac=0.7,
+                  break_camber_frac=0.3, outer_sweep_delta_deg=-5.0)
     g = jax.grad(am.cost)(p)
-    for n in ("twist_exponent", "camber_blend_exponent"):
+    for n in ("twist_exponent",) + BREAK_VARS:
         assert bool(jnp.isfinite(g[am.DESIGN_VARS.index(n)])), n
+
+
+def test_break_on_the_line_changes_nothing(built):
+    """Moving the break along the straight root-to-tip line is the same wing:
+    mass, balance, trim and the strip model's lateral checks all agree."""
+    moved = with_vars(built, break_frac=0.3, break_chord_frac=0.7,
+                      break_thickness_frac=0.7, break_camber_frac=0.7)
+    a, b = am.evaluate(built), am.evaluate(moved)
+    for k in ("mass", "cg_station", "static_margin", "i_roll", "area", "mac", "alpha_trim"):
+        assert abs(float(a[k]) - float(b[k])) <= 1e-9 * max(1.0, abs(float(a[k]))), k
+    la, lb = am.lateral_evaluate(built), am.lateral_evaluate(moved)
+    for k in ("elevon_yaw_cruise",):
+        assert abs(float(la[k]) - float(lb[k])) < 1e-9, k

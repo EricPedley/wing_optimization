@@ -51,7 +51,11 @@ WING_KEYS = (
     "cl_max_base", "cl_max_camber_gain", "cl_max_tc_gain", "cl_max_tc_ref",
     "cl_max_re_gain", "cl_max_re_ref", "cl_max_ceiling", "flap_effectiveness",
     "flap_stall_deg", "flap_sat_deg", "slipstream_dev", "slipstream_width",
-    "cd0", "flap_drag_k", "cdmax")
+    "cd0", "flap_drag_k", "cdmax",
+    # the break section between root and tip (wing_model.Params fills in the
+    # straight line when a config has none)
+    "break_t", "break_chord", "tc_break", "a1_break", "a2_break",
+    "le_sweep_outer_deg", "sweep_c4_outer_deg", "hinge_sweep_outer_deg")
 
 
 def wing_from_params(p):
@@ -73,15 +77,34 @@ def strips(w, n=33):
     def tpow(n):     # t^n, with a finite gradient in n where t = 0
         pos = t > 0.0
         return jnp.where(pos, jnp.where(pos, t, 1.0) ** n, 0.0)
+    tb = w["break_t"]
+    outer = t > tb
+
+    def pw(u, ub, root, brk, tip):
+        """Piecewise linear in u through (0, root), (ub, brk), (1, tip)."""
+        inner = root + (brk - root) * u / jnp.maximum(ub, 1e-9)
+        out = brk + (tip - brk) * (u - ub) / jnp.maximum(1.0 - ub, 1e-9)
+        return jnp.where(u > ub, out, inner)
+    # camber blends by t^n: the break sits at tb^n on that scale
     tcb = tpow(w["camber_blend_exponent"])
+    tbb = jnp.where(tb > 0.0, jnp.where(tb > 0.0, tb, 1.0) ** w["camber_blend_exponent"], 0.0)
+    semi_t = semi - w["root_half_width"]
+    yb = tb * semi_t
+    yt = jnp.maximum(ay - w["root_half_width"], 0.0)
+    tan_in = jnp.tan(w["le_sweep_deg"] * DEG2RAD)
+    tan_out = jnp.tan(w["le_sweep_outer_deg"] * DEG2RAD)
+    tapered = ay > w["root_half_width"]
     s = dict(
         y=y, dy=jnp.full(n, dy), t=t,
-        chord=w["root_chord"] + (w["tip_chord"] - w["root_chord"]) * t,
-        tc=w["tc_root"] + (w["tc_tip"] - w["tc_root"]) * t,
-        leX=jnp.tan(w["le_sweep_deg"] * DEG2RAD) * jnp.maximum(ay - w["root_half_width"], 0.0),
-        a1=w["a1_root"] + (w["a1_tip"] - w["a1_root"]) * tcb,
-        a2=w["a2_root"] + (w["a2_tip"] - w["a2_root"]) * tcb,
+        chord=pw(t, tb, w["root_chord"], w["break_chord"], w["tip_chord"]),
+        tc=pw(t, tb, w["tc_root"], w["tc_break"], w["tc_tip"]),
+        leX=tan_in * jnp.minimum(yt, yb) + tan_out * jnp.maximum(yt - yb, 0.0),
+        a1=pw(tcb, tbb, w["a1_root"], w["a1_break"], w["a1_tip"]),
+        a2=pw(tcb, tbb, w["a2_root"], w["a2_break"], w["a2_tip"]),
         twist=w["twist_tip_deg"] * DEG2RAD * tpow(w["twist_exponent"]),
+        # quarter-chord and hinge sweep of the strip's panel (0 on the centre strip)
+        lam=jnp.where(tapered, jnp.where(outer, w["sweep_c4_outer_deg"], w["sweep_c4_deg"]), 0.0) * DEG2RAD,
+        lam_h=jnp.where(outer, w["hinge_sweep_outer_deg"], w["hinge_sweep_deg"]) * DEG2RAD,
         flap=flap, right=y > 0.0)
     s["K"] = downwash_matrix(y, dy)
     s["camber_max"] = camber_max(s["a1"], s["a2"])
@@ -170,7 +193,7 @@ def _frame(w, s, vel, omega, thrust_rl):
     wash = induced_velocity(thrust, v[:, 0], disk_area)
     v = v.at[:, 0].add(jnp.where(in_wash, w["slipstream_dev"] * 2.0 * wash, 0.0))
 
-    lam = jnp.where(ay > w["root_half_width"], w["sweep_c4_deg"] * DEG2RAD, 0.0)
+    lam = s["lam"]
     side = jnp.where(s["right"], 1.0, -1.0)
     zeros = jnp.zeros_like(y)
     s_hat = jnp.stack([-jnp.sin(lam), side * jnp.cos(lam), zeros], 1)
@@ -221,8 +244,8 @@ def flow(w, s, vel, omega, elevons, thrust_rl):
         lift_rev = -2.0 * (th_r - jnp.sin(th_r)) * eff
         fls = jnp.where(rev, lift_rev, lift_fwd)
         fms = jnp.where(rev, 0.0, mom_fwd)
-        ch = jnp.cos(w["hinge_sweep_deg"] * DEG2RAD) / jnp.cos(lam)
-        scale = jnp.where(lam > 0.0, ch * ch, 1.0)
+        ch = jnp.cos(s["lam_h"]) / jnp.cos(lam)
+        scale = jnp.where(lam != 0.0, ch * ch, 1.0)
         fls = jnp.where(s["flap"], fls * scale, 0.0)
         fms = jnp.where(s["flap"], fms * scale, 0.0)
         delta = jnp.where(s["flap"], deg * DEG2RAD, 0.0)

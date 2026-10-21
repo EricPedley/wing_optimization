@@ -35,10 +35,12 @@ pitching moment positive nose-up.
 """
 
 import functools
+from typing import Any, NamedTuple
 import sys
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from airfoil import aero3d, lateral, linkage_coupling
 
@@ -831,7 +833,7 @@ def taper_fraction(span, span_fraction):
     return jnp.clip((span_fraction - f0) / remaining, 0.0, 1.0)
 
 
-def planform(span, root_chord, tip_chord):
+def planform(span, root_chord, tip_chord, pf=None):
     """Wing area and mean aerodynamic chord.
 
     The wing is a constant-chord centre section of width ROOT_SECTION_WIDTH
@@ -842,22 +844,115 @@ def planform(span, root_chord, tip_chord):
     MAC is the standard integral (2/S) * integral of c^2 over the semi-span,
     which for these two pieces is closed form: the rectangle contributes
     c_root^2 over its span, the trapezoid the usual (2/3) c_r (1+L+L^2)/(1+L).
+
+    With ``pf`` (see make_planform) the chord runs root -> break -> tip.
     """
-    f0 = root_section_fraction(span)
-    semi = 0.5 * span
-    span_root = f0 * semi          # per side, constant-chord strip
-    span_taper = (1.0 - f0) * semi  # per side, tapered panel
-
-    area_root = root_chord * span_root
-    area_taper = 0.5 * (root_chord + tip_chord) * span_taper
-    area = 2.0 * (area_root + area_taper)
-
-    # Integral of c^2 over each piece.
-    int_c2_root = root_chord ** 2 * span_root
-    int_c2_taper = (span_taper * (root_chord ** 2 + root_chord * tip_chord
-                                  + tip_chord ** 2) / 3.0)
-    mac = 2.0 * (int_c2_root + int_c2_taper) / jnp.maximum(area, 1e-12)
+    if pf is None:
+        pf = make_planform(span, root_chord, tip_chord)
+    area = 2.0 * pf_integral(pf, lambda c, t, x, a1, a2: c)
+    int_c2 = pf_integral(pf, lambda c, t, x, a1, a2: c * c)
+    mac = 2.0 * int_c2 / jnp.maximum(area, 1e-12)
     return area, mac
+
+
+# --- Planform with a break station ----------------------------------------------
+#
+# The wing is defined by four spanwise stations, as fractions of the semi-span:
+# the root (0), the edge of the constant-chord centre strip (f0), a break
+# station (fb), and the tip (1).  Chord, maximum thickness, leading edge and
+# camber are given at each and run linearly between them, so the inner panel
+# (f0..fb, the body) and the outer panel (fb..1) can taper, thin, sweep and
+# change section independently.  With the break section on the straight line
+# between root and tip and both panels at the same sweep -- the defaults of the
+# break design variables -- this is exactly the old two-section wing.
+#
+# Everything that integrates over the span (area, MAC, centroids, volume,
+# aerodynamic centre) does it by Gauss-Legendre over the three linear segments,
+# which is exact for the polynomial integrands involved.
+
+
+class Planform(NamedTuple):
+    span: Any
+    f: Any         # (4,) semi-span fractions of the stations
+    chord: Any     # (4,) m
+    thick: Any     # (4,) m, maximum section thickness
+    le: Any        # (4,) m, leading edge aft of the root LE
+    a1: Any        # (4,) camber coefficients
+    a2: Any
+
+
+def make_planform(span, root_chord, tip_chord, root_thickness=0.0,
+                  tip_thickness=0.0, le_sweep_deg=0.0, a1=0.0, a2=0.0,
+                  tip_a1=0.0, tip_a2=0.0, break_frac=0.5, break_chord_frac=None,
+                  break_thickness_frac=None, break_camber_frac=None,
+                  outer_sweep_delta_deg=0.0):
+    """The planform from root and tip sections plus a break.
+
+    ``break_frac`` places the break along the tapered span (0 at the centre
+    strip's edge, 1 at the tip).  The break section's chord, thickness and
+    camber are each a fraction of the way from the tip's value to the root's
+    (1 = the root's: an untapered body), defaulting to the straight line, i.e.
+    1 - break_frac.  ``le_sweep_deg`` is the inner panel's leading-edge sweep
+    and the outer panel's is that plus ``outer_sweep_delta_deg``.
+    """
+    lin = 1.0 - break_frac
+    fc = lin if break_chord_frac is None else break_chord_frac
+    ft = lin if break_thickness_frac is None else break_thickness_frac
+    fa = lin if break_camber_frac is None else break_camber_frac
+    semi = 0.5 * span
+    f0 = root_section_fraction(span)
+    fb = f0 + break_frac * (1.0 - f0)
+    mix = lambda root, tip, k: tip + k * (root - tip)
+    le_b = jnp.tan(jnp.radians(le_sweep_deg)) * (fb - f0) * semi
+    le_t = le_b + jnp.tan(jnp.radians(le_sweep_deg + outer_sweep_delta_deg)) * (1.0 - fb) * semi
+    st = lambda r, b, t: jnp.stack(jnp.broadcast_arrays(r, r, b, t)).astype(float)
+    return Planform(
+        span=span,
+        f=jnp.stack(jnp.broadcast_arrays(0.0, f0, fb, 1.0)).astype(float),
+        chord=st(root_chord, mix(root_chord, tip_chord, fc), tip_chord),
+        thick=st(root_thickness, mix(root_thickness, tip_thickness, ft), tip_thickness),
+        le=jnp.stack(jnp.broadcast_arrays(0.0, 0.0, le_b, le_t)).astype(float),
+        a1=st(a1, mix(a1, tip_a1, fa), tip_a1),
+        a2=st(a2, mix(a2, tip_a2, fa), tip_a2))
+
+
+def planform_of(g):
+    """The planform of an unpacked design (see unpack)."""
+    return make_planform(
+        g["span"], g["root_chord"], g["tip_chord"], g["root_thickness"],
+        g["tip_thickness"], g["le_sweep_deg"], g["camber_a1"], g["camber_a2"],
+        g["tip_camber_a1"], g["tip_camber_a2"], g["break_frac"],
+        g["break_chord_frac"], g["break_thickness_frac"], g["break_camber_frac"],
+        g["outer_sweep_delta_deg"])
+
+
+def pf_at(pf, span_fraction):
+    """(chord, thickness, leading edge, a1, a2) at a semi-span fraction."""
+    i = lambda v: jnp.interp(span_fraction, pf.f, v)
+    return i(pf.chord), i(pf.thick), i(pf.le), i(pf.a1), i(pf.a2)
+
+
+_GL_U, _GL_W = (0.5 * (np.polynomial.legendre.leggauss(4)[0] + 1.0),
+                0.5 * np.polynomial.legendre.leggauss(4)[1])
+
+
+def pf_integral(pf, fn):
+    """Integral over one semi-span (in metres of span) of
+    fn(chord, thickness, le, a1, a2), each linear on every segment."""
+    total = 0.0
+    for k in range(3):
+        f = pf.f[k] + _GL_U * (pf.f[k + 1] - pf.f[k])
+        total = total + jnp.sum(_GL_W * fn(*pf_at(pf, f))) * (pf.f[k + 1] - pf.f[k])
+    return total * 0.5 * pf.span
+
+
+def pf_panel_sweeps(pf, chord_fraction=0.25):
+    """Sweep of a constant-chord-fraction line on the inner (f0..fb) and outer
+    (fb..1) panels, degrees, positive aft."""
+    x = pf.le + chord_fraction * pf.chord
+    y = pf.f * 0.5 * pf.span
+    ang = lambda i, j: jnp.degrees(jnp.arctan2(x[j] - x[i], jnp.maximum(y[j] - y[i], 1e-9)))
+    return ang(1, 2), ang(2, 3)
 
 
 def reynolds(v_inf, chord):
@@ -882,7 +977,7 @@ def reynolds(v_inf, chord):
 # for a tailless aircraft.
 
 
-def leading_edge_x(span, span_fraction, le_sweep_deg):
+def leading_edge_x(span, span_fraction, le_sweep_deg, pf=None):
     """Leading edge position aft of the root leading edge, in m.
 
     The centre section is unswept as well as untapered -- it is a straight
@@ -890,12 +985,14 @@ def leading_edge_x(span, span_fraction, le_sweep_deg):
     strip.  ``le_sweep_deg`` is the sweep of the outer panel, and the tip ends
     up slightly less far aft than a wing swept from the centreline would.
     """
-    f0 = root_section_fraction(span)
-    swept = jnp.maximum(span_fraction - f0, 0.0) * 0.5 * span
-    return jnp.tan(jnp.radians(le_sweep_deg)) * swept
+    if pf is None:
+        f0 = root_section_fraction(span)
+        swept = jnp.maximum(span_fraction - f0, 0.0) * 0.5 * span
+        return jnp.tan(jnp.radians(le_sweep_deg)) * swept
+    return pf_at(pf, span_fraction)[2]
 
 
-def quarter_chord_sweep_deg(span, root_chord, tip_chord, le_sweep_deg):
+def quarter_chord_sweep_deg(span, root_chord, tip_chord, le_sweep_deg, pf=None):
     """Sweep of the quarter-chord line, degrees, positive aft.
 
     The aerodynamically meaningful sweep, since section lift acts near the
@@ -903,21 +1000,26 @@ def quarter_chord_sweep_deg(span, root_chord, tip_chord, le_sweep_deg):
     section's quarter chord sits a quarter of its own chord aft of its leading
     edge, and outboard chords are shorter, so the quarter-chord line leans
     forward relative to the leading edge by an amount that grows with taper.
+
+    Root to tip, as one line; pf_panel_sweeps gives each panel's.
     """
+    if pf is None:
+        pf = make_planform(span, root_chord, tip_chord, le_sweep_deg=le_sweep_deg)
     semi = 0.5 * span
-    dx = ((leading_edge_x(span, 1.0, le_sweep_deg) + 0.25 * tip_chord)
-          - 0.25 * root_chord)
+    dx = (pf.le[3] + 0.25 * pf.chord[3]) - 0.25 * pf.chord[0]
     return jnp.degrees(jnp.arctan2(dx, semi))
 
 
-def trailing_edge_sweep_deg(span, root_chord, tip_chord, le_sweep_deg):
+def trailing_edge_sweep_deg(span, root_chord, tip_chord, le_sweep_deg, pf=None):
     """Sweep of the trailing edge, degrees, positive aft."""
+    if pf is None:
+        pf = make_planform(span, root_chord, tip_chord, le_sweep_deg=le_sweep_deg)
     semi = 0.5 * span
-    dx = (leading_edge_x(span, 1.0, le_sweep_deg) + tip_chord) - root_chord
+    dx = (pf.le[3] + pf.chord[3]) - pf.chord[0]
     return jnp.degrees(jnp.arctan2(dx, semi))
 
 
-def wing_mass(span, root_chord, tip_chord, root_thickness, tip_thickness):
+def wing_mass(span, root_chord, tip_chord, root_thickness, tip_thickness, pf=None):
     """Structural mass of a hollow printed shell, in kg.
 
     Wetted area is approximated as the planform area times a perimeter factor
@@ -925,18 +1027,23 @@ def wing_mass(span, root_chord, tip_chord, root_thickness, tip_thickness):
     than the chord.  For thin sections the factor is close to 2; thickness adds
     a little.  Both surfaces, hence the 2.
     """
-    area, _ = planform(span, root_chord, tip_chord)
-
-    mean_thickness_ratio = 0.5 * (
-        root_thickness / jnp.maximum(root_chord, 1e-9)
-        + tip_thickness / jnp.maximum(tip_chord, 1e-9)
-    )
+    if pf is None:
+        pf = make_planform(span, root_chord, tip_chord, root_thickness, tip_thickness)
+    area, _ = planform(span, root_chord, tip_chord, pf=pf)
+    # mean thickness ratio: the mean of root and tip, as for the two-section
+    # wing, plus half the break section's departure from the section the
+    # straight root-to-tip wing has there (zero for a break on that line)
+    tau = pf.thick / jnp.maximum(pf.chord, 1e-9)
+    s_b = (pf.f[2] - pf.f[1]) / jnp.maximum(pf.f[3] - pf.f[1], 1e-12)
+    line = lambda v: v[1] + (v[3] - v[1]) * s_b
+    tau_line = line(pf.thick) / jnp.maximum(line(pf.chord), 1e-9)
+    mean_thickness_ratio = 0.5 * (tau[1] + tau[3]) + 0.5 * (tau[2] - tau_line)
     perimeter_factor = 2.0 * (1.0 + 1.5 * mean_thickness_ratio ** 2)
     return area * perimeter_factor * skin_areal_density()
 
 
 def wing_internal_volume(span, root_chord, tip_chord, root_thickness,
-                         tip_thickness):
+                         tip_thickness, pf=None):
     """Volume enclosed by the wing skin, in m^3.
 
     Each section encloses SECTION_AREA_FACTOR * chord * thickness, less the
@@ -944,22 +1051,15 @@ def wing_internal_volume(span, root_chord, tip_chord, root_thickness,
     linear across the tapered panel, so their product is quadratic and its
     integral closed form; the centre strip is a prism of the root section.
     """
-    f0 = root_section_fraction(span)
-    semi = 0.5 * span
-    span_root = f0 * semi
-    span_taper = (1.0 - f0) * semi
-
-    int_ct_root = root_chord * root_thickness * span_root
-    int_ct_taper = span_taper * (
-        root_chord * root_thickness
-        + 0.5 * (root_chord * tip_thickness + tip_chord * root_thickness)
-        + tip_chord * tip_thickness) / 3.0
-    area, _ = planform(span, root_chord, tip_chord)
-    gross = 2.0 * SECTION_AREA_FACTOR * (int_ct_root + int_ct_taper)
+    if pf is None:
+        pf = make_planform(span, root_chord, tip_chord, root_thickness, tip_thickness)
+    int_ct = pf_integral(pf, lambda c, t, x, a1, a2: c * t)
+    area, _ = planform(span, root_chord, tip_chord, pf=pf)
+    gross = 2.0 * SECTION_AREA_FACTOR * int_ct
     return jnp.maximum(gross - 2.0 * WALL_THICKNESS * area, 0.0)
 
 
-def infill_mass(span, root_chord, tip_chord, root_thickness, tip_thickness):
+def infill_mass(span, root_chord, tip_chord, root_thickness, tip_thickness, pf=None):
     """Mass of the honeycomb infill inside the shell, in kg.
 
     The webs run the full internal depth wherever they fall, so the infill is a
@@ -968,20 +1068,20 @@ def infill_mass(span, root_chord, tip_chord, root_thickness, tip_thickness):
     """
     return (INFILL_VOLUME_FRACTION * FILAMENT_DENSITY
             * wing_internal_volume(span, root_chord, tip_chord,
-                                   root_thickness, tip_thickness))
+                                   root_thickness, tip_thickness, pf=pf))
 
 
 def total_mass(span, root_chord, tip_chord, root_thickness, tip_thickness,
-               standoff):
+               standoff, pf=None):
     """All-up mass, in kg.
 
     Everything except the booms is fixed; the booms are not, which is what makes
     the motor standoff cost something on the scale rather than only in the CG.
     """
     return (wing_mass(span, root_chord, tip_chord, root_thickness,
-                      tip_thickness)
+                      tip_thickness, pf=pf)
             + infill_mass(span, root_chord, tip_chord, root_thickness,
-                          tip_thickness)
+                          tip_thickness, pf=pf)
             + FIXED_MASS
             + boom_mass(standoff))
 
@@ -1053,7 +1153,7 @@ def prop_clearance_slack(standoff):
     return standoff - PROP_TIP_CLEARANCE
 
 
-def motor_le_x(span, le_sweep_deg, motor_y):
+def motor_le_x(span, le_sweep_deg, motor_y, pf=None):
     """Leading edge at the motor's spanwise station, in m aft of the root LE.
 
     Where the boom leaves the wing, and so the origin both motor_station and
@@ -1064,7 +1164,7 @@ def motor_le_x(span, le_sweep_deg, motor_y):
     """
     return leading_edge_x(span, jnp.abs(motor_y) / jnp.maximum(0.5 * span,
                                                                1e-9),
-                          le_sweep_deg)
+                          le_sweep_deg, pf=pf)
 
 
 def fc_station(root_chord):
@@ -1076,7 +1176,7 @@ def fc_station(root_chord):
     return FC_STATION * root_chord
 
 
-def motor_wire_length(span, root_chord, le_sweep_deg, motor_y, standoff):
+def motor_wire_length(span, root_chord, le_sweep_deg, motor_y, standoff, pf=None):
     """Wire run from the flight controller to a motor, in m.
 
     A straight-line distance in three components, because that is what a harness
@@ -1099,17 +1199,15 @@ def motor_wire_length(span, root_chord, le_sweep_deg, motor_y, standoff):
     packaging model, and it errs toward saying a layout fits.
     """
     dy = jnp.abs(motor_y)
-    # Chordwise: FC to the motor's own leading edge, then forward along the boom.
-    # motor_station is negative (ahead of the LE), so subtracting it adds length.
     x_fc = fc_station(root_chord)
-    x_motor = motor_le_x(span, le_sweep_deg, motor_y) + motor_station(standoff)
+    x_motor = motor_le_x(span, le_sweep_deg, motor_y, pf=pf) + motor_station(standoff)
     dx = x_fc - x_motor
     return jnp.sqrt(dy ** 2 + dx ** 2)
 
 
 def servo_wire_length(span, root_chord, tip_chord, root_thickness,
                       tip_thickness, le_sweep_deg, servo_span_frac,
-                      servo_chord_frac):
+                      servo_chord_frac, pf=None):
     """Wire run from the flight controller to a servo, in m.
 
     The same two components as the motor's, without a boom: out to the servo's
@@ -1120,14 +1218,14 @@ def servo_wire_length(span, root_chord, tip_chord, root_thickness,
     dy = jnp.abs(servo_span_frac * semi)
 
     servo_chord, _ = local_geometry(span, root_chord, tip_chord, root_thickness,
-                                    tip_thickness, servo_span_frac)
-    x_servo = (leading_edge_x(span, servo_span_frac, le_sweep_deg)
+                                    tip_thickness, servo_span_frac, pf=pf)
+    x_servo = (leading_edge_x(span, servo_span_frac, le_sweep_deg, pf=pf)
                + servo_chord_frac * servo_chord)
     dx = x_servo - fc_station(root_chord)
     return jnp.sqrt(dy ** 2 + dx ** 2)
 
 
-def wing_centroid_x(span, root_chord, tip_chord, le_sweep_deg):
+def wing_centroid_x(span, root_chord, tip_chord, le_sweep_deg, pf=None):
     """Chordwise centroid of the wing skin, in m aft of the root LE.
 
     The skin is a lamina of uniform areal density, so its centroid is the
@@ -1140,42 +1238,15 @@ def wing_centroid_x(span, root_chord, tip_chord, le_sweep_deg):
     skin centroid aft with it, moving the CG toward the aerodynamic centre and
     eating the static margin that the same sweep was meant to buy.
     """
-    f0 = root_section_fraction(span)
-    semi = 0.5 * span
-    span_root = f0 * semi
-    span_taper = (1.0 - f0) * semi
-
-    # Centre strip: a rectangle, unswept, so its centroid is at half the root
-    # chord and its area is chord times span.
-    area_root = root_chord * span_root
-    x_root = 0.5 * root_chord
-
-    # Tapered panel: integrate c(y) * (le(y) + c(y)/2) over the panel and divide
-    # by its area.  Both c and le are linear in y there, so a three-point
-    # Simpson rule is exact for the quadratic integrand and avoids writing out
-    # an algebraic expression that would have to be re-derived if the loft
-    # changed.
-    def panel_integrand(t):
-        # t is the taper fraction, 0 at the strip edge and 1 at the tip.
-        span_fraction = f0 + t * (1.0 - f0)
-        chord = root_chord + (tip_chord - root_chord) * t
-        le = leading_edge_x(span, span_fraction, le_sweep_deg)
-        return chord, chord * (le + 0.5 * chord)
-
-    c0, m0 = panel_integrand(0.0)
-    c1, m1 = panel_integrand(0.5)
-    c2, m2 = panel_integrand(1.0)
-    simpson = lambda a, b, c: (a + 4.0 * b + c) / 6.0
-    area_taper = simpson(c0, c1, c2) * span_taper
-    moment_taper = simpson(m0, m1, m2) * span_taper
-
-    total_area = area_root + area_taper
-    moment = area_root * x_root + moment_taper
-    return moment / jnp.maximum(total_area, 1e-12)
+    if pf is None:
+        pf = make_planform(span, root_chord, tip_chord, le_sweep_deg=le_sweep_deg)
+    area = pf_integral(pf, lambda c, t, x, a1, a2: c)
+    moment = pf_integral(pf, lambda c, t, x, a1, a2: c * (x + 0.5 * c))
+    return moment / jnp.maximum(area, 1e-12)
 
 
 def infill_centroid_x(span, root_chord, tip_chord, root_thickness,
-                      tip_thickness, le_sweep_deg):
+                      tip_thickness, le_sweep_deg, pf=None):
     """Chordwise centroid of the infill, in m aft of the root LE.
 
     Weighted by section area (chord times thickness) rather than chord alone,
@@ -1185,35 +1256,16 @@ def infill_centroid_x(span, root_chord, tip_chord, root_thickness,
     exactly.  The skin-thickness deduction in wing_internal_volume is ignored
     here; it shifts the centroid by a fraction of a millimetre.
     """
-    f0 = root_section_fraction(span)
-    semi = 0.5 * span
-    span_root = f0 * semi
-    span_taper = (1.0 - f0) * semi
+    if pf is None:
+        pf = make_planform(span, root_chord, tip_chord, root_thickness, tip_thickness, le_sweep_deg)
+    w = pf_integral(pf, lambda c, t, x, a1, a2: c * t)
+    moment = pf_integral(pf, lambda c, t, x, a1, a2: c * t * (x + SECTION_AREA_CENTROID * c))
+    return moment / jnp.maximum(w, 1e-12)
 
-    w_root = root_chord * root_thickness * span_root
-    x_root = SECTION_AREA_CENTROID * root_chord
-
-    def panel_integrand(t):
-        span_fraction = f0 + t * (1.0 - f0)
-        chord = root_chord + (tip_chord - root_chord) * t
-        thickness = root_thickness + (tip_thickness - root_thickness) * t
-        le = leading_edge_x(span, span_fraction, le_sweep_deg)
-        w = chord * thickness
-        return w, w * (le + SECTION_AREA_CENTROID * chord)
-
-    w0, m0 = panel_integrand(0.0)
-    w1, m1 = panel_integrand(0.5)
-    w2, m2 = panel_integrand(1.0)
-    simpson = lambda a, b, c: (a + 4.0 * b + c) / 6.0
-    w_taper = simpson(w0, w1, w2) * span_taper
-    moment_taper = simpson(m0, m1, m2) * span_taper
-
-    return ((w_root * x_root + moment_taper)
-            / jnp.maximum(w_root + w_taper, 1e-12))
 
 def cg_station(span, root_chord, tip_chord, root_thickness, tip_thickness,
                le_sweep_deg, battery_station, servo_chord_frac,
-               servo_span_frac, standoff, motor_y):
+               servo_span_frac, standoff, motor_y, pf=None):
     """Centre of gravity, in m aft of the root leading edge.
 
     A mass-weighted sum over every item the aircraft is made of.  The wing skin
@@ -1230,7 +1282,8 @@ def cg_station(span, root_chord, tip_chord, root_thickness, tip_thickness,
     """
     items = mass_items(span, root_chord, tip_chord, root_thickness,
                        tip_thickness, le_sweep_deg, battery_station,
-                       servo_chord_frac, servo_span_frac, standoff, motor_y)
+                       servo_chord_frac, servo_span_frac, standoff, motor_y,
+                       pf=pf)
     mass = sum(m for m, _ in items.values())
     moment = sum(m * x for m, x in items.values())
     return moment / jnp.maximum(mass, 1e-12)
@@ -1238,7 +1291,7 @@ def cg_station(span, root_chord, tip_chord, root_thickness, tip_thickness,
 
 def mass_items(span, root_chord, tip_chord, root_thickness, tip_thickness,
                le_sweep_deg, battery_station, servo_chord_frac,
-               servo_span_frac, standoff, motor_y):
+               servo_span_frac, standoff, motor_y, pf=None):
     """Every item of mass as ``name -> (mass in kg, station in m aft of root LE)``.
 
     The breakdown :func:`cg_station` sums, exposed rather than kept internal so
@@ -1247,12 +1300,12 @@ def mass_items(span, root_chord, tip_chord, root_thickness, tip_thickness,
     instead of recomputing them and drifting out of agreement.
     """
     w_mass = wing_mass(span, root_chord, tip_chord, root_thickness,
-                       tip_thickness)
-    x_wing = wing_centroid_x(span, root_chord, tip_chord, le_sweep_deg)
+                       tip_thickness, pf=pf)
+    x_wing = wing_centroid_x(span, root_chord, tip_chord, le_sweep_deg, pf=pf)
     i_mass = infill_mass(span, root_chord, tip_chord, root_thickness,
-                         tip_thickness)
+                         tip_thickness, pf=pf)
     x_infill = infill_centroid_x(span, root_chord, tip_chord, root_thickness,
-                                 tip_thickness, le_sweep_deg)
+                                 tip_thickness, le_sweep_deg, pf=pf)
 
     # Battery: a box on the centreline whose forward face is at its station, so
     # its mass acts half its own length aft of that.
@@ -1260,8 +1313,8 @@ def mass_items(span, root_chord, tip_chord, root_thickness, tip_thickness,
 
     # Servos: at their own section, which is swept aft of the root.
     servo_chord, _ = local_geometry(span, root_chord, tip_chord, root_thickness,
-                                    tip_thickness, servo_span_frac)
-    x_servo = (leading_edge_x(span, servo_span_frac, le_sweep_deg)
+                                    tip_thickness, servo_span_frac, pf=pf)
+    x_servo = (leading_edge_x(span, servo_span_frac, le_sweep_deg, pf=pf)
                + servo_chord_frac * servo_chord)
 
     # Avionics: near the centreline at a fixed fraction of the root chord.
@@ -1272,7 +1325,7 @@ def mass_items(span, root_chord, tip_chord, root_thickness, tip_thickness,
     # despite the boom, and the sweep buys much less forward arm than the bare
     # standoff suggests.  This used to read the leading edge at the root, which
     # put motors 60 mm out some 48 mm further forward than they are.
-    x_le_motor = motor_le_x(span, le_sweep_deg, motor_y)
+    x_le_motor = motor_le_x(span, le_sweep_deg, motor_y, pf=pf)
     x_motor = x_le_motor + motor_station(standoff)
 
     # Booms: struts running from the leading edge forward to the mount face, so
@@ -1296,7 +1349,7 @@ def mass_items(span, root_chord, tip_chord, root_thickness, tip_thickness,
     }
 
 
-def aerodynamic_centre_x(span, root_chord, tip_chord, le_sweep_deg):
+def aerodynamic_centre_x(span, root_chord, tip_chord, le_sweep_deg, pf=None):
     """Wing aerodynamic centre, in m aft of the root leading edge.
 
     The area-weighted mean of each station's own quarter chord, which is where
@@ -1310,34 +1363,16 @@ def aerodynamic_centre_x(span, root_chord, tip_chord, le_sweep_deg):
     the Cl_max correlation, and including it would imply a precision the rest of
     the model does not have.
     """
-    f0 = root_section_fraction(span)
-    span_root = f0 * 0.5 * span
-    span_taper = (1.0 - f0) * 0.5 * span
-
-    area_root = root_chord * span_root
-    x_root = 0.25 * root_chord
-
-    def panel_integrand(t):
-        span_fraction = f0 + t * (1.0 - f0)
-        chord = root_chord + (tip_chord - root_chord) * t
-        le = leading_edge_x(span, span_fraction, le_sweep_deg)
-        return chord, chord * (le + 0.25 * chord)
-
-    c0, m0 = panel_integrand(0.0)
-    c1, m1 = panel_integrand(0.5)
-    c2, m2 = panel_integrand(1.0)
-    simpson = lambda a, b, c: (a + 4.0 * b + c) / 6.0
-    area_taper = simpson(c0, c1, c2) * span_taper
-    moment_taper = simpson(m0, m1, m2) * span_taper
-
-    total_area = area_root + area_taper
-    moment = area_root * x_root + moment_taper
-    return moment / jnp.maximum(total_area, 1e-12)
+    if pf is None:
+        pf = make_planform(span, root_chord, tip_chord, le_sweep_deg=le_sweep_deg)
+    area = pf_integral(pf, lambda c, t, x, a1, a2: c)
+    moment = pf_integral(pf, lambda c, t, x, a1, a2: c * (x + 0.25 * c))
+    return moment / jnp.maximum(area, 1e-12)
 
 
 def static_margin(span, root_chord, tip_chord, root_thickness, tip_thickness,
                   le_sweep_deg, battery_station, servo_chord_frac,
-                  servo_span_frac, standoff, motor_y, mac):
+                  servo_span_frac, standoff, motor_y, mac, pf=None):
     """Static margin, as a fraction of the mean aerodynamic chord.
 
     Positive means the centre of gravity is ahead of the aerodynamic centre,
@@ -1352,8 +1387,8 @@ def static_margin(span, root_chord, tip_chord, root_thickness, tip_thickness,
     """
     x_cg = cg_station(span, root_chord, tip_chord, root_thickness,
                       tip_thickness, le_sweep_deg, battery_station,
-                      servo_chord_frac, servo_span_frac, standoff, motor_y)
-    x_ac = aerodynamic_centre_x(span, root_chord, tip_chord, le_sweep_deg)
+                      servo_chord_frac, servo_span_frac, standoff, motor_y, pf=pf)
+    x_ac = aerodynamic_centre_x(span, root_chord, tip_chord, le_sweep_deg, pf=pf)
     return (x_ac - x_cg) / jnp.maximum(mac, 1e-9)
 
 
@@ -1386,19 +1421,22 @@ def thickness_at(x, max_thickness):
     return max_thickness * shape / 0.1000
 
 
-def local_camber(span, a1, a2, tip_a1, tip_a2, span_fraction):
+def local_camber(span, a1, a2, tip_a1, tip_a2, span_fraction, pf=None):
     """Camber coefficients at a fraction of the semi-span.
 
     Lofted on the same schedule as chord and thickness, so the constant-chord
     centre strip is a true prismatic extrusion of the root section rather than
     one that starts twisting immediately.
     """
-    t = taper_fraction(span, span_fraction)
-    return a1 + (tip_a1 - a1) * t, a2 + (tip_a2 - a2) * t
+    if pf is None:
+        t = taper_fraction(span, span_fraction)
+        return a1 + (tip_a1 - a1) * t, a2 + (tip_a2 - a2) * t
+    _, _, _, b1, b2 = pf_at(pf, span_fraction)
+    return b1, b2
 
 
 def local_geometry(span, root_chord, tip_chord, root_thickness, tip_thickness,
-                   span_fraction):
+                   span_fraction, pf=None):
     """Chord and maximum thickness at a fraction of the semi-span.
 
     Constant across the centre section, then lofted linearly between the root
@@ -1406,10 +1444,13 @@ def local_geometry(span, root_chord, tip_chord, root_thickness, tip_thickness,
     schedule as chord so the centre strip is a true prismatic extrusion of the
     root section rather than a chord-constant but thinning one.
     """
-    t = taper_fraction(span, span_fraction)
-    chord = root_chord + (tip_chord - root_chord) * t
-    thickness = root_thickness + (tip_thickness - root_thickness) * t
-    return chord, thickness
+    if pf is None:
+        t = taper_fraction(span, span_fraction)
+        chord = root_chord + (tip_chord - root_chord) * t
+        thickness = root_thickness + (tip_thickness - root_thickness) * t
+        return chord, thickness
+    c, t, _, _, _ = pf_at(pf, span_fraction)
+    return c, t
 
 
 def elevon_chord_at(chord, x_hinge, mac):
@@ -1533,7 +1574,7 @@ def battery_slack(root_chord, root_thickness, battery_station, a1=0.0, a2=0.0):
 
 def volume_slack(span, root_chord, tip_chord, root_thickness, tip_thickness,
                  servo_chord_frac, servo_span_fraction, x_hinge, battery_station,
-                 a1=0.0, a2=0.0):
+                 a1=0.0, a2=0.0, pf=None):
     """How much room the wing has beyond what it must hold, in m.
 
     Positive means everything fits.  The battery and the servos are checked at
@@ -1549,10 +1590,10 @@ def volume_slack(span, root_chord, tip_chord, root_thickness, tip_thickness,
 
     chord, thickness = local_geometry(span, root_chord, tip_chord,
                                       root_thickness, tip_thickness,
-                                      servo_span_fraction)
+                                      servo_span_fraction, pf=pf)
     # The servo has to clear the hinge in *its own* section, where the hinge
     # fraction is not x_hinge once the elevon is constant-chord.
-    _, mac = planform(span, root_chord, tip_chord)
+    _, mac = planform(span, root_chord, tip_chord, pf=pf)
     x_hinge_local = hinge_fraction_at(chord, x_hinge, mac)
     servo = servo_slack(chord, thickness, servo_chord_frac, x_hinge_local, a1, a2)
 
@@ -1694,7 +1735,7 @@ def trim_alpha_deg(cl_cruise, a1, a2):
 
 
 def inertia(span, root_chord, tip_chord, root_thickness, tip_thickness,
-            standoff, motor_y=0.0):
+            standoff, motor_y=0.0, pf=None):
     """Roll, pitch, and yaw moments of inertia about the CG, in kg.m^2.
 
     The wing skin is treated as a lamina with mass spread over the planform, and
@@ -1710,10 +1751,10 @@ def inertia(span, root_chord, tip_chord, root_thickness, tip_thickness,
     # chord times thickness, not chord), so b^2/12 overstates its roll share a
     # little, in the same direction as the taper error below.
     w_mass = (wing_mass(span, root_chord, tip_chord, root_thickness,
-                        tip_thickness)
+                        tip_thickness, pf=pf)
               + infill_mass(span, root_chord, tip_chord, root_thickness,
-                            tip_thickness))
-    _, mac = planform(span, root_chord, tip_chord)
+                            tip_thickness, pf=pf))
+    _, mac = planform(span, root_chord, tip_chord, pf=pf)
 
     # Lamina about its own centroid: b^2/12 for roll, c^2/12 for pitch.  The
     # taper concentrates mass inboard, which the uniform assumption overstates
@@ -1793,10 +1834,16 @@ DESIGN_VARS = ["span",
                # airfoil.lateral, which also prices it here (stall speed and
                # trim).  Last, so older design vectors keep their indices.
                "twist_tip_deg",
-               # Spanwise shape of that twist and of the root->tip camber
-               # blend: weight t^n over the taper, 1 = linear, larger puts it
-               # outboard (towards a bell-shaped load).  Strip model only.
-               "twist_exponent", "camber_blend_exponent"]
+               # Spanwise shape of that twist: weight t^n over the taper,
+               # 1 = linear, larger puts it outboard.  Strip model only.
+               "twist_exponent",
+               # The break station (see make_planform): where the inner panel
+               # (the body) ends along the tapered span, the break section's
+               # chord / thickness / camber as fractions from the tip's value
+               # (0) to the root's (1), and the outer panel's leading-edge
+               # sweep relative to the inner's.  Defaults: the straight taper.
+               "break_frac", "break_chord_frac", "break_thickness_frac",
+               "break_camber_frac", "outer_sweep_delta_deg"]
 
 
 def unpack(p):
@@ -1862,7 +1909,11 @@ def unpack(p):
         "flap_y_mm": v["flap_y_mm"],
         "twist_tip_deg": v["twist_tip_deg"],
         "twist_exponent": v["twist_exponent"],
-        "camber_blend_exponent": v["camber_blend_exponent"],
+        "break_frac": v["break_frac"],
+        "break_chord_frac": v["break_chord_frac"],
+        "break_thickness_frac": v["break_thickness_frac"],
+        "break_camber_frac": v["break_camber_frac"],
+        "outer_sweep_delta_deg": v["outer_sweep_delta_deg"],
     }
 
 
@@ -1910,11 +1961,12 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
     rather than the default.
     """
     g = unpack(p)
+    pf = planform_of(g)
     span = g["span"]
-    area, mac = planform(span, g["root_chord"], g["tip_chord"])
+    area, mac = planform(span, g["root_chord"], g["tip_chord"], pf=pf)
     mass = total_mass(span, g["root_chord"], g["tip_chord"],
                       g["root_thickness"], g["tip_thickness"],
-                      g["motor_standoff"])
+                      g["motor_standoff"], pf=pf)
 
     camber, camber_x = camber_max(g["camber_a1"], g["camber_a2"])
     tip_camber, tip_camber_x = camber_max(g["tip_camber_a1"], g["tip_camber_a2"])
@@ -1929,10 +1981,10 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
     _spans = jnp.linspace(0.0, 1.0, 9)
     _chords = jnp.stack([local_geometry(span, g["root_chord"], g["tip_chord"],
                                         g["root_thickness"], g["tip_thickness"],
-                                        s)[0] for s in _spans])
+                                        s, pf=pf)[0] for s in _spans])
     _cms = jnp.stack([
         cm_quarter_chord(*local_camber(span, g["camber_a1"], g["camber_a2"],
-                                       g["tip_camber_a1"], g["tip_camber_a2"], s))
+                                       g["tip_camber_a1"], g["tip_camber_a2"], s, pf=pf))
         for s in _spans])
     cm_c4 = (jnp.sum(_cms * _chords ** 2) / jnp.maximum(
         jnp.sum(_chords ** 2), 1e-12))
@@ -1970,7 +2022,7 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
         span, g["root_chord"], g["tip_chord"], g["root_thickness"],
         g["tip_thickness"], g["le_sweep_deg"], g["battery_station"],
         g["servo_chord_frac"], g["servo_span_frac"], g["motor_standoff"],
-        g["motor_y"], mac)
+        g["motor_y"], mac, pf=pf)
     cl_cruise = cruise_lift_coefficient(mass, area, v_cruise)
     eta_trim = trim_deflection_deg(cm_c4, cl_cruise, margin, g["x_hinge"])
     alpha_trim = trim_alpha_deg(cl_cruise, g["camber_a1"], g["camber_a2"])
@@ -1987,7 +2039,7 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
     i_roll, i_pitch, i_yaw = inertia(
         span, g["root_chord"], g["tip_chord"],
         g["root_thickness"], g["tip_thickness"], g["motor_standoff"],
-        g["motor_y"])
+        g["motor_y"], pf=pf)
 
     # Throttle needed in each regime, which is what limits differential thrust
     # and so yaw authority.  Hover sits near the thrust required to hold the
@@ -2144,9 +2196,9 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
             span, g["root_chord"], g["tip_chord"], g["root_thickness"],
             g["tip_thickness"], g["le_sweep_deg"], g["battery_station"],
             g["servo_chord_frac"], g["servo_span_frac"], g["motor_standoff"],
-            g["motor_y"]),
+            g["motor_y"], pf=pf),
         "ac_station": aerodynamic_centre_x(
-            span, g["root_chord"], g["tip_chord"], g["le_sweep_deg"]),
+            span, g["root_chord"], g["tip_chord"], g["le_sweep_deg"], pf=pf),
         "cl_cruise": cl_cruise,
         "eta_trim": eta_trim,
         "alpha_trim": alpha_trim,
@@ -2158,11 +2210,11 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
         # where the hardware sits.
         "motor_wire": motor_wire_length(
             span, g["root_chord"], g["le_sweep_deg"], g["motor_y"],
-            g["motor_standoff"]),
+            g["motor_standoff"], pf=pf),
         "servo_wire": servo_wire_length(
             span, g["root_chord"], g["tip_chord"], g["root_thickness"],
             g["tip_thickness"], g["le_sweep_deg"], g["servo_span_frac"],
-            g["servo_chord_frac"]),
+            g["servo_chord_frac"], pf=pf),
         "fc_station": fc_station(g["root_chord"]),
         "motor_standoff": g["motor_standoff"],
         "boom_mass": boom_mass(g["motor_standoff"]),
@@ -2190,7 +2242,7 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
             span, g["root_chord"], g["tip_chord"],
             g["root_thickness"], g["tip_thickness"],
             g["servo_chord_frac"], g["servo_span_frac"], g["x_hinge"],
-            g["battery_station"], g["camber_a1"], g["camber_a2"]),
+            g["battery_station"], g["camber_a1"], g["camber_a2"], pf=pf),
         # Straight-slot depths, not section thicknesses: both items are rigid
         # boxes and neither can follow the camber line.  See box_depth.
         "servo_depth_available": box_depth(
@@ -2220,9 +2272,9 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
         "flap_effectiveness": flap_effectiveness_ratio(g["x_hinge"]),
         "le_sweep_deg": g["le_sweep_deg"],
         "c4_sweep_deg": quarter_chord_sweep_deg(
-            span, g["root_chord"], g["tip_chord"], g["le_sweep_deg"]),
+            span, g["root_chord"], g["tip_chord"], g["le_sweep_deg"], pf=pf),
         "te_sweep_deg": trailing_edge_sweep_deg(
-            span, g["root_chord"], g["tip_chord"], g["le_sweep_deg"]),
+            span, g["root_chord"], g["tip_chord"], g["le_sweep_deg"], pf=pf),
         # Thickness ratio at both ends.  Both are needed because chord and
         # thickness taper at different rates, so the extremes of t/c are not
         # necessarily at the extremes of either one.
@@ -2239,12 +2291,12 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
         "elevon_chord_inboard": elevon_chord_at(
             local_geometry(span, g["root_chord"], g["tip_chord"],
                            g["root_thickness"], g["tip_thickness"],
-                           g["elevon_inboard_y"] / (0.5 * span))[0],
+                           g["elevon_inboard_y"] / (0.5 * span), pf=pf)[0],
             g["x_hinge"], mac),
         "elevon_chord_outboard": elevon_chord_at(
             local_geometry(span, g["root_chord"], g["tip_chord"],
                            g["root_thickness"], g["tip_thickness"],
-                           g["elevon_outboard_y"] / (0.5 * span))[0],
+                           g["elevon_outboard_y"] / (0.5 * span), pf=pf)[0],
             g["x_hinge"], mac),
         "i_roll": i_roll,
         "i_pitch": i_pitch,
@@ -2481,6 +2533,7 @@ def constraints(p, cl_max=None, deflection_deg=None, _r=None, _lat=None):
     ``_r`` and ``_lat`` let cost() pass in the evaluation it already has, so
     the (large) model is traced once per cost rather than twice."""
     g = unpack(p)
+    pf = planform_of(g)
     r = evaluate(p, cl_max=cl_max, deflection_deg=deflection_deg) if _r is None else _r
     cruise = r["authority"]["cruise"]
     if LATERAL_CONSTRAINTS:
@@ -2805,7 +2858,12 @@ BASELINE = jnp.array([
     10.0,    # flap_y_mm, horn radius.  8.19 mm advantage at +/-26.7 deg.
     0.0,     # twist_tip_deg: untwisted, as built, so any washout is chosen
     1.0,     # twist_exponent: linear
-    1.0,     # camber_blend_exponent: linear, as built
+    # The break on the straight taper: the two-section wing as built.
+    0.5,     # break_frac
+    0.5,     # break_chord_frac
+    0.5,     # break_thickness_frac
+    0.5,     # break_camber_frac
+    0.0,     # outer_sweep_delta_deg
 ])
 
 

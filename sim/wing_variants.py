@@ -90,42 +90,63 @@ def sweep(le_deg, static_margin=0.05):
     return make
 
 
-def from_design(x, label):
-    """A wing straight out of the optimizer (a design vector in
-    airfoil_model.DESIGN_VARS order): geometry, mass, CG and inertia from the
-    optimizer's own model, motors on the leading edge at their standoff, the
-    hinge line from the planform.  Everything the design does not set (aero
-    constants, motor/prop/battery models, servo mapping) stays as built."""
+def from_design(design, label):
+    """A wing straight out of the optimizer (``design``: design variable name
+    -> value, airfoil_model.DESIGN_VARS or an older list): geometry, mass, CG
+    and inertia from the optimizer's own model, motors on the leading edge at
+    their standoff, the hinge line from the planform.  Everything the design
+    does not set (aero constants, motor/prop/battery models, servo mapping)
+    stays as built."""
     def make(doc):
         import jax.numpy as jnp
         import airfoil.airfoil_model as am
+        x = np.asarray(am.BASELINE, float).copy()
+        for k, v in design.items():
+            if k in am.DESIGN_VARS:
+                x[am.DESIGN_VARS.index(k)] = v
+        has_break = "break_frac" in design
         p = jnp.asarray(x)
         g, r = am.unpack(p), am.evaluate(p)
+        pf = am.planform_of(g)
         f = lambda k: float(g[k])
         d = copy.deepcopy(doc)
         span, cr, ct, le = f("span"), f("root_chord"), f("tip_chord"), f("le_sweep_deg")
         semi, rhw = 0.5 * span, 0.5 * am.ROOT_SECTION_WIDTH
-        tan_h = np.tan(np.radians(le)) + f("x_hinge") * (ct - cr) / (semi - rhw)
+        # each panel's quarter-chord and hinge-line sweep
+        c4_in, c4_out = (float(v) for v in am.pf_panel_sweeps(pf, 0.25))
+        h_in, h_out = (float(v) for v in am.pf_panel_sweeps(pf, f("x_hinge")))
         i_roll, i_pitch, i_yaw = (float(v) for v in (r["i_roll"], r["i_pitch"], r["i_yaw"]))
         d.update({
             "label": label, "mass": float(r["mass"]), "cgX": float(r["cg_station"]),
             "inertia": {"xx": i_roll, "yy": i_pitch, "zz": i_yaw, "xy": 0.0, "xz": 0.0, "yz": 0.0},
             "span": span, "rootChord": cr, "tipChord": ct, "rootHalfWidth": rhw,
             "leSweepDeg": le,
-            "quarterChordSweepDeg": float(am.quarter_chord_sweep_deg(span, cr, ct, le)),
-            "hingeSweepDeg": float(np.degrees(np.arctan(tan_h))),
+            "quarterChordSweepDeg": c4_in,
+            "hingeSweepDeg": h_in,
             "thicknessRatioRoot": f("root_thickness") / cr,
             "thicknessRatioTip": f("tip_thickness") / ct,
             "camber": {"a1Root": f("camber_a1"), "a2Root": f("camber_a2"),
                        "a1Tip": f("tip_camber_a1"), "a2Tip": f("tip_camber_a2")},
             "twistTipDeg": f("twist_tip_deg"), "twistExponent": f("twist_exponent"),
-            "camberBlendExponent": f("camber_blend_exponent"),
+            # older designs blended camber root->tip by t^n; the optimizer now
+            # shapes it with the break section instead
+            "camberBlendExponent": float(design.get("camber_blend_exponent", 1.0)),
             "xHinge": f("x_hinge"),
             "elevonInboardY": f("elevon_inboard_y"), "elevonOutboardY": f("elevon_outboard_y"),
             "motorY": f("motor_y"),
-            "motorXAft": float(am.leading_edge_x(span, f("motor_y") / semi, le)) - f("motor_standoff"),
+            "motorXAft": float(am.leading_edge_x(span, f("motor_y") / semi, le, pf=pf)) - f("motor_standoff"),
             "motorZ": 0.0,
         })
+        d.pop("break", None)
+        if has_break:
+            # the physics interpolates the thickness ratio linearly, so give
+            # it the break section's own (see lateral.strip_wing)
+            d["break"] = {
+                "t": f("break_frac"), "chord": float(pf.chord[2]),
+                "thicknessRatio": float(pf.thick[2] / pf.chord[2]),
+                "a1": float(pf.a1[2]), "a2": float(pf.a2[2]),
+                "leSweepOuterDeg": le + f("outer_sweep_delta_deg"),
+                "quarterChordSweepOuterDeg": c4_out, "hingeSweepOuterDeg": h_out}
         return d
     return make
 
@@ -143,13 +164,15 @@ def _pareto_designs():
         if not os.path.exists(path):
             continue
         with open(path) as f:
-            pts = json.load(f)["points"]
+            doc = json.load(f)
+        pts = doc["points"]
+        names = doc["design_vars"]
         pt = next((p for p in pts if p["efficiency_weight"] == w), None)
         if pt is None:
             continue
         label = (f"{what}: acro {pt['acro']:.2f}, {pt['cruise_power_w']:.2f} W, "
                  f"boom {pt['geometry']['motor_standoff_mm']:.0f} mm")
-        out[name] = from_design(pt["x"], label)
+        out[name] = from_design(dict(zip(names, pt["x"])), label)
     return out
 
 

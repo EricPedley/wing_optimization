@@ -104,12 +104,19 @@ def _section_wire(d, ay):
 
 def wing_solid(d):
     """Both halves, lofted through stations (root section, root-section edge,
-    then along the taper), and mirrored."""
+    then along the taper -- each panel on its own when there is a break, so
+    the loft keeps the kink), and mirrored."""
     bd = _bd()
     semi, rhw = 0.5 * d["span"], d["rootHalfWidth"]
-    ays = [0.0, rhw] + list(rhw + (semi - rhw) * np.linspace(0.12, 1.0, 7))
-    wires = [_section_wire(d, ay) for ay in ays]
-    right = bd.Solid.make_loft(wires[:2], ruled=True) + bd.Solid.make_loft(wires[1:])
+    wire = lambda ays: [_section_wire(d, ay) for ay in ays]
+    right = bd.Solid.make_loft(wire([0.0, rhw]), ruled=True)
+    if "break" in d:
+        yb = rhw + d["break"]["t"] * (semi - rhw)
+        right = (right + bd.Solid.make_loft(wire(np.linspace(rhw, yb, 4)))
+                 + bd.Solid.make_loft(wire(np.linspace(yb, semi, 5))))
+    else:
+        ays = [rhw] + list(rhw + (semi - rhw) * np.linspace(0.12, 1.0, 7))
+        right = right + bd.Solid.make_loft(wire(ays))
     return right + right.mirror(bd.Plane.XZ)
 
 

@@ -122,6 +122,7 @@ def main():
     points = run(args.weights, args.free_wire, args.starts, args.env)
     with open(args.out, "w") as f:
         json.dump({"free_wire": args.free_wire, "agility_weight": am.AGILITY_WEIGHT,
+                   "design_vars": list(am.DESIGN_VARS),
                    "frontier": frontier(points), "points": points}, f, indent=1)
     plot(points, os.path.splitext(args.out)[0] + ".html")
     print(f"wrote {args.out} and {os.path.splitext(args.out)[0]}.html; frontier: "

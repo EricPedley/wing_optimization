@@ -53,6 +53,21 @@ class Params:
         self.a1_root, self.a2_root = c["a1Root"], c["a2Root"]
         self.a1_tip, self.a2_tip = c["a1Tip"], c["a2Tip"]
 
+        # Optional break section a fraction breakT along the tapered span:
+        # chord, thickness and camber there, and the outer panel's sweeps.
+        # Without one, the straight line from root to tip (the same wing).
+        b = doc.get("break", {})
+        tb = self.break_t = b.get("t", 0.5)
+        tbb = tb ** self.camber_blend_exponent
+        lin = lambda r, t, u=tb: r + (t - r) * u
+        self.break_chord = b.get("chord", lin(self.root_chord, self.tip_chord))
+        self.tc_break = b.get("thicknessRatio", lin(self.tc_root, self.tc_tip))
+        self.a1_break = b.get("a1", lin(self.a1_root, self.a1_tip, tbb))
+        self.a2_break = b.get("a2", lin(self.a2_root, self.a2_tip, tbb))
+        self.le_sweep_outer_deg = b.get("leSweepOuterDeg", self.le_sweep_deg)
+        self.sweep_c4_outer_deg = b.get("quarterChordSweepOuterDeg", self.sweep_c4_deg)
+        self.hinge_sweep_outer_deg = b.get("hingeSweepOuterDeg", self.hinge_sweep_deg)
+
         self.x_hinge = doc["xHinge"]
         self.elevon_in = doc["elevonInboardY"]
         self.elevon_out = doc["elevonOutboardY"]
@@ -89,12 +104,20 @@ class Params:
         # derived
         semi = 0.5 * self.span
         f0 = np.clip(self.root_half_width / semi, 0.0, 1.0)
+        st = semi - f0 * semi
         area = 2.0 * (self.root_chord * f0 * semi
-                      + 0.5 * (self.root_chord + self.tip_chord)
-                      * (semi - f0 * semi))
+                      + 0.5 * (self.root_chord + self.break_chord) * tb * st
+                      + 0.5 * (self.break_chord + self.tip_chord) * (1.0 - tb) * st)
         self.wing_area = area
         self.aspect = self.span ** 2 / area
         self.cdmax = self.cdmax_viterna or min(1.11 + 0.018 * self.aspect, 2.0)
+
+
+def _pw(u, ub, root, brk, tip):
+    """Piecewise linear in u through (0, root), (ub, brk), (1, tip)."""
+    if u > ub:
+        return brk + (tip - brk) * (u - ub) / max(1.0 - ub, 1e-9)
+    return root + (brk - root) * u / max(ub, 1e-9)
 
 
 def build_strips(p):
@@ -103,24 +126,32 @@ def build_strips(p):
     semi = 0.5 * p.span
     f0 = np.clip(p.root_half_width / semi, 0.0, 1.0)
     sweep = np.tan(p.le_sweep_deg * DEG2RAD)
+    sweep_out = np.tan(p.le_sweep_outer_deg * DEG2RAD)
     dy = p.span / n
     rows = []
     for i in range(n):
         y = -semi + (i + 0.5) * dy
         f = abs(y) / semi
         t = np.clip((f - f0) / max(1.0 - f0, 1e-9), 0.0, 1.0)
-        chord = p.root_chord + (p.tip_chord - p.root_chord) * t
-        tc = p.tc_root + (p.tc_tip - p.tc_root) * t
-        le_x = sweep * max(abs(y) - p.root_half_width, 0.0)
+        chord = _pw(t, p.break_t, p.root_chord, p.break_chord, p.tip_chord)
+        tc = _pw(t, p.break_t, p.tc_root, p.tc_break, p.tc_tip)
+        yt = max(abs(y) - p.root_half_width, 0.0)
+        yb = p.break_t * (semi - p.root_half_width)
+        le_x = sweep * min(yt, yb) + sweep_out * max(yt - yb, 0.0)
         tcb = t ** p.camber_blend_exponent
-        a1 = p.a1_root + (p.a1_tip - p.a1_root) * tcb
-        a2 = p.a2_root + (p.a2_tip - p.a2_root) * tcb
+        tbb = p.break_t ** p.camber_blend_exponent
+        a1 = _pw(tcb, tbb, p.a1_root, p.a1_break, p.a1_tip)
+        a2 = _pw(tcb, tbb, p.a2_root, p.a2_break, p.a2_tip)
+        outer = t > p.break_t
+        lam = (p.sweep_c4_outer_deg if outer else p.sweep_c4_deg) * DEG2RAD
+        lam = lam if abs(y) > p.root_half_width else 0.0
+        lam_h = (p.hinge_sweep_outer_deg if outer else p.hinge_sweep_deg) * DEG2RAD
         ay = abs(y)
         flap_side = -1
         if p.elevon_in <= ay <= p.elevon_out:
             flap_side = 0 if y < 0 else 1     # 0 = left (y<0), 1 = right
         rows.append(dict(y=y, dy=dy, chord=chord, tc=tc, leX=le_x,
-                         a1=a1, a2=a2, flap_side=flap_side,
+                         a1=a1, a2=a2, flap_side=flap_side, lam=lam, lam_h=lam_h,
                          twist=p.twist_tip_deg * DEG2RAD * t ** p.twist_exponent))
     p.downwash = downwash_matrix(p, rows)
     return rows
@@ -241,7 +272,7 @@ def forces_moments(p, strips, vel_aero, omega_aero, elevon_l_deg,
             w = induced_velocity(thrust_rl[mi], v[0], disk_area)
             v[0] += p.slipstream_dev * 2.0 * w
 
-        lam = p.sweep_c4_deg * DEG2RAD if ay > p.root_half_width else 0.0
+        lam = s["lam"]
         side = 1.0 if s["y"] > 0 else -1.0
         s_hat = np.array([-np.sin(lam), side * np.cos(lam), 0.0])
         # geometric twist turns the section about s_hat (nose-up positive)
@@ -271,8 +302,8 @@ def forces_moments(p, strips, vel_aero, omega_aero, elevon_l_deg,
             else:
                 th = np.arccos(np.clip(1.0 - 2.0 * (1.0 - p.x_hinge), -1.0 + 1e-9, 1.0 - 1e-9))
                 flap_lift_slope = -2.0 * (th - np.sin(th)) * eff
-        if s["flap_side"] >= 0 and lam > 0.0:
-            ch = np.cos(p.hinge_sweep_deg * DEG2RAD) / np.cos(lam)
+        if s["flap_side"] >= 0 and lam != 0.0:
+            ch = np.cos(s["lam_h"]) / np.cos(lam)
             flap_lift_slope *= ch * ch
             flap_moment_slope *= ch * ch
 

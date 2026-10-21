@@ -156,7 +156,14 @@ BOUNDS = {
     # Spanwise shape of the twist and of the camber blend, t^n: 1 is linear,
     # 4 puts nearly all of it in the outer third.
     "twist_exponent": (1.0, 4.0),
-    "camber_blend_exponent": (1.0, 4.0),
+    # The break: anywhere from just outside the centre strip to near the tip;
+    # the break section anywhere between the tip's and the root's (1 = an
+    # untapered body); the outer panel swept +-30 deg relative to the inner.
+    "break_frac": (0.05, 0.95),
+    "break_chord_frac": (0.0, 1.0),
+    "break_thickness_frac": (0.0, 1.0),
+    "break_camber_frac": (0.0, 1.0),
+    "outer_sweep_delta_deg": (-30.0, 30.0),
 }
 
 

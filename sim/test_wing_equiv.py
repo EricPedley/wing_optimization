@@ -142,6 +142,48 @@ def test_twist_lowers_tip_incidence(tmp_path):
     assert M1[1] > M0[1], "unloading the aft tips should pitch the nose up"
 
 
+def broken_wing(tmp_path, camber_exp=1.5):
+    """The as-built wing with a break section: chord held near the root's
+    out to 30% of the tapered span, then a fast taper on a less swept outer
+    panel with its own camber and thickness."""
+    import json
+    with open(AS_BUILT) as f:
+        doc = json.load(f)
+    doc["camberBlendExponent"] = camber_exp
+    rc, tc = doc["rootChord"], doc["tipChord"]
+    doc["break"] = {
+        "t": 0.3, "chord": tc + 0.85 * (rc - tc),
+        "thicknessRatio": 0.5 * (doc["thicknessRatioRoot"] + doc["thicknessRatioTip"]) + 0.01,
+        "a1": doc["camber"]["a1Root"] - 0.02,
+        "leSweepOuterDeg": doc["leSweepDeg"] - 8.0,
+        "quarterChordSweepOuterDeg": doc["quarterChordSweepDeg"] + 6.0,
+        "hingeSweepOuterDeg": doc["hingeSweepDeg"] - 4.0}
+    path = tmp_path / "broken.json"
+    path.write_text(json.dumps(doc))
+    return str(path)
+
+
+def test_cpp_python_equivalence_break(tmp_path):
+    check(compare(make_grid(), broken_wing(tmp_path)))
+
+
+def test_default_break_is_the_straight_wing(tmp_path):
+    """A break placed on the root-to-tip line changes nothing."""
+    import json
+    with open(AS_BUILT) as f:
+        doc = json.load(f)
+    doc["break"] = {"t": 0.4}
+    path = tmp_path / "on_line.json"
+    path.write_text(json.dumps(doc))
+    p0, s0 = wing_model.load_as_built(AS_BUILT)
+    p1, s1 = wing_model.load_as_built(str(path))
+    v = 12.0 * np.array([np.cos(0.1), 0.05, np.sin(0.1)])
+    for el in ((0, 0), (10, -10)):
+        F0, M0 = wing_model.forces_moments(p0, s0, v, np.array([0.5, 0.2, 0.1]), *el, (1, 0.5))
+        F1, M1 = wing_model.forces_moments(p1, s1, v, np.array([0.5, 0.2, 0.1]), *el, (1, 0.5))
+        assert np.allclose(F0, F1, atol=1e-12) and np.allclose(M0, M1, atol=1e-12)
+
+
 def test_cpp_python_equivalence():
     check(compare(make_grid()))
 

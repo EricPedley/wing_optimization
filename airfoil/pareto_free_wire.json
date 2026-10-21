@@ -397,5 +397,32 @@
    },
    "violations": {}
   }
+ ],
+ "design_vars": [
+  "span",
+  "root_chord",
+  "tip_chord",
+  "root_thickness",
+  "tip_thickness",
+  "x_hinge",
+  "elevon_inboard_frac",
+  "motor_frac",
+  "servo_chord_frac",
+  "servo_span_frac",
+  "le_sweep_deg",
+  "battery_station",
+  "motor_standoff_mm",
+  "camber_a1",
+  "camber_a2",
+  "tip_camber_da1",
+  "tip_camber_da2",
+  "servo_height",
+  "servo_rod_dy",
+  "servo_travel_mm",
+  "flap_x_mm",
+  "flap_y_mm",
+  "twist_tip_deg",
+  "twist_exponent",
+  "camber_blend_exponent"
  ]
 }
