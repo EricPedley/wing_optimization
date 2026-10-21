@@ -2419,6 +2419,17 @@ AERO3D_LATERAL_KEEP = ("stall_break",)
 # (airfoil/pareto.py).
 AGILITY_WEIGHT = 0.1
 EFFICIENCY_WEIGHT = 0.0
+# Cruise power only means something for a trim the Newton solve found: a
+# residual above this (fraction of weight / of a 0.1-chord moment) is priced
+# like a constraint, or the optimizer shapes the wing so it fails to converge
+# and reports the drag of whatever state it stopped in (it found L/D 30).
+CRUISE_TRIM_TOL = 0.01
+
+# Quarter-chord sweep limit for each panel, degrees either way.  Sweep theory
+# (and the strip model built on it) stops describing the flow well before a
+# panel turns side-on; without a limit the break lets the chord step from a
+# deep body to a thin wing over a few millimetres (a -82 deg "panel").
+MAX_PANEL_SWEEP_DEG = 45.0
 
 # Reynolds number below which the section data underpinning this model stops
 # meaning much.  Not a hard physical limit, but a statement that the model
@@ -2613,6 +2624,9 @@ def constraints(p, cl_max=None, deflection_deg=None, _r=None, _lat=None):
         # and outer_stall instead.
         # The prop has to miss the wing.  Only binds once the motors are pulled
         # inboard, which the wiring reach and the packaging both encourage.
+        # each panel's quarter-chord sweep within MAX_PANEL_SWEEP_DEG, per 5 deg
+        "panel_sweep": sum(jnp.maximum(0.0, jnp.abs(lam) - MAX_PANEL_SWEEP_DEG) / 5.0
+                           for lam in pf_panel_sweeps(pf, 0.25)),
         "prop_clearance": jnp.maximum(0.0, -r["prop_clearance"]) / 0.001,
         # ...and the two props have to miss each other: discs at least the tip
         # clearance apart across the centreline.  Nothing checked this until
@@ -2692,6 +2706,9 @@ def cost(p, cl_max=None, deflection_deg=None):
         # the flight envelope are what is minimized
         ceiling = jnp.maximum(0.0, v_stall / MAX_V_STALL - 1.0)
         a3 = aero3d_evaluate(p, r)
+        if EFFICIENCY_WEIGHT:
+            trim = jnp.maximum(0.0, a3["cruise"]["trim_residual"] - CRUISE_TRIM_TOL) / CRUISE_TRIM_TOL
+            penalty = penalty + trim ** 2
         return (a3["score"] + AGILITY_WEIGHT * a3["agility"]
                 + EFFICIENCY_WEIGHT * a3["cruise"]["power"]
                 + CONSTRAINT_WEIGHT * (penalty + ceiling ** 2))

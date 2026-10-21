@@ -130,6 +130,10 @@ def solve(n_starts=64, n_screen=4096, steps=ao.ADAM_STEPS, env=None, warm=(), lo
     x0 = screen(lower, upper, n_starts, n_screen, warm)
     log(f"screened {n_screen} -> {n_starts} starts  {time.perf_counter() - t0:.0f} s")
     xs = adam(x0, lower, upper, steps, env)
+    # the starts stay candidates too: Adam's first steps are large enough to
+    # throw a warm start out of its basin, and a run should never end worse
+    # than the best design it was seeded with
+    xs = jnp.concatenate([xs, x0])
     costs = np.asarray(jax.jit(jax.vmap(am.cost))(xs))     # full envelope
     costs = np.where(np.isfinite(costs), costs, np.inf)
     log(f"adam {steps} steps  {time.perf_counter() - t0:.0f} s  best {costs.min():.4f}  "

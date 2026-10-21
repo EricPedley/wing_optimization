@@ -147,7 +147,7 @@ def cruise(am, w, s, mass, V=CRUISE_SPEED):
     # it off to a NaN that poisons the optimizer's whole batch
     u = jnp.array([3.0, 0.0])                       # alpha deg, elevon deg
     lo, hi = jnp.array([-5.0, -20.0]), jnp.array([15.0, 20.0])
-    for _ in range(8):
+    for _ in range(12):
         r, _ = resid(u)
         J = jax.jacfwd(lambda v: resid(v)[0])(u)
         J = J + 1e-6 * jnp.eye(2)

@@ -2,7 +2,7 @@
 objective over EFFICIENCY_WEIGHT.
 
     uv run python -m airfoil.pareto [--weights 0 0.25 0.5 1 2 4] [--free-wire]
-                                    [--out airfoil/pareto.json]
+                                    [--out airfoil/pareto.json] [--warm earlier.json ...]
 
 For each weight it runs airfoil.optimize_fast (about a minute each) and
 records the design and its parts: the uncommanded-moment score, agility (time
@@ -29,7 +29,9 @@ import airfoil.optimize as ao
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GEOMETRY = ("span", "root_chord", "tip_chord", "le_sweep_deg", "twist_tip_deg",
-            "x_hinge", "motor_y", "motor_standoff_mm", "camber_a1", "tip_camber_a1")
+            "x_hinge", "motor_y", "motor_standoff_mm", "camber_a1", "tip_camber_a1",
+            "break_frac", "break_chord_frac", "break_thickness_frac", "break_camber_frac",
+            "outer_sweep_delta_deg")
 
 
 def describe(x):
@@ -53,7 +55,23 @@ def describe(x):
     }
 
 
-def run(weights, free_wire, starts, env_path):
+def load_designs(paths):
+    """Every point of earlier sweeps as a design vector (variables a run did
+    not have stay at the baseline, e.g. a break on the straight line)."""
+    out = []
+    for path in paths:
+        with open(path) as f:
+            doc = json.load(f)
+        for pt in doc["points"]:
+            x = np.asarray(am.BASELINE, float).copy()
+            for k, v in zip(doc["design_vars"], pt["x"]):
+                if k in am.DESIGN_VARS:
+                    x[am.DESIGN_VARS.index(k)] = v
+            out.append(x)
+    return out
+
+
+def run(weights, free_wire, starts, env_path, warm=()):
     if free_wire:
         am.MAX_MOTOR_WIRE = 1.0
     env = aero3d.load_envelope(env_path) if env_path else None
@@ -64,7 +82,7 @@ def run(weights, free_wire, starts, env_path):
         import jax
         jax.clear_caches()
         t0 = time.time()
-        x, cost, _ = of.solve(starts, 0, ao.ADAM_STEPS, env, (), log=lambda *a: None)
+        x, cost, _ = of.solve(starts, 0, ao.ADAM_STEPS, env, warm, log=lambda *a: None)
         pt = {"efficiency_weight": float(w), "cost": float(cost), "seconds": time.time() - t0,
               "x": [float(v) for v in np.asarray(x)], **describe(x)}
         points.append(pt)
@@ -112,6 +130,8 @@ def main():
     ap.add_argument("--starts", type=int, default=32)
     ap.add_argument("--env", default=os.path.join(ROOT, "airfoil", "envelope_q32.json"))
     ap.add_argument("--out", default=os.path.join(ROOT, "airfoil", "pareto.json"))
+    ap.add_argument("--warm", nargs="+", default=[],
+                    help="earlier sweep json(s) whose points seed every run")
     ap.add_argument("--replot", action="store_true",
                     help="only redraw the html from an existing --out json")
     args = ap.parse_args()
@@ -119,7 +139,7 @@ def main():
         with open(args.out) as f:
             plot(json.load(f)["points"], os.path.splitext(args.out)[0] + ".html")
         return
-    points = run(args.weights, args.free_wire, args.starts, args.env)
+    points = run(args.weights, args.free_wire, args.starts, args.env, load_designs(args.warm))
     with open(args.out, "w") as f:
         json.dump({"free_wire": args.free_wire, "agility_weight": am.AGILITY_WEIGHT,
                    "design_vars": list(am.DESIGN_VARS),

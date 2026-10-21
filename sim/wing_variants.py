@@ -157,7 +157,9 @@ def _pareto_designs():
     efficient ends with leads long enough for the booms the optimizer wants."""
     picks = (("pareto.json", 0.0, "acro_wire85", "acro, 85 mm leads"),
              ("pareto_free_wire.json", 1.0, "acro_longleads", "acro, long leads"),
-             ("pareto_free_wire.json", 4.0, "efficient_longleads", "efficient, long leads"))
+             ("pareto_free_wire.json", 4.0, "efficient_longleads", "efficient, long leads"),
+             # the three-section planform: tapers fast to a narrow outer panel
+             ("pareto_break.json", 0.0, "break_wire85", "break, 85 mm leads"))
     out = {}
     for fname, w, name, what in picks:
         path = os.path.join(ROOT, "airfoil", fname)

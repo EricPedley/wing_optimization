@@ -108,3 +108,11 @@ def test_break_on_the_line_changes_nothing(built):
     la, lb = am.lateral_evaluate(built), am.lateral_evaluate(moved)
     for k in ("elevon_yaw_cruise",):
         assert abs(float(la[k]) - float(lb[k])) < 1e-9, k
+
+
+def test_step_break_is_rejected(built):
+    """A break that drops the chord from root to tip over a few millimetres
+    is a side-on 'panel' sweep theory cannot describe: panel_sweep binds."""
+    step = with_vars(built, break_frac=0.05, break_chord_frac=0.0)
+    assert float(am.constraints(step)["panel_sweep"]) > 0.0
+    assert float(am.constraints(built)["panel_sweep"]) == 0.0
