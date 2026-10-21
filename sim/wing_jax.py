@@ -18,6 +18,26 @@ import numpy as np
 
 jax.config.update("jax_enable_x64", True)
 
+# Precision of the lifting-line solve, the O(n^3) part and most of the cost.
+# None keeps float64.  float32 is what makes a GeForce GPU fast (fp64 runs at
+# 1/64 rate there): only the 33x33 solve drops to float32, everything around it
+# stays float64, and the score / gradient errors measured against all-float64
+# were 1e-9..4e-7 / <1e-5 (a whole-sweep float32 broke the gradient near the
+# optimum instead).  The optimizer drivers turn it on when running on a GPU;
+# set it with use_fp32_solve().
+SOLVE_DTYPE = None
+
+
+def use_fp32_solve(on=True):
+    global SOLVE_DTYPE
+    SOLVE_DTYPE = jnp.float32 if on else None
+
+
+def _solve(A, b):
+    if SOLVE_DTYPE is None or SOLVE_DTYPE == A.dtype:
+        return jnp.linalg.solve(A, b)
+    return jnp.linalg.solve(A.astype(SOLVE_DTYPE), b.astype(SOLVE_DTYPE)).astype(A.dtype)
+
 RHO = 1.225
 MU = 1.81e-5
 DEG2RAD = np.pi / 180.0
@@ -135,10 +155,9 @@ def induced_velocity(thrust_n, v_inf, disk_area):
     return -half_v + jnp.sqrt(half_v ** 2 + jnp.maximum(thrust_n, 0.0) / (2.0 * RHO * disk_area))
 
 
-def flow(w, s, vel, omega, elevons, thrust_rl):
-    """Passes 1 and 2: per-strip flow, section parameters and the lifting
-    line.  Returned separately so the stall margin of each strip can be read
-    without the forces."""
+def _frame(w, s, vel, omega, thrust_rl):
+    """Per-strip velocity in the section frames: the part of flow() that the
+    elevons do not enter."""
     disk_area = 0.25 * jnp.pi * w["prop_diameter"] ** 2
     half_wash = 0.5 * w["slipstream_width"] * w["prop_diameter"]
     y, chord = s["y"], s["chord"]
@@ -166,53 +185,92 @@ def flow(w, s, vel, omega, elevons, thrust_rl):
     v2 = un * un + wn * wn
     vn = jnp.sqrt(v2)
     rev = un < 0.0
+    return dict(c_hat=c_hat, s_hat=s_hat, n_hat=n_hat, un=un, wn=wn, vs=vs,
+                v2=v2, vn=vn, rev=rev, lam=lam)
+
+
+def flow(w, s, vel, omega, elevons, thrust_rl):
+    """Passes 1 and 2: per-strip flow, section parameters and the lifting
+    line.  Returned separately so the stall margin of each strip can be read
+    without the forces.
+
+    ``elevons`` may be (k, 2): k conditions that differ only in the elevons.
+    The elevons do not enter the lifting-line matrix, so the k share one
+    factorization (a solve with k right-hand sides, several times cheaper than
+    k solves), and every per-strip result gets a leading k axis."""
+    elevons = jnp.asarray(elevons, float)
+    q = _frame(w, s, vel, omega, thrust_rl)
+    y, chord = s["y"], s["chord"]
+    c_hat, s_hat, n_hat, lam = q["c_hat"], q["s_hat"], q["n_hat"], q["lam"]
+    un, wn, vs, v2, vn, rev = q["un"], q["wn"], q["vs"], q["v2"], q["vn"], q["rev"]
     alpha = jnp.where(rev, jnp.arctan2(wn, -un), jnp.arctan2(wn, un))
-
-    deg = jnp.where(s["right"], elevons[1], elevons[0])
-    excess = jnp.maximum(jnp.abs(deg) - w["flap_stall_deg"], 0.0)
-    eff = w["flap_effectiveness"] * jnp.exp(-excess / (w["flap_sat_deg"] - w["flap_stall_deg"]))
-    th = jnp.arccos(jnp.clip(1.0 - 2.0 * w["x_hinge"], -1.0 + 1e-9, 1.0 - 1e-9))
-    th_r = jnp.arccos(jnp.clip(1.0 - 2.0 * (1.0 - w["x_hinge"]), -1.0 + 1e-9, 1.0 - 1e-9))
-    lift_fwd = 2.0 * (jnp.pi - th + jnp.sin(th)) * eff
-    mom_fwd = 0.25 * (jnp.sin(2.0 * th) - 2.0 * jnp.sin(th)) * eff
-    lift_rev = -2.0 * (th_r - jnp.sin(th_r)) * eff
-    fls = jnp.where(rev, lift_rev, lift_fwd)
-    fms = jnp.where(rev, 0.0, mom_fwd)
-    ch = jnp.cos(w["hinge_sweep_deg"] * DEG2RAD) / jnp.cos(lam)
-    scale = jnp.where(lam > 0.0, ch * ch, 1.0)
-    fls = jnp.where(s["flap"], fls * scale, 0.0)
-    fms = jnp.where(s["flap"], fms * scale, 0.0)
-    delta = jnp.where(s["flap"], deg * DEG2RAD, 0.0)
-
-    alpha_l0 = jnp.where(rev, 0.0, -0.5 * s["a1"])
-    shift = fls * delta / (2.0 * jnp.pi) - alpha_l0
-    flap_m = fms * delta
-    # deflected plain flap profile drag (none in reversed flow)
-    flap_cd = jnp.where(s["flap"] & ~rev,
-                        w["flap_drag_k"] * (1.0 - w["x_hinge"]) * jnp.sin(delta) ** 2, 0.0)
     clmax = cl_max(w, s, RHO * vn * chord / MU)
-
-    # lifting line: one linear solve, angles clamped to stall
     vfl = jnp.maximum(vn, 0.5)
     a_s = clmax / (2.0 * jnp.pi)
-    a_c = jnp.clip(alpha + shift, -a_s, a_s)
     g = 0.5 * chord * 2.0 * jnp.pi
     g_eff = jnp.where(rev, 0.0, g)
+
+    def section(elevons):
+        deg = jnp.where(s["right"], elevons[1], elevons[0])
+        excess = jnp.maximum(jnp.abs(deg) - w["flap_stall_deg"], 0.0)
+        eff = w["flap_effectiveness"] * jnp.exp(-excess / (w["flap_sat_deg"] - w["flap_stall_deg"]))
+        th = jnp.arccos(jnp.clip(1.0 - 2.0 * w["x_hinge"], -1.0 + 1e-9, 1.0 - 1e-9))
+        th_r = jnp.arccos(jnp.clip(1.0 - 2.0 * (1.0 - w["x_hinge"]), -1.0 + 1e-9, 1.0 - 1e-9))
+        lift_fwd = 2.0 * (jnp.pi - th + jnp.sin(th)) * eff
+        mom_fwd = 0.25 * (jnp.sin(2.0 * th) - 2.0 * jnp.sin(th)) * eff
+        lift_rev = -2.0 * (th_r - jnp.sin(th_r)) * eff
+        fls = jnp.where(rev, lift_rev, lift_fwd)
+        fms = jnp.where(rev, 0.0, mom_fwd)
+        ch = jnp.cos(w["hinge_sweep_deg"] * DEG2RAD) / jnp.cos(lam)
+        scale = jnp.where(lam > 0.0, ch * ch, 1.0)
+        fls = jnp.where(s["flap"], fls * scale, 0.0)
+        fms = jnp.where(s["flap"], fms * scale, 0.0)
+        delta = jnp.where(s["flap"], deg * DEG2RAD, 0.0)
+
+        alpha_l0 = jnp.where(rev, 0.0, -0.5 * s["a1"])
+        shift = fls * delta / (2.0 * jnp.pi) - alpha_l0
+        flap_m = fms * delta
+        # deflected plain flap profile drag (none in reversed flow)
+        flap_cd = jnp.where(s["flap"] & ~rev,
+                            w["flap_drag_k"] * (1.0 - w["x_hinge"]) * jnp.sin(delta) ** 2, 0.0)
+        # lifting line right-hand side, angles clamped to stall
+        a_c = jnp.clip(alpha + shift, -a_s, a_s)
+        rhs = jnp.where(rev, 0.0, g * vfl * a_c)
+        return dict(shift=shift, flap_m=flap_m, flap_cd=flap_cd, rhs=rhs)
+
     A = jnp.eye(len(y)) + g_eff[:, None] * s["K"]
-    rhs = jnp.where(rev, 0.0, g * vfl * a_c)
-    gamma = jnp.linalg.solve(A, rhs)
-    a_ind = jnp.where(rev, 0.0, (s["K"] @ gamma) / vfl)
-    return dict(c_hat=c_hat, s_hat=s_hat, n_hat=n_hat, vs=vs, v2=v2, rev=rev,
-                alpha=alpha, a_ind=a_ind, shift=shift, flap_m=flap_m, flap_cd=flap_cd,
-                clmax=clmax,
-                a_eff=alpha - a_ind + shift, a_stall=a_s)
+    if elevons.ndim == 2:
+        e = jax.vmap(section)(elevons)
+        gamma = _solve(A, e["rhs"].T).T                            # (k, n)
+        a_ind = jnp.where(rev, 0.0, (gamma @ s["K"].T) / vfl)
+        k = elevons.shape[0]
+        shared = dict(c_hat=c_hat, s_hat=s_hat, n_hat=n_hat, vs=vs, v2=v2, rev=rev,
+                      alpha=alpha, clmax=clmax, a_stall=a_s)
+        out = {kk: jnp.broadcast_to(v, (k,) + v.shape) for kk, v in shared.items()}
+    else:
+        e = section(elevons)
+        gamma = _solve(A, e["rhs"])
+        a_ind = jnp.where(rev, 0.0, (s["K"] @ gamma) / vfl)
+        out = dict(c_hat=c_hat, s_hat=s_hat, n_hat=n_hat, vs=vs, v2=v2, rev=rev,
+                   alpha=alpha, clmax=clmax, a_stall=a_s)
+    out.update(a_ind=a_ind, shift=e["shift"], flap_m=e["flap_m"], flap_cd=e["flap_cd"],
+               a_eff=alpha - a_ind + e["shift"])
+    return out
 
 
 def forces_moments(w, s, vel, omega, elevons, thrust_rl=(0.0, 0.0)):
-    """Aero force and moment about the CG (wing_model.forces_moments)."""
+    """Aero force and moment about the CG (wing_model.forces_moments).  With
+    ``elevons`` (k, 2), k conditions sharing one lifting-line solve (see
+    flow); F and M are then (k, 3)."""
     vel, omega = jnp.asarray(vel, float), jnp.asarray(omega, float)
     elevons, thrust_rl = jnp.asarray(elevons, float), jnp.asarray(thrust_rl, float)
     q = flow(w, s, vel, omega, elevons, thrust_rl)
+    if elevons.ndim == 2:
+        return jax.vmap(lambda q: _forces(w, s, q, thrust_rl))(q)
+    return _forces(w, s, q, thrust_rl)
+
+
+def _forces(w, s, q, thrust_rl):
     chord, dy = s["chord"], s["dy"]
     a_flow = q["alpha"] - q["a_ind"]
     cl, cd = section_cl_cd(w, q["clmax"], a_flow + q["shift"])

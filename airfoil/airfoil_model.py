@@ -1694,7 +1694,7 @@ def trim_alpha_deg(cl_cruise, a1, a2):
 
 
 def inertia(span, root_chord, tip_chord, root_thickness, tip_thickness,
-            standoff):
+            standoff, motor_y=0.0):
     """Roll, pitch, and yaw moments of inertia about the CG, in kg.m^2.
 
     The wing skin is treated as a lamina with mass spread over the planform, and
@@ -1736,6 +1736,12 @@ def inertia(span, root_chord, tip_chord, root_thickness, tip_thickness,
     # overstates it slightly, in keeping with the rest of this function.
     i_pitch = i_pitch + MOTOR_MASS * motor_station(standoff) ** 2
     i_pitch = i_pitch + boom_mass(standoff) * (0.5 * standoff) ** 2
+
+    # ...and they sit out on the span: the motors and their booms are point
+    # masses at +-motor_y, m y^2 in roll (and so in yaw).  Without this an
+    # outboard motor looked free in inertia.  (motor_y defaults to 0 for the
+    # callers that predate it.)
+    i_roll = i_roll + (MOTOR_MASS + boom_mass(standoff)) * motor_y ** 2
 
     # Perpendicular axis theorem for a lamina: yaw is the sum of the other two.
     i_yaw = i_roll + i_pitch
@@ -1980,7 +1986,8 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
 
     i_roll, i_pitch, i_yaw = inertia(
         span, g["root_chord"], g["tip_chord"],
-        g["root_thickness"], g["tip_thickness"], g["motor_standoff"])
+        g["root_thickness"], g["tip_thickness"], g["motor_standoff"],
+        g["motor_y"])
 
     # Throttle needed in each regime, which is what limits differential thrust
     # and so yaw authority.  Hover sits near the thrust required to hold the
@@ -2349,6 +2356,17 @@ OBJECTIVE = "aero3d"
 MAX_V_STALL = 8.0                 # m/s
 AERO3D_MIN_STATIC_MARGIN = 0.0
 AERO3D_LATERAL_KEEP = ("stall_break",)
+# The aero3d objective is
+#   uncommanded-moment score
+#   + AGILITY_WEIGHT * agility      (time to rotate 30 deg with the authority
+#                                    left after the disturbance, over inertia,
+#                                    vs 150 ms; airfoil.aero3d)
+#   + EFFICIENCY_WEIGHT * cruise power in W (trimmed level flight at
+#                                    aero3d.CRUISE_SPEED; airfoil.aero3d.cruise)
+# Sweeping EFFICIENCY_WEIGHT traces the acro-vs-efficiency Pareto frontier
+# (airfoil/pareto.py).
+AGILITY_WEIGHT = 0.1
+EFFICIENCY_WEIGHT = 0.0
 
 # Reynolds number below which the section data underpinning this model stops
 # meaning much.  Not a hard physical limit, but a statement that the model
@@ -2543,6 +2561,12 @@ def constraints(p, cl_max=None, deflection_deg=None, _r=None, _lat=None):
         # The prop has to miss the wing.  Only binds once the motors are pulled
         # inboard, which the wiring reach and the packaging both encourage.
         "prop_clearance": jnp.maximum(0.0, -r["prop_clearance"]) / 0.001,
+        # ...and the two props have to miss each other: discs at least the tip
+        # clearance apart across the centreline.  Nothing checked this until
+        # the aero3d objective pulled the motors inboard to the box bound,
+        # where 51 mm props at +-22.8 mm overlap.
+        "prop_separation": _shortfall(
+            g["motor_y"], 0.5 * (PROP_DIAMETER + PROP_TIP_CLEARANCE)),
         "twr": _shortfall(r["twr"], MIN_TWR),
         "re_tip": _shortfall(r["re_tip"], MIN_RE_TIP),
         "aspect_ratio": _shortfall(r["aspect_ratio"], MIN_ASPECT_RATIO),
@@ -2614,7 +2638,9 @@ def cost(p, cl_max=None, deflection_deg=None):
         # stall speed is only a ceiling now; the airframe's own moments over
         # the flight envelope are what is minimized
         ceiling = jnp.maximum(0.0, v_stall / MAX_V_STALL - 1.0)
-        return (aero3d_evaluate(p, r)["score"]
+        a3 = aero3d_evaluate(p, r)
+        return (a3["score"] + AGILITY_WEIGHT * a3["agility"]
+                + EFFICIENCY_WEIGHT * a3["cruise"]["power"]
                 + CONSTRAINT_WEIGHT * (penalty + ceiling ** 2))
 
     # Yaw authority beyond the floor is worth having, so it is subtracted rather
@@ -2635,7 +2661,11 @@ def aero3d_evaluate(p, r=None):
     from sim import wing_jax
     r = evaluate(p) if r is None else r
     w = lateral.strip_wing(_this_module(), unpack(p), r)
-    return aero3d.evaluate(_this_module(), w, wing_jax.strips(w))
+    s = wing_jax.strips(w)
+    out = aero3d.evaluate(_this_module(), w, s,
+                          inertia=jnp.stack([r["i_roll"], r["i_pitch"], r["i_yaw"]]))
+    out["cruise"] = aero3d.cruise(_this_module(), w, s, r["mass"])
+    return out
 
 
 def lateral_evaluate(p, r=None):

@@ -7,7 +7,7 @@ requires-python = ">=3.13"
 dependencies = [
     "dash>=4.4.1",
     "gtsam==4.3a2",
-    "jax>=0.11.0",
+    "jax[cuda12]>=0.11.0",
     "jaxopt>=0.8.5",
     "modopt[jax,open-source-optimizers]",
     "numpy>=2.5.1",
@@ -17,3 +17,10 @@ dependencies = [
 
 [tool.uv.sources]
 modopt = { git = "https://github.com/lsdolab/modopt.git", rev = "main" }
+
+[tool.pytest.ini_options]
+# The whole suite runs in about a minute; `-m "not slow"` skips the few
+# strip-model gradient checks for a slightly faster loop.
+markers = [
+    "slow: long-running (SITL runs, gradients of the strip-model objectives); run with -m slow or -m ''",
+]

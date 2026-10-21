@@ -527,5 +527,9 @@ int main(int argc, char** argv) {
   CloseWindow();
   if (joy) SDL_JoystickClose(joy);
   SDL_Quit();
-  return 0;
+  // Skip static destructors: SimITL's Sim singleton joins its websocket
+  // thread there, which can sit in libwebsockets' poll() for up to ~30 s.
+  fflush(stdout);
+  fflush(stderr);
+  std::_Exit(0);
 }

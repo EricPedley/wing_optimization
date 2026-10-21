@@ -87,8 +87,11 @@ def run_cpp(grid, out_csv, wing=AS_BUILT):
 
 def compare(grid, wing=AS_BUILT):
     p, strips = wing_model.load_as_built(wing)
-    out_csv = os.path.join(ROOT, "sim", "forces_cpp.csv")
-    data = run_cpp(grid, out_csv, wing)
+    # a private file, not sim/forces_cpp.csv: the twisted and as-built
+    # comparisons run concurrently under pytest -n
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        data = run_cpp(grid, os.path.join(d, "forces_cpp.csv"), wing)
 
     errs_f, errs_m = [], []
     worst = (0.0, None)

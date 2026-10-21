@@ -90,7 +90,71 @@ def sweep(le_deg, static_margin=0.05):
     return make
 
 
-VARIANTS = {"redesign": redesign, "sweep20": sweep(20.0), "sweep10": sweep(10.0)}
+def from_design(x, label):
+    """A wing straight out of the optimizer (a design vector in
+    airfoil_model.DESIGN_VARS order): geometry, mass, CG and inertia from the
+    optimizer's own model, motors on the leading edge at their standoff, the
+    hinge line from the planform.  Everything the design does not set (aero
+    constants, motor/prop/battery models, servo mapping) stays as built."""
+    def make(doc):
+        import jax.numpy as jnp
+        import airfoil.airfoil_model as am
+        p = jnp.asarray(x)
+        g, r = am.unpack(p), am.evaluate(p)
+        f = lambda k: float(g[k])
+        d = copy.deepcopy(doc)
+        span, cr, ct, le = f("span"), f("root_chord"), f("tip_chord"), f("le_sweep_deg")
+        semi, rhw = 0.5 * span, 0.5 * am.ROOT_SECTION_WIDTH
+        tan_h = np.tan(np.radians(le)) + f("x_hinge") * (ct - cr) / (semi - rhw)
+        i_roll, i_pitch, i_yaw = (float(v) for v in (r["i_roll"], r["i_pitch"], r["i_yaw"]))
+        d.update({
+            "label": label, "mass": float(r["mass"]), "cgX": float(r["cg_station"]),
+            "inertia": {"xx": i_roll, "yy": i_pitch, "zz": i_yaw, "xy": 0.0, "xz": 0.0, "yz": 0.0},
+            "span": span, "rootChord": cr, "tipChord": ct, "rootHalfWidth": rhw,
+            "leSweepDeg": le,
+            "quarterChordSweepDeg": float(am.quarter_chord_sweep_deg(span, cr, ct, le)),
+            "hingeSweepDeg": float(np.degrees(np.arctan(tan_h))),
+            "thicknessRatioRoot": f("root_thickness") / cr,
+            "thicknessRatioTip": f("tip_thickness") / ct,
+            "camber": {"a1Root": f("camber_a1"), "a2Root": f("camber_a2"),
+                       "a1Tip": f("tip_camber_a1"), "a2Tip": f("tip_camber_a2")},
+            "twistTipDeg": f("twist_tip_deg"), "twistExponent": f("twist_exponent"),
+            "camberBlendExponent": f("camber_blend_exponent"),
+            "xHinge": f("x_hinge"),
+            "elevonInboardY": f("elevon_inboard_y"), "elevonOutboardY": f("elevon_outboard_y"),
+            "motorY": f("motor_y"),
+            "motorXAft": float(am.leading_edge_x(span, f("motor_y") / semi, le)) - f("motor_standoff"),
+            "motorZ": 0.0,
+        })
+        return d
+    return make
+
+
+def _pareto_designs():
+    """Designs from the acro-vs-efficiency sweeps (airfoil/pareto.py), if run:
+    the best acro design with the current motor leads, and the acro and
+    efficient ends with leads long enough for the booms the optimizer wants."""
+    picks = (("pareto.json", 0.0, "acro_wire85", "acro, 85 mm leads"),
+             ("pareto_free_wire.json", 1.0, "acro_longleads", "acro, long leads"),
+             ("pareto_free_wire.json", 4.0, "efficient_longleads", "efficient, long leads"))
+    out = {}
+    for fname, w, name, what in picks:
+        path = os.path.join(ROOT, "airfoil", fname)
+        if not os.path.exists(path):
+            continue
+        with open(path) as f:
+            pts = json.load(f)["points"]
+        pt = next((p for p in pts if p["efficiency_weight"] == w), None)
+        if pt is None:
+            continue
+        label = (f"{what}: acro {pt['acro']:.2f}, {pt['cruise_power_w']:.2f} W, "
+                 f"boom {pt['geometry']['motor_standoff_mm']:.0f} mm")
+        out[name] = from_design(pt["x"], label)
+    return out
+
+
+VARIANTS = {"redesign": redesign, "sweep20": sweep(20.0), "sweep10": sweep(10.0),
+            **_pareto_designs()}
 
 
 def main():

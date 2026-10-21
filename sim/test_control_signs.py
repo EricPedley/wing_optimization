@@ -18,6 +18,7 @@ output, which is enough for a sign.
 Needs the built SimITL tool and its wing eeprom; skips otherwise.
 """
 
+import functools
 import os
 import subprocess
 
@@ -34,9 +35,9 @@ TOOL = os.path.join(TOOL_DIR, "simitl-wing")
 EEPROM_SRC = os.path.join(ROOT, "sim", "wing.bin")
 AS_BUILT = os.path.join(ROOT, "sim", "as_built.json")
 
-pytestmark = pytest.mark.skipif(
+pytestmark = [pytest.mark.skipif(
     not (os.path.exists(TOOL) and os.path.exists(EEPROM_SRC)),
-    reason="SimITL simitl-wing tool/eeprom not built")
+    reason="SimITL simitl-wing tool/eeprom not built")]
 
 # Hover pose used by `simitl-wing idle`: nose = world +y, port = world +x,
 # dorsal = world -z.  So aero body axes in world: x(nose) = +y, y(right) = -x,
@@ -49,6 +50,14 @@ COL_T, COL_M0, COL_M1, COL_EL, COL_ER = 0, 7, 8, 13, 14
 
 
 def run_tool(*extra, dur):
+    # several tests need the same run (the unperturbed baseline, the scripted
+    # pulses in acro); the sim is deterministic, so run each distinct command
+    # line once per session.  Callers must not mutate the returned dict.
+    return _run_tool(extra, float(dur))
+
+
+@functools.cache
+def _run_tool(extra, dur):
     import shutil
     import tempfile
     eeprom = os.path.join(tempfile.mkdtemp(), "wing.bin")
@@ -104,7 +113,7 @@ def test_passthru_drives_differential_thrust():
     Betaflight zeroes the PIDs there and the motor mix only reads PIDs, so
     rudder did nothing; patch 0002 feeds the motor mix the sticks too.
     Rudder must split the motors the same way acro does."""
-    acro = run_tool("--aux2", "0", dur=11.6)
+    acro = run_tool(dur=11.6)              # AUX2 defaults to 0 (acro)
     passthru = run_tool("--aux2", "-1", dur=11.6)
     split = lambda rows: float(rows[11.0][COL_M0]) - float(rows[11.0][COL_M1])
     assert abs(split(passthru)) > 0.3, "rudder does not split the motors"

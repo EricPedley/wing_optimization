@@ -32,6 +32,8 @@ sys.path.insert(0, ROOT)
 
 N_CHORD = 28          # points per surface, cosine-spaced (fine at the nose)
 N_SPAN = 24           # span stations, plus the elevon edges
+BOOM_D = 0.011        # motor boom diameter, m (airfoil_model.BOOM_DIAMETER)
+BOOM_SIDES = 12
 
 
 def _section_fns():
@@ -106,6 +108,29 @@ def _panel(d, ays, x0, x1, th, cb, close_front=False, close_back=False):
     return tris
 
 
+def _boom(d):
+    """The right motor boom: a cylinder along x from the motor mount back
+    into the wing at the motor's span station (the front end draws the motor
+    and prop on its own)."""
+    rhw = d["rootHalfWidth"]
+    y = -d["motorY"]
+    z = -d.get("motorZ", 0.0)
+    x_front = -d["motorXAft"] - 0.004               # mount face, behind the motor body
+    le = -np.tan(np.radians(d["leSweepDeg"])) * max(d["motorY"] - rhw, 0.0)
+    x_back = le - 0.01                              # 10 mm into the wing
+    if x_front <= x_back:
+        return []
+    r = 0.5 * BOOM_D
+    ang = np.linspace(0.0, 2 * np.pi, BOOM_SIDES + 1)
+    ring = lambda x: [np.array([x, y + r * np.cos(a), z + r * np.sin(a)]) for a in ang]
+    f, b = ring(x_front), ring(x_back)
+    tris = []
+    for i in range(BOOM_SIDES):
+        tris += [(f[i], b[i], b[i + 1]), (f[i], b[i + 1], f[i + 1])]
+        tris += [(np.array([x_front, y, z]), f[i + 1], f[i])]      # front cap
+    return tris
+
+
 def build(d):
     """(body triangles, elevon triangles, hinge dict) for a wing config."""
     th, cb = _section_fns()
@@ -136,6 +161,7 @@ def build(d):
     if len(outer) > 1:
         body += _panel(d, outer, zero, one, th, cb)
     elevon = _panel(d, flap, xh_at, one, th, cb, close_front=True)
+    body += _boom(d)
 
     # hinge line ends on the camber line, in the aero frame (x forward from
     # the CG, y right, z down)

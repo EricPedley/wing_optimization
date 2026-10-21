@@ -125,7 +125,28 @@ def test_advantage_times_throw_is_the_servo_stroke():
     assert product == pytest.approx(float(g["servo_travel_mm"]), rel=0.2)
 
 
-def test_pinned_variable_does_not_poison_the_optimizer(stall_speed_objective):
+@pytest.fixture
+def small_search(stall_speed_objective, monkeypatch):
+    """_solve on a tiny search over a synthetic quadratic cost.  The guard
+    under test is _solve's own scaling: the NaN it prevents enters on the first
+    Adam step whatever the objective is (a pinned variable's gradient over a
+    zero-width box is 0/0 or x/0).  The real stall-speed cost includes the
+    strip-model lateral constraints, and tracing its gradient through the Adam
+    scan and the vmapped L-BFGS-B polish took ~3.5 min and >10 GB.
+    ADAM_STEPS, N_POLISH and POLISH_ITERS are read when _solve is traced and
+    N_STARTS when _starts is called; stall_speed_objective clears the jit
+    cache on the way in and out, so the full-size _solve is untouched."""
+    lower, upper = ao._bounds_arrays()
+    centre, width = 0.5 * (lower + upper), (upper - lower) + 1e-3
+    monkeypatch.setattr(am, "cost",
+                        lambda x: jnp.sum(((x - centre) / width) ** 2))
+    monkeypatch.setattr(ao, "N_STARTS", 8)
+    monkeypatch.setattr(ao, "ADAM_STEPS", 10)
+    monkeypatch.setattr(ao, "N_POLISH", 2)
+    monkeypatch.setattr(ao, "POLISH_ITERS", 3)
+
+
+def test_pinned_variable_does_not_poison_the_optimizer(small_search):
     """servo_travel_mm has a zero-width box.  Without the scale guard in
     _solve, dividing the gradient by that zero width sends an inf through the
     shared Adam state and NaNs every variable, not just the pinned one."""
@@ -240,6 +261,7 @@ def test_trim_consumes_control_throw():
     assert float(r["delta_max"]) <= float(r["delta_geom_net"]) + 1e-12
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("objective", ["stall_speed", "aero3d"])
 def test_cost_gradient_is_finite_across_the_box(objective, monkeypatch):
     """Camber and balance added arccos, log, and a division by a moment slope,
@@ -516,3 +538,15 @@ def test_motor_wire_is_measured_from_the_flight_controller():
     i = list(am.DESIGN_VARS).index("motor_standoff_mm")
     longer = am.BASELINE.at[i].set(float(g["motor_standoff_mm"]) + 20.0)
     assert float(am.evaluate(longer)["motor_wire"]) > float(r["motor_wire"])
+
+
+def test_props_must_miss_each_other():
+    """Motors closer than a prop diameter (plus clearance) across the
+    centreline put the two discs through each other."""
+    i = am.DESIGN_VARS.index("motor_frac")
+    span = float(am.BASELINE[am.DESIGN_VARS.index("span")])
+    need = 0.5 * (am.PROP_DIAMETER + am.PROP_TIP_CLEARANCE)
+    close = am.BASELINE.at[i].set(0.9 * need / (0.5 * span))
+    apart = am.BASELINE.at[i].set(1.2 * need / (0.5 * span))
+    assert float(am.constraints(close)["prop_separation"]) > 0.0
+    assert float(am.constraints(apart)["prop_separation"]) == 0.0

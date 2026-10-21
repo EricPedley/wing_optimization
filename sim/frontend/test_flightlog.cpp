@@ -88,5 +88,7 @@ int main(int argc, char** argv) {
   flog.close();
   simitl_stop();
   printf("armed during the run: %d\n", (int)wasArmed);
-  return wasArmed ? 0 : 1;
+  // skip static destructors (SimITL's websocket thread join can stall ~30 s)
+  fflush(stdout);
+  std::_Exit(wasArmed ? 0 : 1);
 }

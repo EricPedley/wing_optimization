@@ -54,6 +54,7 @@ def test_twist_is_priced(built):
     assert abs(float(lat["d_eta_twist"])) > 0.1
 
 
+@pytest.mark.slow
 def test_cost_gradient_is_finite(built):
     g = jax.grad(am.cost)(with_twist(built, -3.0))
     assert bool(jnp.all(jnp.isfinite(g)))

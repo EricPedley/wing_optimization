@@ -88,7 +88,11 @@ BOUNDS = {
     # purpose: the boom's own mass is what limits this now, and a length the
     # objective genuinely wants should be reachable rather than clipped.  Expect
     # the answer near the floor -- boom mass costs TWR, which binds.
-    "motor_standoff_mm": (am.PROP_TIP_CLEARANCE * 1e3, 40.0),
+    # Ceiling raised from 40 mm to let the aero3d objective trade boom mass
+    # and inertia against the forward CG it buys (motors further out for yaw
+    # and blown-elevon roll).  The harness reach (MAX_MOTOR_WIRE) still counts
+    # the boom, so it will usually bind first.
+    "motor_standoff_mm": (am.PROP_TIP_CLEARANCE * 1e3, 120.0),
     # Camber, as Birnbaum-Glauert coefficients.  These are not directly
     # readable as a shape -- see the camber section of the model -- so the
     # bounds are set by what they produce rather than by what they look like:
