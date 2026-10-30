@@ -191,7 +191,7 @@ def closed_loop_pid(K, tau, kp, ki, kd, delay=0.0, T=0.4, dt=1e-4):
     return out
 
 
-def place_poles(axis, wn_rad_s, zeta=0.7, delay_s=0.003):
+def place_poles(axis, wn_rad_s, zeta=0.7, delay_s=0.003, p=None):
     """Pole-place a rate-loop PID on P(s) = K/(s(tau s+1)) e^{-Ls}.
 
     With u = kp*e + kd*d(-omega)/dt (D on measurement) and the lag+integrator
@@ -208,8 +208,11 @@ def place_poles(axis, wn_rad_s, zeta=0.7, delay_s=0.003):
     Also reports loop phase margin: plant phase at gain crossover of the
     *open* loop L(s) = (kp + kd s) K e^{-Ls} / (s(tau s+1)) is
     -90 - atan(wc tau) - wc*L + atan(kd wc / kp); PM = 180 + that.
+
+    p: optional precomputed plant dict with "K" and "tau" (e.g. from
+    multirotor.preset_pid_eval.simitl_plant); defaults to this build's.
     """
-    p = plant(axis)
+    p = p or plant(axis)
     K, tau = p["K"], p["tau"]
     kp = tau * wn_rad_s**2 / K
     kd = (2.0 * zeta * wn_rad_s * tau - 1.0) / K

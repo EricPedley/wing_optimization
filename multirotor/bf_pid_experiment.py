@@ -26,11 +26,18 @@ PB = os.path.expanduser("~/code/SimITL/build/linux/install/bin/simitl-playback")
 PB_DIR = os.path.expanduser("~/code/SimITL/tools/simitl-playback")
 DECODE = os.path.expanduser("~/code/blackbox-tools/obj/blackbox_decode")
 
-# empirically fit scales (see module docstring)
-SP = 0.0320   # axisP per (P * deg/s)
-SD = 2.05e-4  # axisD per (D * deg/s^2)
-SI = 3.62e-3  # axisI rate per (I * deg/s)
-SU = 6.67e-4  # throttle fraction per pidSum unit
+# P/I/D scales are Betaflight's own (flight/pid.h PTERM/ITERM/DTERM_SCALE;
+# I accumulates Ki*dT*error, D is Kd*d(gyro)/dt before d_max/TPA). The
+# blackbox regression in the module docstring matched P but under-read I
+# (~67x, iterm_relax freezes I during the step) and D (~2.6x, D-term
+# lowpass lag), which made every pole-placed tune ask for far too much
+# I and D. SU (pidSum -> motor fraction) is 1/1000 (PID_MIXER_SCALING
+# over the 1000-wide motor range): the regressed 6.67e-4 left a constant
+# 1.5x plant-gain error in delay_pid.fit_delay on all five pr0p presets.
+SP = 0.032029   # axisP per (P * deg/s)
+SD = 0.000529   # axisD per (D * deg/s^2)
+SI = 0.244381   # axisI rate per (I * deg/s)
+SU = 1.0e-3     # throttle fraction per pidSum unit
 
 RAD2DEG = 180.0 / np.pi
 
