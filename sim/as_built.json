@@ -82,7 +82,8 @@
     "cdInduced": 0.0,
     "cdmaxViterna": 0.0,
     "numStrips": 33,
-    "flapDragK": 0.9
+    "flapDragK": 0.9,
+    "parasiteCdA": 0.00037102209238895455
   },
   "servo": {
     "indexL": 0,
@@ -98,9 +99,9 @@
   },
   "fcYawDeg": 180.0,
   "motor": {
-    "kv": 21000.0,
-    "r": 0.07,
-    "i0": 0.845,
+    "kv": 22550.0,
+    "r": 0.313,
+    "i0": 0.94,
     "rth": 35.0,
     "cth": 2.5,
     "maxT": 180.0
@@ -115,6 +116,16 @@
       "x": 0.0,
       "y": -0.009626,
       "z": 0.4747
+    },
+    "ct": {
+      "x": 0.24378,
+      "y": -0.25088,
+      "z": -0.16881
+    },
+    "cp": {
+      "x": 0.10823,
+      "y": 0.00446,
+      "z": -0.21227
     }
   },
   "battery": {
@@ -124,5 +135,6 @@
     "capacity": 480.0
   },
   "ambientTemp": 25.0,
-  "eepromName": "wing.bin"
+  "eepromName": "wing.bin",
+  "avionicsCurrent": 0.47
 }

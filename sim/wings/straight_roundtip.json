@@ -1,0 +1,161 @@
+{
+  "vehicleType": 1,
+  "mass": 0.08869677799818594,
+  "cgX": 0.04681733331261383,
+  "inertia": {
+    "xx": 0.0009995388393734149,
+    "yy": 9.230897170460592e-05,
+    "zz": 0.0010917311159007223,
+    "xy": 0.0,
+    "xz": 0.0,
+    "yz": 0.0
+  },
+  "span": 0.4,
+  "rootChord": 0.12,
+  "tipChord": 0.04,
+  "rootHalfWidth": 0.005,
+  "leSweepDeg": 0.0,
+  "quarterChordSweepDeg": 0.0,
+  "hingeSweepDeg": 0.0,
+  "thicknessRatioRoot": 0.11666666666666667,
+  "thicknessRatioTip": 0.1,
+  "camber": {
+    "a1Root": 0.09463585218694112,
+    "a2Root": 0.09017122350245378,
+    "a1Tip": 0.14848029627713122,
+    "a2Tip": -0.04919451509737474
+  },
+  "xHinge": 0.6137064469121176,
+  "elevonInboardY": 0.07144865623527635,
+  "elevonOutboardY": 0.19,
+  "elevonMaxDeg": 18.28730014139533,
+  "hinge": {
+    "pointR": {
+      "x": -0.026899336345714668,
+      "y": 0.07144865623527635,
+      "z": -0.0010303124181245337
+    },
+    "axisR": {
+      "x": -0.08929268642270556,
+      "y": 0.9946808676824171,
+      "z": -0.051349660349120765
+    },
+    "pointL": {
+      "x": -0.026899336345714668,
+      "y": -0.07144865623527635,
+      "z": -0.0010303124181245337
+    },
+    "axisL": {
+      "x": 0.08929268642270556,
+      "y": 0.9946808676824171,
+      "z": 0.051349660349120765
+    }
+  },
+  "motorY": 0.1907530269011493,
+  "motorXAft": 0.00012033218602131024,
+  "motorZ": 0.0025708193966965344,
+  "motorSpinDir": {
+    "right": 1,
+    "left": -1
+  },
+  "motorIndex": {
+    "right": 1,
+    "left": 0
+  },
+  "thrustScale": 1.0,
+  "propDiameter": 0.051,
+  "propStoppedCd": 0.15,
+  "aero": {
+    "clMaxBase": 0.8,
+    "clMaxCamberGain": 8.0,
+    "clMaxTcGain": 1.5,
+    "clMaxTcRef": 0.085,
+    "clMaxReGain": 0.12,
+    "clMaxReRef": 40000.0,
+    "clMaxCeiling": 1.35,
+    "flapEffectiveness": 0.65,
+    "flapStallDeg": 15.0,
+    "flapSaturationDeg": 30.0,
+    "slipstreamDevelopment": 0.5,
+    "slipstreamWidthFactor": 1.0,
+    "cd0": 0.02,
+    "cdInduced": 0.0,
+    "cdmaxViterna": 0.0,
+    "numStrips": 33,
+    "flapDragK": 0.9,
+    "parasiteCdA": 0.00037102209238895455,
+    "liftCutoffSweepDeg": 45.0
+  },
+  "servo": {
+    "indexL": 0,
+    "indexR": 1,
+    "centerUs": 1500.0,
+    "degPerUs": 0.04063844475865629,
+    "signL": -1.0,
+    "signR": 1.0,
+    "tauSec": 0.02,
+    "rateDps": 600.0,
+    "minUs": 500.0,
+    "maxUs": 2500.0
+  },
+  "fcYawDeg": 180.0,
+  "motor": {
+    "kv": 22550.0,
+    "r": 0.313,
+    "i0": 0.94,
+    "rth": 35.0,
+    "cth": 2.5,
+    "maxT": 180.0
+  },
+  "propeller": {
+    "bladeCount": 3,
+    "maxRpm": 30000.0,
+    "aFactor": 5.2746e-10,
+    "torqueFactor": 0.0065823,
+    "inertia": 1.154e-07,
+    "thrustFactor": {
+      "x": 0.0,
+      "y": -0.009626,
+      "z": 0.4747
+    },
+    "ct": {
+      "x": 0.24378,
+      "y": -0.25088,
+      "z": -0.16881
+    },
+    "cp": {
+      "x": 0.10823,
+      "y": 0.00446,
+      "z": -0.21227
+    }
+  },
+  "battery": {
+    "maxVoltageSag": 0.35,
+    "cellCount": 1,
+    "capacityCharged": 480.0,
+    "capacity": 480.0
+  },
+  "ambientTemp": 25.0,
+  "eepromName": "wing.bin",
+  "avionicsCurrent": 0.47,
+  "label": "straight, raked tips: acro 2.13, 1.28 W (closed_loop_damping, closed_loop_lateral, closed_loop_rate, deflection_authority, deflection_reachable, env_lateral, env_pitch, motor_reach, outer_stall, packaging, re_tip, servo_inboard_of_elevon, servo_reach, twr)",
+  "cgZ": -0.001263417360467094,
+  "twistRootDeg": 2.512481639680498,
+  "twistTipDeg": -14.999899267889942,
+  "twistExponent": 1.0,
+  "camberBlendExponent": 1.0,
+  "tipZ": 0.0,
+  "break": {
+    "t": 0.8200000000000001,
+    "chord": 0.12,
+    "thicknessRatio": 0.1,
+    "a1": 0.10525515778518899,
+    "a2": -0.042903327501595936,
+    "twistDeg": 5.144143410452873,
+    "z": 0.0,
+    "leSweepOuterDeg": 61.63095370672142,
+    "quarterChordSweepOuterDeg": 52.0457691248675,
+    "hingeSweepOuterDeg": 24.374839039715027
+  },
+  "meshDir": "straight_roundtip"
+}

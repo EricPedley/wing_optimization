@@ -199,10 +199,7 @@ def _station_geometry(name, chord_m, max_thickness_m, a1, a2):
 def baseline_stations():
     """Root and tip section parameters from airfoil_model.BASELINE."""
     g = am.unpack(am.BASELINE)
-    tip_a1 = float(g["camber_a1"]) + float(
-        am.BASELINE[am.DESIGN_VARS.index("tip_camber_da1")])
-    tip_a2 = float(g["camber_a2"]) + float(
-        am.BASELINE[am.DESIGN_VARS.index("tip_camber_da2")])
+    tip_a1, tip_a2 = float(g["tip_camber_a1"]), float(g["tip_camber_a2"])
     return [
         _station_geometry("root", float(g["root_chord"]),
                           float(g["root_thickness"]),

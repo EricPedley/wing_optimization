@@ -57,7 +57,7 @@ BOUNDS = {
     "span": (0.150, am.MAX_SPAN),
     "root_chord": (0.070, am.MAX_CHORD),
     "tip_chord": (0.035, am.MAX_CHORD),
-    "root_thickness": (0.010, 0.030),
+    "root_thickness": (0.010, 0.040),
     "tip_thickness": (0.003, 0.020),
     "x_hinge": (0.60, 0.90),
     "elevon_inboard_frac": (0.10, 0.70),
@@ -71,28 +71,15 @@ BOUNDS = {
     "motor_frac": (0.20, 1.0),
     "servo_chord_frac": (0.20, 0.70),
     "servo_span_frac": (0.15, 1.0),
-    # Leading-edge sweep.  Nothing in the objective rewards or penalizes it --
-    # there is no stability model -- so the optimizer will leave it wherever it
-    # starts.  The bounds are what keeps it in the range a tailless aircraft is
-    # normally built in, and the reported quarter-chord sweep is the number to
-    # watch: with taper it sits well forward of the leading-edge value.
-    "le_sweep_deg": (0.0, 45.0),
     # Battery chordwise position, as the chord fraction of its forward face.
     # Bounded away from the leading edge because the nose has no depth there at
     # all, and away from the trailing edge because the battery still has to fit
     # ahead of it.
     "battery_station": (0.02, 0.40),
-    # Motor mount standoff, millimetres.  Floored at the tip clearance it has to
-    # cover, since below that the prop strikes the wing and the box would only
-    # be offering the optimizer infeasible ground.  The ceiling is loose on
-    # purpose: the boom's own mass is what limits this now, and a length the
-    # objective genuinely wants should be reachable rather than clipped.  Expect
-    # the answer near the floor -- boom mass costs TWR, which binds.
-    # Ceiling raised from 40 mm to let the aero3d objective trade boom mass
-    # and inertia against the forward CG it buys (motors further out for yaw
-    # and blown-elevon roll).  The harness reach (MAX_MOTOR_WIRE) still counts
-    # the boom, so it will usually bind first.
-    "motor_standoff_mm": (am.PROP_TIP_CLEARANCE * 1e3, 120.0),
+    # Flight controller centre, as a chord fraction of the root.  A wide box:
+    # the bay depth, the arms' room and the wire reach are what place it, on
+    # the cell or fore or aft of it.
+    "fc_station": (0.05, 0.85),
     # Camber, as Birnbaum-Glauert coefficients.  These are not directly
     # readable as a shape -- see the camber section of the model -- so the
     # bounds are set by what they produce rather than by what they look like:
@@ -107,18 +94,11 @@ BOUNDS = {
     # space including the conventional cambered section.
     "camber_a1": (0.0, 0.15),
     "camber_a2": (-0.05, 0.15),
-    # Tip camber, as an increment on the root's.  Bounded tightly and mostly
-    # negative: the useful move is *washout*, taking camber out of the tip so it
-    # stalls after the root, which on a swept tailless wing is what turns a
-    # departure into a nose drop.  A little the other way is allowed so the
-    # bound is not silently doing the choosing, but a tip more cambered than the
-    # root is a bad idea and the box says so.
-    # Widened from -0.10 so aerodynamic twist can reach the 4-8 deg of
-    # washout a bell-shaped (proverse-yaw) load needs.  The tip's own camber
-    # is floored at zero by the tip_camber_floor constraint, so the extra
-    # room is decambering, not an upside-down tip.
-    "tip_camber_da1": (-0.30, 0.02),
-    "tip_camber_da2": (-0.30, 0.02),
+    # Tip camber, its own pair now rather than an increment on the root's, and
+    # the same box: washout by decambering is reachable, and an upside-down
+    # tip is the tip_camber_floor constraint's to refuse, not the box's.
+    "tip_camber_a1": (-0.05, 0.15),
+    "tip_camber_a2": (-0.05, 0.15),
     # --- Linkage, all in millimetres.  These feed linkage_model directly, which
     # works in mm; airfoil.linkage_coupling is where the two unit systems meet.
     #
@@ -148,22 +128,31 @@ BOUNDS = {
     # proud of the surface, so what limits it is how long a printed horn can be
     # before it flexes under the hinge load, not the section depth.
     "flap_y_mm": (5.0, 18.0),
-    # Geometric twist at the tip, degrees, washout negative.  The floor is
-    # about where a wing twisted further would carry negative lift at the tip
-    # in fast cruise; a little wash-in is allowed so the bound is not what
-    # chooses washout.
-    "twist_tip_deg": (-10.0, 2.0),
-    # Spanwise shape of the twist and of the camber blend, t^n: 1 is linear,
-    # 4 puts nearly all of it in the outer third.
-    "twist_exponent": (1.0, 4.0),
-    # The break: anywhere from just outside the centre strip to near the tip;
-    # the break section anywhere between the tip's and the root's (1 = an
-    # untapered body); the outer panel swept +-30 deg relative to the inner.
-    "break_frac": (0.05, 0.95),
-    "break_chord_frac": (0.0, 1.0),
-    "break_thickness_frac": (0.0, 1.0),
-    "break_camber_frac": (0.0, 1.0),
-    "outer_sweep_delta_deg": (-30.0, 30.0),
+    # The sections.  Deliberately wide: these boxes only keep the search where
+    # the geometry is still a wing (and give the multi-start something to
+    # sample); what a section may do is the constraints' business -- the
+    # thickness-ratio band, the panel sweep limit, the print bed, packaging.
+    # The break anywhere along the tapered span, with any chord, thickness
+    # and camber of its own.
+    "break_frac": (0.0, 1.0),
+    "break_chord": (0.020, am.MAX_CHORD),
+    "break_thickness": (0.003, 0.040),
+    "break_camber_a1": (-0.05, 0.15),
+    "break_camber_a2": (-0.05, 0.15),
+    # Leading edges, m aft of the root's: forward sweep to well past anything
+    # flown, and the print_bed constraint keeps a half-wing on one bed.
+    "break_le": (-0.15, 0.25),
+    "tip_le": (-0.15, 0.25),
+    # Heights above the root chord plane, m: about +-25 deg of dihedral or
+    # anhedral over a full semi-span, more over a short inner panel.
+    "break_z": (-0.06, 0.06),
+    "tip_z": (-0.06, 0.06),
+    # Incidences, deg.  The root's is the rigging angle on the thrust line.
+    "root_incidence_deg": (-10.0, 10.0),
+    "break_incidence_deg": (-15.0, 15.0),
+    "tip_incidence_deg": (-15.0, 15.0),
+    # The centre strip: the hardware bay at its floor, up to a fuselage pod.
+    "root_width": (am.ROOT_SECTION_WIDTH, 0.12),
 }
 
 

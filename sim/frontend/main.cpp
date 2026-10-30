@@ -276,16 +276,9 @@ int main(int argc, char** argv) {
   AircraftModels aircraft;
   if (!loadAircraft(assetDir, wg, aircraft)) return 1;
 
-  // props: blades + a blur disc that fades in with rpm, and the motor bells
-  Model prop[2], propBlur[2], motor[2];
-  for (int i = 0; i < 2; i++) {
-    prop[i] = LoadModelFromMesh(makePropMesh(wg.propDia));
-    propBlur[i] = LoadModelFromMesh(makePropDiscMesh(wg.propDia));
-    motor[i] = LoadModelFromMesh(makeMotorMesh(0.0065f, 0.012f));
-  }
-
-  const Vector3 motPosR = aeroToSim(wg.cgX - wg.motorXAft, wg.motorY, wg.motorZ);
-  const Vector3 motPosL = aeroToSim(wg.cgX - wg.motorXAft, -wg.motorY, wg.motorZ);
+  // props: blades + a blur disc that fades in with rpm, and the motor bells,
+  // placed at the wing's own motor stations (rebuilt on a wing switch)
+  PropModels props = loadProps(wg);
 
   RenderTexture2D pip = LoadRenderTexture(1, 1);   // sized on first use
 
@@ -347,6 +340,8 @@ int main(int argc, char** argv) {
         wg = loadWingGeom(wings[wingIdx].path);
         unloadAircraft(aircraft);                      // this wing's own model
         if (!loadAircraft(assetDir, wg, aircraft)) return 1;
+        unloadProps(props);
+        props = loadProps(wg);
         flog.wing = wings[wingIdx].label;
         printf("wing: %s (%s)\n", wings[wingIdx].label.c_str(), wings[wingIdx].path.c_str());
         launch();
@@ -408,11 +403,12 @@ int main(int argc, char** argv) {
         elevonTransform(bodyM, wg.hingePtL, wg.hingeAxL, out.elevonDeg[0]);
     aircraft.elevon[1].transform =
         elevonTransform(bodyM, wg.hingePtR, wg.hingeAxR, out.elevonDeg[1]);
-    prop[0].transform = bodyChild(bodyM, motPosR, MatrixRotateZ(propAngle[0]));
-    prop[1].transform = bodyChild(bodyM, motPosL, MatrixRotateZ(propAngle[1]));
     for (int i = 0; i < 2; i++) {
-      propBlur[i].transform = prop[i].transform;
-      motor[i].transform = bodyChild(bodyM, i == 0 ? motPosR : motPosL, MatrixIdentity());
+      props.prop[i].transform =
+          bodyChild(bodyM, props.at[i], MatrixRotateZ(propAngle[i]));
+      props.blur[i].transform = props.prop[i].transform;
+      props.motor[i].transform =
+          bodyChild(bodyM, props.at[i], MatrixIdentity());
     }
 
     loscam.update(cam, {in.position.x, in.position.y, in.position.z}, dt);
@@ -437,13 +433,13 @@ int main(int argc, char** argv) {
     drawAircraft();
     rlDisableBackfaceCulling();
     for (int i = 0; i < 2; i++) {
-      DrawModel(motor[i], {0, 0, 0}, 1.0f, WHITE);
+      DrawModel(props.motor[i], {0, 0, 0}, 1.0f, WHITE);
       // blades fade and a blur disc appears as the prop spins up; at full
       // rpm individual blades would only alias at the frame rate
       const float spin = fminf(1.0f, fabsf(out.motorRpm[i]) / 8000.0f);
-      DrawModel(prop[i], {0, 0, 0}, 1.0f, Fade(WHITE, 1.0f - 0.75f * spin));
+      DrawModel(props.prop[i], {0, 0, 0}, 1.0f, Fade(WHITE, 1.0f - 0.75f * spin));
       if (spin > 0.05f)
-        DrawModel(propBlur[i], {0, 0, 0}, 1.0f, Fade(WHITE, 0.35f * spin));
+        DrawModel(props.blur[i], {0, 0, 0}, 1.0f, Fade(WHITE, 0.35f * spin));
     }
     rlEnableBackfaceCulling();
     DrawCylinder({0, 0.85f, 0}, 0.25f, 0.2f, 1.7f, 12, DARKBLUE);

@@ -28,7 +28,10 @@ pytestmark = pytest.mark.skipif(
     not (os.path.exists(TOOL) and os.path.exists(EEPROM_SRC)),
     reason="SimITL simitl-wing tool/eeprom not built")
 
-HOVER_THROTTLE = "-0.1"          # roughly holds altitude in the sim
+# roughly holds altitude in the sim (mean climb rate within +-0.1 m/s): the
+# log-fitted powertrain (sim/powertrain.py) hovers at ~0.67 duty, the old
+# over-strong one did at ~0.45 (stick -0.1)
+HOVER_THROTTLE = "0.37"
 COL_T, COL_ATT_PITCH, COL_TILT = 0, 33, 44
 
 

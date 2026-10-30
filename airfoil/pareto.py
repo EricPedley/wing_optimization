@@ -28,10 +28,11 @@ from airfoil import aero3d, optimize_fast as of
 import airfoil.optimize as ao
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GEOMETRY = ("span", "root_chord", "tip_chord", "le_sweep_deg", "twist_tip_deg",
-            "x_hinge", "motor_y", "motor_standoff_mm", "camber_a1", "tip_camber_a1",
-            "break_frac", "break_chord_frac", "break_thickness_frac", "break_camber_frac",
-            "outer_sweep_delta_deg")
+GEOMETRY = ("span", "root_chord", "break_chord", "tip_chord", "le_sweep_deg",
+            "le_sweep_outer_deg", "break_frac", "break_le", "tip_le", "break_z", "tip_z",
+            "root_incidence_deg", "break_incidence_deg", "tip_incidence_deg",
+            "x_hinge", "motor_y", "motor_standoff_mm", "camber_a1", "break_camber_a1",
+            "tip_camber_a1", "root_thickness", "battery_station", "fc_station")
 
 
 def describe(x):
@@ -44,30 +45,31 @@ def describe(x):
     return {
         "score": float(a["score"]), "agility": float(a["agility"]),
         "acro": float(a["score"] + am.AGILITY_WEIGHT * a["agility"]),
+        "departure": float(a["departure"]), "growth": float(a["growth"]),
         "t30_ms": [float(v) * 1e3 for v in a["t30_mean"]],
         "cruise_power_w": float(c["power"]), "l_over_d": float(c["l_over_d"]),
         "mass_g": float(r["mass"]) * 1e3, "twr": float(r["twr"]),
         "v_stall": float(r["v_stall"]), "static_margin": float(r["static_margin"]),
         "inertia": [float(r[k]) for k in ("i_roll", "i_pitch", "i_yaw")],
         "motor_wire_mm": float(r["motor_wire"]) * 1e3,
+        "fc_on_battery": float(r["bay"]["stacked"]),
         "geometry": {k: float(g[k]) for k in GEOMETRY},
         "violations": {k: float(v) for k, v in am.constraints(p).items() if float(v) > 1e-3},
     }
 
 
 def load_designs(paths):
-    """Every point of earlier sweeps as a design vector (variables a run did
-    not have stay at the baseline, e.g. a break on the straight line)."""
+    """Every point of earlier sweeps as a design vector (older variables
+    converted, see airfoil_model.convert_legacy; variables a run did not have
+    stay at the baseline)."""
     out = []
     for path in paths:
         with open(path) as f:
             doc = json.load(f)
         for pt in doc["points"]:
-            x = np.asarray(am.BASELINE, float).copy()
-            for k, v in zip(doc["design_vars"], pt["x"]):
-                if k in am.DESIGN_VARS:
-                    x[am.DESIGN_VARS.index(k)] = v
-            out.append(x)
+            if len(pt["x"]) != len(doc["design_vars"]):
+                continue        # written by a mismatched model; unreadable
+            out.append(am.design_vector(dict(zip(doc["design_vars"], pt["x"]))))
     return out
 
 
@@ -86,7 +88,8 @@ def run(weights, free_wire, starts, env_path, warm=()):
         pt = {"efficiency_weight": float(w), "cost": float(cost), "seconds": time.time() - t0,
               "x": [float(v) for v in np.asarray(x)], **describe(x)}
         points.append(pt)
-        print(f"w {w:5.2f}: acro {pt['acro']:.3f} (score {pt['score']:.3f}, agility {pt['agility']:.2f})  "
+        print(f"w {w:5.2f}: acro {pt['acro']:.3f} (score {pt['score']:.3f}, agility {pt['agility']:.2f}, "
+              f"departure {pt['departure']:.3f})  "
               f"cruise {pt['cruise_power_w']:.3f} W  L/D {pt['l_over_d']:.1f}  span {pt['geometry']['span']*1e3:.0f} mm  "
               f"sweep {pt['geometry']['le_sweep_deg']:.0f}  motor_y {pt['geometry']['motor_y']*1e3:.0f} mm  "
               f"boom {pt['geometry']['motor_standoff_mm']:.0f} mm  {pt['seconds']:.0f} s", flush=True)
@@ -118,7 +121,7 @@ def plot(points, path):
                        f"motors {p['geometry']['motor_y']*1e3:.0f} mm, boom {p['geometry']['motor_standoff_mm']:.0f} mm, "
                        f"L/D {p['l_over_d']:.1f}, {p['mass_g']:.0f} g" for p in pts]))
     fig.update_layout(title="Acro performance vs cruise efficiency (lower is better on both)",
-                      xaxis_title="cruise power at %.0f m/s (W, aerodynamic)" % aero3d.CRUISE_SPEED,
+                      xaxis_title="cruise power at %.0f m/s (W, electrical)" % aero3d.CRUISE_SPEED,
                       yaxis_title="acro: uncommanded-moment score + %.2g x agility" % am.AGILITY_WEIGHT)
     fig.write_html(path, include_plotlyjs="cdn")      # ~10 kB, not 5 MB
 

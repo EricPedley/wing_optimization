@@ -9,17 +9,11 @@ so they isolate what the changed parameters do.
 
     uv run python -m sim.wing_variants
 
-"sweep20" / "sweep10" are the built airframe at less leading-edge sweep
-(41 deg as built), CG moved forward to keep 5% static margin.  In the snap
-replay they cut the roll from sideslip to ~45% / ~10% of the built wing's;
-at 10 deg the yaw stiffness from sweep is gone too, so it slides sideways
-instead of rolling.
-
-"redesign" is the set of levers the lateral-constrained optimizer reached
-(airfoil/lateral.py; commit 88ade48): geometric washout at its -10 deg
-bound, elevons at the 40%-chord bound, and a tip 0.02 more cambered in A1
-than the root.  The optimizer's own planform is not flown here: it is
-infeasible on thrust-to-weight with the current mass model and has no CAD.
+Every optimizer design is three free sections (root, break, tip: see
+airfoil_model.make_planform), so each variant carries its break, twist and
+dihedral; the as-built wing stays as the fixed reference the selector starts
+on.  Earlier straight-taper variants (redesign, sweep10, sweep20) were
+removed, and break_wire85 with them once every design had a free break.
 """
 
 import copy
@@ -92,102 +86,296 @@ def sweep(le_deg, static_margin=0.05):
 
 def from_design(design, label):
     """A wing straight out of the optimizer (``design``: design variable name
-    -> value, airfoil_model.DESIGN_VARS or an older list): geometry, mass, CG
-    and inertia from the optimizer's own model, motors on the leading edge at
-    their standoff, the hinge line from the planform.  Everything the design
-    does not set (aero constants, motor/prop/battery models, servo mapping)
-    stays as built."""
+    -> value, airfoil_model.DESIGN_VARS or an older list, converted by
+    airfoil_model.convert_legacy): geometry, mass, CG and inertia from the
+    optimizer's own model, motors on the leading edge at their standoff, the
+    hinge line from the planform.  Everything the design does not set (aero
+    constants, motor/prop/battery models, servo mapping) stays as built."""
     def make(doc):
         import jax.numpy as jnp
         import airfoil.airfoil_model as am
-        x = np.asarray(am.BASELINE, float).copy()
-        for k, v in design.items():
-            if k in am.DESIGN_VARS:
-                x[am.DESIGN_VARS.index(k)] = v
-        has_break = "break_frac" in design
-        p = jnp.asarray(x)
+        p = jnp.asarray(am.design_vector(design))
         g, r = am.unpack(p), am.evaluate(p)
         pf = am.planform_of(g)
         f = lambda k: float(g[k])
         d = copy.deepcopy(doc)
-        span, cr, ct, le = f("span"), f("root_chord"), f("tip_chord"), f("le_sweep_deg")
-        semi, rhw = 0.5 * span, 0.5 * am.ROOT_SECTION_WIDTH
-        # each panel's quarter-chord and hinge-line sweep
+        span = f("span")
+        semi, rhw = 0.5 * span, 0.5 * f("root_width")
+        # each panel's leading-edge, quarter-chord and hinge-line sweep
+        le_in, le_out = (float(v) for v in am.pf_panel_sweeps(pf, 0.0))
         c4_in, c4_out = (float(v) for v in am.pf_panel_sweeps(pf, 0.25))
         h_in, h_out = (float(v) for v in am.pf_panel_sweeps(pf, f("x_hinge")))
+        x_le, z_le = (float(v) for v in am.pf_le_point(pf, f("motor_y") / semi))
         i_roll, i_pitch, i_yaw = (float(v) for v in (r["i_roll"], r["i_pitch"], r["i_yaw"]))
+        sec = lambda v, k: float(v[k])
+        tau = pf.thick / pf.chord
         d.update({
             "label": label, "mass": float(r["mass"]), "cgX": float(r["cg_station"]),
+            "cgZ": float(r["cg_height"]),
             "inertia": {"xx": i_roll, "yy": i_pitch, "zz": i_yaw, "xy": 0.0, "xz": 0.0, "yz": 0.0},
-            "span": span, "rootChord": cr, "tipChord": ct, "rootHalfWidth": rhw,
-            "leSweepDeg": le,
+            "span": span, "rootChord": sec(pf.chord, 0), "tipChord": sec(pf.chord, 3),
+            "rootHalfWidth": rhw,
+            "leSweepDeg": le_in,
             "quarterChordSweepDeg": c4_in,
             "hingeSweepDeg": h_in,
-            "thicknessRatioRoot": f("root_thickness") / cr,
-            "thicknessRatioTip": f("tip_thickness") / ct,
-            "camber": {"a1Root": f("camber_a1"), "a2Root": f("camber_a2"),
-                       "a1Tip": f("tip_camber_a1"), "a2Tip": f("tip_camber_a2")},
-            "twistTipDeg": f("twist_tip_deg"), "twistExponent": f("twist_exponent"),
-            # older designs blended camber root->tip by t^n; the optimizer now
-            # shapes it with the break section instead
-            "camberBlendExponent": float(design.get("camber_blend_exponent", 1.0)),
+            "thicknessRatioRoot": sec(tau, 0),
+            "thicknessRatioTip": sec(tau, 3),
+            "camber": {"a1Root": sec(pf.a1, 0), "a2Root": sec(pf.a2, 0),
+                       "a1Tip": sec(pf.a1, 3), "a2Tip": sec(pf.a2, 3)},
+            # incidence root -> break -> tip, linear in the taper fraction
+            "twistRootDeg": sec(pf.inc, 0), "twistTipDeg": sec(pf.inc, 3),
+            "twistExponent": 1.0, "camberBlendExponent": 1.0,
+            "tipZ": sec(pf.z, 3),
+            "aero": dict(d.get("aero", {}), liftCutoffSweepDeg=am.MAX_PANEL_SWEEP_DEG,
+                         cd0FormFactor=am.CD0_FORM_FACTOR, cd0TcRef=am.CD0_TC_REF,
+                         flapStallDeg=am.FLAP_STALL_DEG,
+                         flapSaturationDeg=am.FLAP_SATURATION_DEG,
+                         flapClmaxKeep=am.FLAP_CLMAX_KEEP,
+                         flapPostFadeDeg=am.FLAP_POST_FADE_DEG),
             "xHinge": f("x_hinge"),
+            # the elevon's travel is the design's own linkage's, and Betaflight's
+            # servo range maps onto all of it, as in sim.as_built
+            "elevonMaxDeg": float(r["delta_geom"]),
+            "servo": dict(d["servo"], degPerUs=float(r["delta_geom"]) / 450.0),
             "elevonInboardY": f("elevon_inboard_y"), "elevonOutboardY": f("elevon_outboard_y"),
             "motorY": f("motor_y"),
-            "motorXAft": float(am.leading_edge_x(span, f("motor_y") / semi, le, pf=pf)) - f("motor_standoff"),
-            "motorZ": 0.0,
+            # the prop disk, standoff ahead of its section's leading edge,
+            # and the shaft on that edge (motorZ is aero, down)
+            "motorXAft": x_le - f("motor_standoff"),
+            "motorZ": -z_le,
+            # the break section: its own chord, thickness ratio, camber,
+            # incidence and leading-edge height, and the outer panel's sweeps
+            # (the physics interpolates the thickness ratio, so it gets the
+            # section's own; see lateral.strip_wing)
+            "break": {
+                "t": float((pf.f[2] - pf.f[1]) / (1.0 - pf.f[1])), "chord": sec(pf.chord, 2),
+                "thicknessRatio": sec(tau, 2),
+                "a1": sec(pf.a1, 2), "a2": sec(pf.a2, 2),
+                "twistDeg": sec(pf.inc, 2), "z": sec(pf.z, 2),
+                "leSweepOuterDeg": le_out,
+                "quarterChordSweepOuterDeg": c4_out, "hingeSweepOuterDeg": h_out},
+            # where the hardware goes, for sim.wing_cad: the optimizer's own
+            # placement, the one its CG and packaging constraints used
+            "layout": cad_layout(am.hardware_layout(p)),
         })
-        d.pop("break", None)
-        if has_break:
-            # the physics interpolates the thickness ratio linearly, so give
-            # it the break section's own (see lateral.strip_wing)
-            d["break"] = {
-                "t": f("break_frac"), "chord": float(pf.chord[2]),
-                "thicknessRatio": float(pf.thick[2] / pf.chord[2]),
-                "a1": float(pf.a1[2]), "a2": float(pf.a2[2]),
-                "leSweepOuterDeg": le + f("outer_sweep_delta_deg"),
-                "quarterChordSweepOuterDeg": c4_out, "hingeSweepOuterDeg": h_out}
         return d
     return make
 
 
+def cad_layout(h):
+    """airfoil_model.hardware_layout (model frame: m aft of the root LE, out
+    from the centreline, up) as a config "layout" block (the CAD frame,
+    sim.components.as_built_layout's): the right-hand servo and motor."""
+    return {
+        "frame": "CAD: m, x forward from the root LE, y left, z up; the right "
+                 "servo and motor (y < 0), the left ones are their mirror",
+        "source": "optimizer (airfoil_model.hardware_layout)",
+        "battery": {"xFwd": -h["battery"]["x0"], "xAft": -h["battery"]["x1"],
+                    "zFloor": h["battery"]["zFloor"], "pitchDeg": h["battery"]["pitchDeg"]},
+        "fc": {"x": -h["fc"]["x"], "zFloor": h["fc"]["zFloor"], "stacked": h["fc"]["stacked"],
+               "pitchDeg": h["fc"]["pitchDeg"]},
+        # stroke square to the hinge: wing_cad turns it from the hinge line
+        "servo": {"x": -h["servo"]["x"], "y": -h["servo"]["y"],
+                  "zFloor": h["servo"]["zFloor"], "yawDeg": None,
+                  "pitchDeg": h["servo"]["pitchDeg"]},
+        "motor": {"mountX": -h["motor"]["mountX"], "y": -h["motor"]["y"], "z": h["motor"]["z"]},
+        "horn": h["horn"],
+    }
+
+
+def _best_feasible(doc, key):
+    """The point of a sweep with no constraint violated that is lowest in
+    ``key`` ("acro" or "cruise_power_w"), or None."""
+    ok = [p for p in doc["points"] if not p["violations"]
+          and len(p["x"]) == len(doc["design_vars"])]
+    return min(ok, key=lambda p: p[key]) if ok else None
+
+
 def _pareto_designs():
     """Designs from the acro-vs-efficiency sweeps (airfoil/pareto.py), if run:
-    the best acro design with the current motor leads, and the acro and
-    efficient ends with leads long enough for the booms the optimizer wants."""
-    picks = (("pareto.json", 0.0, "acro_wire85", "acro, 85 mm leads"),
-             ("pareto_free_wire.json", 1.0, "acro_longleads", "acro, long leads"),
-             ("pareto_free_wire.json", 4.0, "efficient_longleads", "efficient, long leads"),
-             # the three-section planform: tapers fast to a narrow outer panel
-             ("pareto_break.json", 0.0, "break_wire85", "break, 85 mm leads"))
+    the best feasible acro design with the current motor leads, and the best
+    feasible acro and efficient designs with leads long enough for the booms
+    the optimizer wants.  Feasible rather than a fixed weight: the multi-start
+    search does not always find the best basin at every weight, and a point
+    violating a constraint is not a design."""
+    picks = (("pareto.json", "acro", "acro_wire85", "acro, 85 mm leads"),)
     out = {}
-    for fname, w, name, what in picks:
+    for fname, key, name, what in picks:
         path = os.path.join(ROOT, "airfoil", fname)
         if not os.path.exists(path):
             continue
         with open(path) as f:
             doc = json.load(f)
-        pts = doc["points"]
-        names = doc["design_vars"]
-        pt = next((p for p in pts if p["efficiency_weight"] == w), None)
+        pt = _best_feasible(doc, key)
         if pt is None:
             continue
         label = (f"{what}: acro {pt['acro']:.2f}, {pt['cruise_power_w']:.2f} W, "
                  f"boom {pt['geometry']['motor_standoff_mm']:.0f} mm")
-        out[name] = from_design(dict(zip(names, pt["x"])), label)
+        out[name] = from_design(dict(zip(doc["design_vars"], pt["x"])), label)
+    # Pinned layouts (airfoil/pinned_layout.py): a given planform with
+    # everything else optimized.  Flown to see what the layout does, so they
+    # are included feasible or not, with what they violate on the label.
+    for name, what in (("straight_roundtip", "straight, raked tips"),
+                       ("pod_straight45", "pod + straight wing, 45 deg elevons"),
+                       ("pod_growth", "pod + straight wing, departure-growth optimized")):
+        path = os.path.join(ROOT, "airfoil", f"{name}.json")
+        if not os.path.exists(path):
+            continue
+        with open(path) as f:
+            doc = json.load(f)
+        pt = doc["points"][0]
+        bad = ", ".join(sorted(pt["violations"])) or "feasible"
+        label = (f"{what}: acro {pt['acro']:.2f}, {pt['cruise_power_w']:.2f} W ({bad})")
+        out[name] = from_design(dict(zip(doc["design_vars"], pt["x"])), label)
     return out
 
 
-VARIANTS = {"redesign": redesign, "sweep20": sweep(20.0), "sweep10": sweep(10.0),
-            **_pareto_designs()}
+# Hand layouts: a planform set by hand, not optimized, with the battery
+# placed for STATIC_MARGIN and everything else as given.  For flying a
+# configuration to see what it does.
+HAND_STATIC_MARGIN = 0.05
+HAND = {
+    # A Wingtra-style tailsitter: a fuselage pod (the centre strip, wide,
+    # long and deep, its nose well ahead of the wing), a 3 mm inner panel
+    # swept past the lift cutoff down to the wing, and a straight wing with
+    # slightly tapered tips.  Reflexed camber (A2 = A1, no pitching moment),
+    # no twist.
+    "pod_wing": ("pod + straight wing", dict(
+        span=0.34, root_width=0.045, root_chord=0.16, root_thickness=0.035,
+        camber_a1=0.0, camber_a2=0.0,
+        break_frac=0.003 / (0.17 - 0.0225), break_chord=0.08,
+        break_thickness=0.010, break_le=0.05,
+        break_camber_a1=0.04, break_camber_a2=0.04,
+        tip_chord=0.07, tip_thickness=0.008, tip_le=0.055,
+        tip_camber_a1=0.04, tip_camber_a2=0.04,
+        break_z=0.0, tip_z=0.0, root_incidence_deg=0.0,
+        break_incidence_deg=0.0, tip_incidence_deg=0.0,
+        x_hinge=0.75, elevon_inboard_frac=0.16, motor_frac=0.45,
+        servo_chord_frac=0.45, servo_span_frac=0.35)),
+}
+# ...and with Wingtra-sized elevons: 45% of the chord instead of 25%.
+HAND["pod_wing_bigelevon"] = ("pod + straight wing, 45% elevons",
+                              dict(HAND["pod_wing"][1], x_hinge=0.55))
+# A swept flying wing with a notched centre: a short root chord on a narrow
+# body, a longer break chord at a quarter of the taper (so the trailing edge
+# steps forward at the centre), 35 deg leading edge throughout, elevons on
+# the outer panels, motors on booms at 35% semi-span.  Battery placed by
+# hand for +3% static margin, where the pitch envelope is clean.  (The
+# photo's tip fins would need a fourth section.)
+_T35 = float(np.tan(np.radians(35.0)))
+HAND["notch_wing"] = ("notched swept wing", dict(
+    span=0.30, root_width=0.030, root_chord=0.090, root_thickness=0.016,
+    camber_a1=0.0, camber_a2=0.0,
+    break_frac=0.25, break_chord=0.115, break_thickness=0.010,
+    break_le=_T35 * 0.25 * 0.135, break_camber_a1=0.04, break_camber_a2=0.05,
+    tip_chord=0.055, tip_thickness=0.006, tip_le=_T35 * 0.135,
+    tip_camber_a1=0.03, tip_camber_a2=0.04,
+    break_z=0.0, tip_z=0.0, root_incidence_deg=0.0, break_incidence_deg=0.0,
+    tip_incidence_deg=-3.0, x_hinge=0.75, elevon_inboard_frac=0.35,
+    motor_frac=0.35, servo_chord_frac=0.45, servo_span_frac=0.5,
+    battery_station=0.05))
+# A foam-board flying wing: every section a 5 mm flat plate (no camber, no
+# twist, no dihedral), straight-tapered with a 40 deg leading edge, so it
+# could be cut from one sheet.  The break sits on the straight line, so the
+# two panels are one.  With no reflex it trims on up-elevon.  The sweep is
+# what lets the battery reach the margin: at 30 deg, even in the nose, it
+# leaves the wing at -2%.
+_FLAT_T = 0.005
+_FLAT_LE = float(np.tan(np.radians(40.0))) * (0.15 - 0.005)   # at the tip
+HAND["flat_plate"] = ("flat-plate panels, 5 mm sheet", dict(
+    span=0.30, root_width=0.010, root_chord=0.13, root_thickness=_FLAT_T,
+    camber_a1=0.0, camber_a2=0.0,
+    break_frac=0.5, break_chord=0.0975, break_thickness=_FLAT_T,
+    break_le=0.5 * _FLAT_LE, break_camber_a1=0.0, break_camber_a2=0.0,
+    tip_chord=0.065, tip_thickness=_FLAT_T, tip_le=_FLAT_LE,
+    tip_camber_a1=0.0, tip_camber_a2=0.0,
+    break_z=0.0, tip_z=0.0, root_incidence_deg=0.0, break_incidence_deg=0.0,
+    tip_incidence_deg=0.0, x_hinge=0.75, elevon_inboard_frac=0.30,
+    motor_frac=0.40, servo_chord_frac=0.45, servo_span_frac=0.35))
+# ...and with the nose 30 mm longer (battery further forward): the same
+# layout just on the stable side of the pitch-departure edge.
+HAND["pod_wing_longnose"] = ("pod + straight wing, nose +30 mm",
+                             dict(HAND["pod_wing"][1], root_chord=0.19,
+                                  break_le=0.08, tip_le=0.085))
 
 
-def main():
+def _hand_designs():
+    import jax.numpy as jnp
+    import airfoil.airfoil_model as am
+    out = {}
+    for name, (what, design) in HAND.items():
+        if "battery_station" in design:      # placed by hand
+            r = am.evaluate(jnp.asarray(am.design_vector(design)))
+            label = (f"{what} (hand): {float(r['mass']) * 1e3:.0f} g, "
+                     f"static margin {float(r['static_margin']) * 100:+.0f}%")
+            out[name] = from_design(design, label)
+            continue
+        def margin(bs, design=design):
+            return float(am.evaluate(jnp.asarray(am.design_vector(
+                dict(design, battery_station=bs))))["static_margin"]) - HAND_STATIC_MARGIN
+        try:
+            bs = brentq(margin, 0.0, 0.6, xtol=1e-4)
+        except ValueError:       # the battery alone cannot reach the margin
+            bs = min((0.0, 0.6), key=lambda b: abs(margin(b)))
+        d = dict(design, battery_station=bs)
+        r = am.evaluate(jnp.asarray(am.design_vector(d)))
+        label = (f"{what} (hand): {float(r['mass']) * 1e3:.0f} g, "
+                 f"static margin {float(r['static_margin']) * 100:+.0f}%")
+        out[name] = from_design(d, label)
+    return out
+
+
+# The optimizer's designs and the hand layouts; the as-built wing stays as
+# the fixed reference the selector starts on.
+VARIANTS = {**_pareto_designs(), **_hand_designs()}
+
+# Vertical fins on a variant already written to sim/wings/, to fly what the aero3d objective says
+# about them (sim/wing_model.py: flat plates, no wing interference, no prop
+# wash; not drawn).  A FIN_CHORD-long plate whose quarter chord sits FIN_CHORD/4
+# behind the root trailing edge; the aspect ratio is the effective one, with
+# the wing surface as its endplate.
+FIN_BASE = "acro_wire85"
+FIN_CHORD = 0.04          # m
+FIN_ASPECT = 1.0
+FINS = {                  # name: (label, [(above / below the wing, area m^2)])
+    "fin_top": ("dorsal fin 16 cm2", [("top", 16e-4)]),
+    "fin_ventral": ("ventral fin 16 cm2", [("bottom", 16e-4)]),
+    "fin_both": ("fin above and below, 8 + 8 cm2", [("top", 8e-4), ("bottom", 8e-4)]),
+}
+
+
+def with_fins(base, label, fins):
+    # on the base's config as written, so the comparison is against the wing
+    # the selector already flies, whatever the optimizer has done since
+    def make(doc):
+        with open(os.path.join(OUT_DIR, f"{base}.json")) as f:
+            d = json.load(f)
+        x = d["cgX"] - d["rootChord"] - 0.25 * FIN_CHORD
+        out = {}
+        for where, area in fins:
+            h = area / FIN_CHORD
+            # aero z (down) about the CG of the fin's mid-height; cgZ is the
+            # CG's height above the root chord plane
+            z = d.get("cgZ", 0.0) + (-0.5 * h if where == "top" else 0.5 * h)
+            out[where] = {"x": x, "z": z, "area": area, "aspect": FIN_ASPECT}
+        d["fins"] = out
+        d["label"] = f"{d['label']} + {label}"
+        return d
+    return make
+
+
+for _n, (_lab, _f) in FINS.items():
+    VARIANTS[f"{FIN_BASE}_{_n}"] = with_fins(FIN_BASE, _lab, _f)
+
+
+def main(names=None):
     with open(AS_BUILT) as f:
         doc = json.load(f)
     os.makedirs(OUT_DIR, exist_ok=True)
     from sim import wing_mesh
     for name, make in VARIANTS.items():
+        if names and name not in names:
+            continue
         path = os.path.join(OUT_DIR, f"{name}.json")
         d = make(doc)
         # its own simplified model (sim/wing_mesh.py), and the hinge line that
@@ -201,4 +389,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+    main(sys.argv[1:] or None)

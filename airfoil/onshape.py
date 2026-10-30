@@ -234,13 +234,24 @@ def design_variables(p):
         "motor_frac": NUMBER,
         "servo_chord_frac": NUMBER,
         "servo_span_frac": NUMBER,
-        "le_sweep_deg": ANGLE,
         "battery_station": NUMBER,
-        "motor_standoff_mm": LENGTH,
+        "fc_station": NUMBER,
         "camber_a1": NUMBER,
         "camber_a2": NUMBER,
-        "tip_camber_da1": NUMBER,
-        "tip_camber_da2": NUMBER,
+        "tip_camber_a1": NUMBER,
+        "tip_camber_a2": NUMBER,
+        "break_frac": NUMBER,
+        "break_chord": LENGTH,
+        "break_thickness": LENGTH,
+        "break_camber_a1": NUMBER,
+        "break_camber_a2": NUMBER,
+        "break_le": LENGTH,
+        "tip_le": LENGTH,
+        "break_z": LENGTH,
+        "tip_z": LENGTH,
+        "root_incidence_deg": ANGLE,
+        "break_incidence_deg": ANGLE,
+        "tip_incidence_deg": ANGLE,
         "servo_height": LENGTH,
         "servo_rod_dy": LENGTH,
         "servo_travel_mm": LENGTH,
@@ -258,13 +269,24 @@ def design_variables(p):
         "motor_frac": "Motor spanwise station, fraction of semi-span",
         "servo_chord_frac": "Servo centre, fraction of local chord",
         "servo_span_frac": "Servo spanwise station, fraction of semi-span",
-        "le_sweep_deg": "Leading-edge sweep, positive aft",
         "battery_station": "Battery forward face, fraction of root chord",
-        "motor_standoff_mm": "Motor mount pad, proud of the leading edge",
+        "fc_station": "Flight controller centre, fraction of root chord",
         "camber_a1": "Root camber, first Birnbaum-Glauert coefficient",
         "camber_a2": "Root camber, second Birnbaum-Glauert coefficient",
-        "tip_camber_da1": "Tip camber A1, as an increment on the root",
-        "tip_camber_da2": "Tip camber A2, as an increment on the root",
+        "tip_camber_a1": "Tip camber, first Birnbaum-Glauert coefficient",
+        "tip_camber_a2": "Tip camber, second Birnbaum-Glauert coefficient",
+        "break_frac": "Break station, fraction of the tapered span",
+        "break_chord": "Break section chord",
+        "break_thickness": "Maximum section thickness at the break",
+        "break_camber_a1": "Break camber, first Birnbaum-Glauert coefficient",
+        "break_camber_a2": "Break camber, second Birnbaum-Glauert coefficient",
+        "break_le": "Break leading edge, aft of the root leading edge",
+        "tip_le": "Tip leading edge, aft of the root leading edge",
+        "break_z": "Break leading edge, above the root chord plane",
+        "tip_z": "Tip leading edge, above the root chord plane",
+        "root_incidence_deg": "Root incidence on the thrust line, nose-up positive",
+        "break_incidence_deg": "Break incidence, nose-up positive",
+        "tip_incidence_deg": "Tip incidence, nose-up positive",
         "servo_height": "Servo body depth off the hinge axis",
         "servo_rod_dy": "Control rod pickup, offset from the servo body",
         "servo_travel_mm": "Servo stroke",
@@ -289,6 +311,7 @@ def derived_variables(p):
     """
     g = am.unpack(p)
     r = am.evaluate(p)
+    pf = am.planform_of(g)
     span = float(g["span"])
     semi = 0.5 * span
 
@@ -300,11 +323,11 @@ def derived_variables(p):
     def le_at(y):
         """Leading-edge offset aft of the root leading edge at spanwise y."""
         return float(am.leading_edge_x(span, abs(y) / semi,
-                                       float(g["le_sweep_deg"])))
+                                       float(g["le_sweep_deg"]), pf=pf))
 
     def chord_at(y):
         return float(am.local_geometry(span, root_chord, tip_chord, 0.0, 0.0,
-                                       abs(y) / semi)[0])
+                                       abs(y) / semi, pf=pf)[0])
 
     elevon_in = float(g["elevon_inboard_y"])
     elevon_out = float(g["elevon_outboard_y"])
@@ -381,6 +404,12 @@ def derived_variables(p):
         ("cad_battery_length", LENGTH, am.BATTERY_LENGTH, "Battery length"),
         ("cad_battery_thickness", LENGTH, am.BATTERY_THICKNESS,
          "Battery depth through the section"),
+
+        # Flight controller, on the centreline: on the cell or beside it.
+        ("cad_fc_x", LENGTH, float(r["fc_station"]),
+         "Flight controller centre aft of the root leading edge"),
+        ("cad_fc_length", LENGTH, am.FC_LENGTH, "Flight controller, chordwise"),
+        ("cad_fc_height", LENGTH, am.FC_HEIGHT, "Flight controller, through thickness"),
 
         # Shell.
         ("cad_wall_thickness", LENGTH, am.WALL_THICKNESS, "Printed wall thickness"),

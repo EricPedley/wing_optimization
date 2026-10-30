@@ -1,0 +1,178 @@
+{
+ "gains": {
+  "simplified_pids_mode": "OFF",
+  "p_roll": 110,
+  "i_roll": 70,
+  "d_roll": 0,
+  "d_max_roll": 0,
+  "p_pitch": 120,
+  "i_pitch": 60,
+  "d_pitch": 20,
+  "d_max_pitch": 20
+ },
+ "flown": {
+  "roll": {
+   "hover": {
+    "current": [
+     {
+      "rise_ms": 1220.0,
+      "overshoot_pct": 62.84184100418408,
+      "settle_ms": 1231.0
+     },
+     {
+      "rise_ms": 944.0,
+      "overshoot_pct": 120.25680473372779,
+      "settle_ms": 1231.0
+     }
+    ],
+    "tuned": [
+     {
+      "rise_ms": 966.0,
+      "overshoot_pct": 135.4119944211994,
+      "settle_ms": 1231.0
+     },
+     {
+      "rise_ms": 1073.0,
+      "overshoot_pct": 0.4583826429980231,
+      "settle_ms": 1231.0
+     }
+    ]
+   },
+   "fast": {
+    "current": [
+     {
+      "rise_ms": 61.0,
+      "overshoot_pct": 7.25801952580194,
+      "settle_ms": 294.0
+     },
+     {
+      "rise_ms": 63.0,
+      "overshoot_pct": 7.262721893491109,
+      "settle_ms": 294.0
+     }
+    ],
+    "tuned": [
+     {
+      "rise_ms": 50.0,
+      "overshoot_pct": 5.896234309623427,
+      "settle_ms": 294.0
+     },
+     {
+      "rise_ms": 50.0,
+      "overshoot_pct": 7.339447731755433,
+      "settle_ms": 294.0
+     }
+    ]
+   }
+  },
+  "pitch": {
+   "hover": {
+    "current": [
+     {
+      "rise_ms": 0.0,
+      "overshoot_pct": 98.23598326359833,
+      "settle_ms": 1231.0
+     },
+     {
+      "rise_ms": 949.0,
+      "overshoot_pct": 69.50157790927018,
+      "settle_ms": 1231.0
+     }
+    ],
+    "tuned": [
+     {
+      "rise_ms": 0.0,
+      "overshoot_pct": 21.251882845188284,
+      "settle_ms": 1231.0
+     },
+     {
+      "rise_ms": 1057.0,
+      "overshoot_pct": 23.033136094674546,
+      "settle_ms": 1231.0
+     }
+    ]
+   },
+   "fast": {
+    "current": [
+     {
+      "rise_ms": 41.0,
+      "overshoot_pct": 25.645188284518827,
+      "settle_ms": 244.0
+     },
+     {
+      "rise_ms": 45.0,
+      "overshoot_pct": 23.507692307692295,
+      "settle_ms": 186.0
+     }
+    ],
+    "tuned": [
+     {
+      "rise_ms": 41.0,
+      "overshoot_pct": 16.102092050209205,
+      "settle_ms": 236.0
+     },
+     {
+      "rise_ms": 42.0,
+      "overshoot_pct": 14.950098619329388,
+      "settle_ms": 135.0
+     }
+    ]
+   }
+  },
+  "yaw": {
+   "hover": {
+    "current": [
+     {
+      "rise_ms": 23.0,
+      "overshoot_pct": 98.17015341701531,
+      "settle_ms": 248.0
+     },
+     {
+      "rise_ms": 21.0,
+      "overshoot_pct": 96.34615384615384,
+      "settle_ms": 248.0
+     }
+    ],
+    "tuned": [
+     {
+      "rise_ms": 21.0,
+      "overshoot_pct": 92.72412831241282,
+      "settle_ms": 248.0
+     },
+     {
+      "rise_ms": 23.0,
+      "overshoot_pct": 95.74398422090728,
+      "settle_ms": 248.0
+     }
+    ]
+   },
+   "fast": {
+    "current": [
+     {
+      "rise_ms": 32.0,
+      "overshoot_pct": 69.91073919107392,
+      "settle_ms": 250.0
+     },
+     {
+      "rise_ms": 31.0,
+      "overshoot_pct": 68.76390532544376,
+      "settle_ms": 250.0
+     }
+    ],
+    "tuned": [
+     {
+      "rise_ms": 30.0,
+      "overshoot_pct": 92.38382147838213,
+      "settle_ms": 250.0
+     },
+     {
+      "rise_ms": 28.0,
+      "overshoot_pct": 90.20552268244575,
+      "settle_ms": 250.0
+     }
+    ]
+   }
+  }
+ },
+ "note": "yaw kept at the base config's (120/0/60): the flown check had the tuned yaw worse"
+}

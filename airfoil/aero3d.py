@@ -10,8 +10,9 @@ aerodynamics the simulator flies (sim/wing_jax.py), this compares:
   disturbance   the aero moment with the controls centred and both motors at
                 the thrust flown there (so the prop wash is in it)
   authority     what the controls can make there, per axis:
-                  roll   differential elevon, +-FLAP_STALL_DEG
-                  pitch  symmetric elevon, +-FLAP_STALL_DEG
+                  roll   differential elevon, +-ELEVON_THROW_DEG
+                  pitch  symmetric elevon, +-ELEVON_THROW_DEG
+                  (the authority peak, which the linkage is required to reach)
                   yaw    differential thrust within the motors' headroom
 
 and scores each state by the worst axis's ratio, softly capped (a state where
@@ -35,6 +36,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENVELOPE = os.path.join(ROOT, "airfoil", "envelope.json")
 
 RATIO_CAP = 2.0           # soft cap on a state's ratio
+# A state whose worst axis is uncontrollable is not merely a bad ratio: what
+# matters is the moment the airframe keeps making after the controls are maxed
+# -- the residual that rolls or yaws it over regardless.  This is dimensional
+# (N m) and penalized quadratically, so even at states where an axis has no
+# authority at all a smaller residual is still the better airframe.
+UNCONTROL_M = 0.1         # N m; the residual moment worth a unit of score
+UNCONTROL_WEIGHT = 1.0
 # Agility: time to rotate AGILITY_ANGLE about each axis with the authority left
 # after cancelling the state's own disturbance, against AGILITY_T_REF -- the
 # model's "crisp" standard (airfoil_model: 30 deg in 150 ms = 47 rad/s^2).
@@ -43,8 +51,12 @@ AGILITY_T_REF = 0.15      # s
 AGILITY_T_CAP = 1.0       # s, soft cap (a state with no authority left)
 AGILITY_SOFT = 1e-4       # N m, softplus width on (authority - disturbance)
 # Cruise: trimmed level flight, lift = weight and no pitch moment, at this speed
-CRUISE_SPEED = 12.0       # m/s
+CRUISE_SPEED = 10.0       # m/s, what the built wing cruises at (the pilot's estimate)
 AXIS_SOFTMAX = 8.0        # p of the p-norm that takes the worst axis
+# Straight flight through the stall, for the departure-growth check
+STALL_SWEEP_V = (8.0, 12.5, 18.0)                 # m/s
+STALL_SWEEP_ALPHA = (16.0, 20.0, 25.0, 30.0, 40.0, 60.0)   # deg
+STALL_SWEEP_THRUST = 0.2                          # N per motor
 G = 9.81
 # Solve the lifting line once per state and thrust setting: the elevons do
 # not enter its matrix (wing_jax.flow with (k, 2) elevons), so three solves
@@ -73,11 +85,25 @@ def envelope():
     return _ENV
 
 
-def evaluate(am, w, s, env=None, inertia=None):
+_DEP = None
+
+
+def departures():
+    """The committed departure-entry states (airfoil/departures.json)."""
+    global _DEP
+    if _DEP is None:
+        from airfoil import departures as dep
+        _DEP = dep.load()
+    return _DEP
+
+
+def evaluate(am, w, s, env=None, inertia=None, deflection=None):
     """Per-state disturbance/authority ratios and the weighted score; with
-    ``inertia`` (roll, pitch, yaw, kg m^2) also the agility term."""
+    ``inertia`` (roll, pitch, yaw, kg m^2) also the agility term.  The
+    elevons' authority is at ``deflection`` degrees, by default the built
+    throw ELEVON_THROW_DEG."""
     env = envelope() if env is None else env
-    D = am.FLAP_STALL_DEG
+    D = am.ELEVON_THROW_DEG if deflection is None else deflection
     t_max = am.THRUST_PER_MOTOR * G
     T = jnp.minimum(env["thrust"], t_max)
     dT = jnp.clip(jnp.minimum(T, t_max - T), 0.0, None)
@@ -106,6 +132,12 @@ def evaluate(am, w, s, env=None, inertia=None):
     ratios = dist / jnp.maximum(auth, 1e-6)
     worst = jnp.sum(ratios ** AXIS_SOFTMAX, axis=1) ** (1.0 / AXIS_SOFTMAX)
     capped = RATIO_CAP * jnp.tanh(worst / RATIO_CAP)
+    over = jnp.maximum(dist - auth, 0.0)                       # N m, per axis
+    # the p-norm's root has an infinite slope at zero, which is every state
+    # with all three axes in hand: guard it, or the gradient is NaN
+    over_p = jnp.sum(over ** AXIS_SOFTMAX, axis=1)
+    pos = over_p > 0.0
+    over = jnp.where(pos, jnp.where(pos, over_p, 1.0) ** (1.0 / AXIS_SOFTMAX), 0.0)
     wts = env["weight"]
     out = {}
     if inertia is not None:
@@ -118,7 +150,7 @@ def evaluate(am, w, s, env=None, inertia=None):
         out["t30_mean"] = jnp.sum(wts[:, None] * t, axis=0)          # s, per axis
     return {
         **out,
-        "score": jnp.sum(wts * capped ** 2),
+        "score": jnp.sum(wts * (capped ** 2 + UNCONTROL_WEIGHT * (over / UNCONTROL_M) ** 2)),
         "ratios": ratios,
         "worst": worst,
         "share_over_half": jnp.sum(wts * (worst > 0.5)),
@@ -126,10 +158,29 @@ def evaluate(am, w, s, env=None, inertia=None):
     }
 
 
+def growth_states():
+    """The states the departure-growth check flies (lateral.envelope_growth):
+    the flight, the entries it departed from (every third: they run 0.1 s
+    apart), and a sweep of straight flight through and past the stall, which
+    a clustered envelope has almost none of (a sharp pull goes there at no
+    sideslip).  Each group weighs 1 in total."""
+    env, dep = envelope(), departures()
+    Vs, As = np.meshgrid(STALL_SWEEP_V, STALL_SWEEP_ALPHA)
+    n = Vs.size
+    sweep = {"airspeed": Vs.ravel(), "alpha": As.ravel(), "beta": np.zeros(n),
+             "thrust": np.full(n, STALL_SWEEP_THRUST), "weight": np.full(n, 1.0 / n)}
+    d = {k: v[::3] for k, v in dep.items()}
+    d["weight"] = d["weight"] / np.sum(d["weight"])
+    return {k: np.concatenate([g[k] for g in (env, d, sweep)])
+            for k in ("airspeed", "alpha", "beta", "thrust", "weight")}
+
+
 def cruise(am, w, s, mass, V=CRUISE_SPEED):
     """Trimmed level flight at V: angle of attack and symmetric elevon such
     that lift = weight and the pitch moment is zero (Newton on the strip
-    model), and the power it takes, drag x speed (W, aerodynamic)."""
+    model), and the power it takes: electrical, at the battery, through the
+    props, motors and avionics of sim/powertrain.py ("power"), and the bare
+    drag x speed ("power_aero")."""
     W = mass * G
 
     def resid(u):
@@ -154,7 +205,9 @@ def cruise(am, w, s, mass, V=CRUISE_SPEED):
         du = jnp.clip(jnp.linalg.solve(J, r), -3.0, 3.0)
         u = jnp.clip(u - jnp.where(jnp.isfinite(du), du, 0.0), lo, hi)
     r, drag = resid(u)
-    return {"power": drag * V, "drag": drag, "alpha": u[0], "elevon": u[1],
+    from sim import powertrain
+    return {"power": powertrain.electrical_power(drag, V, xp=jnp), "power_aero": drag * V,
+            "drag": drag, "alpha": u[0], "elevon": u[1],
             "l_over_d": W / jnp.maximum(drag, 1e-9), "trim_residual": jnp.max(jnp.abs(r))}
 
 
@@ -180,3 +233,15 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def departure_term(am, w, s, deps, deflection=None):
+    """How far past their controls the states a flight departed from leave
+    the airframe (airfoil.departures): over the entry states, the mean of
+    log(1 + the worst axis's overshoot of its authority), zero for a state
+    held.  Uncapped, unlike the envelope score, which caps each state at a
+    ratio of 2: a departure entry is a few milliseconds of the envelope and
+    nothing like a hard-but-held state, and this is where it was lost."""
+    r = evaluate(am, w, s, deps, deflection=deflection)["ratios"]
+    worst = jnp.sum(r ** AXIS_SOFTMAX, axis=1) ** (1.0 / AXIS_SOFTMAX)
+    return jnp.mean(jnp.log1p(jnp.maximum(worst - 1.0, 0.0)))

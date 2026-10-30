@@ -51,9 +51,9 @@ def _pw(u, ub, root, brk, tip):
 
 
 def section_geom(d, ay):
-    """(chord, thickness ratio, a1, a2, twist rad, leading edge aft) at
-    |y| = ay, as the physics lays out its strips: linear root to tip, or
-    through the "break" section on two panels."""
+    """(chord, thickness ratio, a1, a2, twist rad, leading edge aft, leading
+    edge height) at |y| = ay, as the physics lays out its strips: linear root
+    to tip, or through the "break" section on two panels."""
     semi = 0.5 * d["span"]
     rhw = d["rootHalfWidth"]
     t = float(np.clip((ay - rhw) / max(semi - rhw, 1e-9), 0.0, 1.0))
@@ -69,17 +69,21 @@ def section_geom(d, ay):
              d["thicknessRatioTip"])
     a1 = _pw(cb_w, cb_b, c["a1Root"], b.get("a1", lin(c["a1Root"], c["a1Tip"], cb_b)), c["a1Tip"])
     a2 = _pw(cb_w, cb_b, c["a2Root"], b.get("a2", lin(c["a2Root"], c["a2Tip"], cb_b)), c["a2Tip"])
-    twist = np.radians(d.get("twistTipDeg", 0.0) * t ** d.get("twistExponent", 1.0))
+    # incidence on the twist's t^n scale (wing_model.Params), height linear
+    ne = d.get("twistExponent", 1.0)
+    tw_r, tw_t = d.get("twistRootDeg", 0.0), d.get("twistTipDeg", 0.0)
+    twist = np.radians(_pw(t ** ne, tb ** ne, tw_r, b.get("twistDeg", lin(tw_r, tw_t, tb ** ne)), tw_t))
+    z = _pw(t, tb, 0.0, b.get("z", 0.0), d.get("tipZ", 0.0))
     yt, yb = max(ay - rhw, 0.0), tb * (semi - rhw)
     le = (np.tan(np.radians(d["leSweepDeg"])) * min(yt, yb)
           + np.tan(np.radians(b.get("leSweepOuterDeg", d["leSweepDeg"]))) * max(yt - yb, 0.0))
-    return chord, tc, a1, a2, twist, le
+    return chord, tc, a1, a2, twist, le, z
 
 
 def station(d, ay, xs, th, cb):
     """Upper and lower surface points (CAD frame) of the section at |y| = ay
     on the right wing, for chord fractions xs."""
-    chord, tc, a1, a2, twist, le = section_geom(d, ay)
+    chord, tc, a1, a2, twist, le, z0 = section_geom(d, ay)
 
     zc = cb(xs, a1, a2)
     ht = 0.5 * th(xs, tc)
@@ -91,7 +95,7 @@ def station(d, ay, xs, th, cb):
         xr = xa * np.cos(twist) + za * np.sin(twist)
         zr = -xa * np.sin(twist) + za * np.cos(twist)
         aft = le + (0.25 + xr) * chord
-        out.append(np.stack([-aft, np.full_like(xs, -ay), zr * chord], 1))
+        out.append(np.stack([-aft, np.full_like(xs, -ay), z0 + zr * chord], 1))
     return out[0], out[1]
 
 
@@ -160,6 +164,7 @@ def build(d):
     e_in, e_out, xh = d["elevonInboardY"], d["elevonOutboardY"], d["xHinge"]
     rhw = d["rootHalfWidth"]
     kinks = [rhw + d["break"]["t"] * (semi - rhw)] if "break" in d else []
+    kinks += [rhw]                  # the centre strip's edge, where taper starts
     ays = np.unique(np.concatenate([np.linspace(0.0, semi, N_SPAN), [e_in, e_out], kinks]))
     inner = ays[ays <= e_in + 1e-12]
     flap = ays[(ays >= e_in - 1e-12) & (ays <= e_out + 1e-12)]
@@ -196,7 +201,7 @@ def build(d):
     def hinge_pt(ay):
         u, lo = station(d, ay, np.array([xh_at(ay)]), th, cb)
         c = 0.5 * (u[0] + lo[0])
-        return np.array([d["cgX"] + c[0], -c[1], -c[2]])
+        return np.array([d["cgX"] + c[0], -c[1], d.get("cgZ", 0.0) - c[2]])
     a, b = hinge_pt(e_in), hinge_pt(e_out)
     ax = (b - a) / np.linalg.norm(b - a)
     vec = lambda v: {"x": float(v[0]), "y": float(v[1]), "z": float(v[2])}

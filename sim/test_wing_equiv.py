@@ -15,6 +15,7 @@ import subprocess
 import sys
 
 import numpy as np
+import pytest
 
 from sim import wing_model
 
@@ -167,6 +168,100 @@ def test_cpp_python_equivalence_break(tmp_path):
     check(compare(make_grid(), broken_wing(tmp_path)))
 
 
+def sectioned_wing(tmp_path):
+    """The broken wing with every section placed freely: incidence at root,
+    break and tip, the break and tip lifted into a gull (inner dihedral, outer
+    anhedral relative to it), and the CG raised off the root plane."""
+    import json
+    with open(broken_wing(tmp_path)) as f:
+        doc = json.load(f)
+    doc["twistRootDeg"] = 1.5
+    doc["twistTipDeg"] = -3.0
+    doc["twistExponent"] = 1.0
+    doc["break"]["twistDeg"] = 2.5
+    doc["break"]["z"] = 0.012
+    doc["tipZ"] = 0.020
+    doc["cgZ"] = 0.004
+    doc["motorZ"] = -0.006
+    path = tmp_path / "sectioned.json"
+    path.write_text(json.dumps(doc))
+    return str(path)
+
+
+def test_cpp_python_equivalence_sections(tmp_path):
+    check(compare(make_grid(), sectioned_wing(tmp_path)))
+
+
+def rounded_tip_wing(tmp_path):
+    """The sectioned wing with an outer panel swept 60 deg at the quarter
+    chord -- a rounded, raked tip like the hand-built wing's -- which keeps
+    its drag but fades out of the lift past the 45 deg cutoff."""
+    import json
+    with open(sectioned_wing(tmp_path)) as f:
+        doc = json.load(f)
+    doc["break"]["t"] = 0.8
+    doc["break"]["quarterChordSweepOuterDeg"] = 60.0
+    doc["break"]["leSweepOuterDeg"] = 65.0
+    doc["aero"]["liftCutoffSweepDeg"] = 45.0
+    path = tmp_path / "rounded.json"
+    path.write_text(json.dumps(doc))
+    return str(path)
+
+
+def test_cpp_python_equivalence_cutoff(tmp_path):
+    check(compare(make_grid(), rounded_tip_wing(tmp_path)))
+
+
+def finned_wing(tmp_path):
+    """The as-built wing with a dorsal and a ventral fin of different size,
+    aft of the CG (sim/wing_variants.py's fin variants)."""
+    import json
+    with open(AS_BUILT) as f:
+        doc = json.load(f)
+    doc["fins"] = {"top": {"x": -0.07, "z": -0.02, "area": 16e-4, "aspect": 1.0},
+                   "bottom": {"x": -0.06, "z": 0.01, "area": 6e-4, "aspect": 0.5}}
+    path = tmp_path / "finned.json"
+    path.write_text(json.dumps(doc))
+    return str(path)
+
+
+def test_cpp_python_equivalence_fins(tmp_path):
+    check(compare(make_grid(), finned_wing(tmp_path)))
+
+
+def test_fin_weathervanes(tmp_path):
+    """Sliding right (v > 0), a fin aft of the CG is pushed left, which yaws
+    the nose right, into the wind; above the CG it also rolls left."""
+    p0, s0 = wing_model.load_as_built(AS_BUILT)
+    p1, s1 = wing_model.load_as_built(finned_wing(tmp_path))
+    v = 10.0 * np.array([np.cos(0.08), np.sin(np.radians(10.0)), np.sin(0.08)])
+    F0, M0 = wing_model.forces_moments(p0, s0, v, np.zeros(3), 0, 0, (0, 0))
+    F1, M1 = wing_model.forces_moments(p1, s1, v, np.zeros(3), 0, 0, (0, 0))
+    assert F1[1] < F0[1] - 1e-3, (F0[1], F1[1])
+    assert M1[2] > M0[2] + 1e-4, (M0[2], M1[2])
+    assert M1[0] < M0[0], (M0[0], M1[0])
+
+
+def test_dihedral_rolls_away_from_sideslip(tmp_path):
+    """Sliding right (v > 0) on a wing with dihedral raises the right wing's
+    angle of attack, so it rolls left: a negative roll moment that grows with
+    the dihedral, beyond whatever sweep alone gives."""
+    import json
+    with open(AS_BUILT) as f:
+        doc = json.load(f)
+    p0, s0 = wing_model.load_as_built(AS_BUILT)
+    semi_t = 0.5 * doc["span"] - doc["rootHalfWidth"]
+    doc["break"] = {"t": 0.5, "z": 0.5 * semi_t * np.tan(np.radians(8.0))}
+    doc["tipZ"] = semi_t * np.tan(np.radians(8.0))
+    path = tmp_path / "dihedral.json"
+    path.write_text(json.dumps(doc))
+    p1, s1 = wing_model.load_as_built(str(path))
+    v = 10.0 * np.array([np.cos(0.08), np.sin(np.radians(10.0)), np.sin(0.08)])
+    _, M0 = wing_model.forces_moments(p0, s0, v, np.zeros(3), 0, 0, (0, 0))
+    _, M1 = wing_model.forces_moments(p1, s1, v, np.zeros(3), 0, 0, (0, 0))
+    assert M1[0] < M0[0] - 1e-4, (M0[0], M1[0])
+
+
 def test_default_break_is_the_straight_wing(tmp_path):
     """A break placed on the root-to-tip line changes nothing."""
     import json
@@ -212,3 +307,41 @@ if __name__ == "__main__":
     print("worst state:", row)
     print("  py :", F)
     print("  cpp:", Fc)
+
+
+def thick_section_wing(tmp_path):
+    """The sectioned wing with profile drag grown by thickness: a 20% root
+    and the form factor on."""
+    import json
+    with open(sectioned_wing(tmp_path)) as f:
+        doc = json.load(f)
+    doc["thicknessRatioRoot"] = 0.20
+    doc["aero"]["cd0FormFactor"] = 1.0
+    doc["aero"]["cd0TcRef"] = 0.10
+    path = tmp_path / "thick.json"
+    path.write_text(json.dumps(doc))
+    return str(path)
+
+
+def test_cpp_python_equivalence_form_factor(tmp_path):
+    check(compare(make_grid(), thick_section_wing(tmp_path)))
+
+
+def test_form_factor_charges_thickness(tmp_path):
+    """With the form factor on, the thick wing's drag at a cruise state goes
+    up, and off it matches the plain constant-cd0 model."""
+    import json
+    path = thick_section_wing(tmp_path)
+    with open(path) as f:
+        doc = json.load(f)
+    on = wing_model.Params(doc)
+    doc["aero"]["cd0FormFactor"] = 0.0
+    off = wing_model.Params(doc)
+    state = (np.array([10.0, 0.0, 0.3]), np.zeros(3), 0.0, 0.0, (0.0, 0.0))
+    d_on = -wing_model.forces_moments(on, wing_model.build_strips(on), *state)[0][0]
+    d_off = -wing_model.forces_moments(off, wing_model.build_strips(off), *state)[0][0]
+    assert d_on > 1.05 * d_off
+    ref = 1.0 + 2.7 * 0.10 + 100.0 * 0.10 ** 4
+    assert wing_model.cd0_for(on, 0.10) == pytest.approx(on.cd0)
+    assert wing_model.cd0_for(on, 0.20) == pytest.approx(
+        on.cd0 * (1.0 + 2.7 * 0.2 + 100 * 0.2 ** 4) / ref)

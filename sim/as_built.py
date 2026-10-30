@@ -37,6 +37,9 @@ import sys
 
 import numpy as np
 
+from sim import components
+from sim import powertrain as pt
+
 from airfoil import airfoil_model as am
 from airfoil import linkage_coupling
 
@@ -199,11 +202,10 @@ def hinge_chord_fraction(cad, g, y_abs):
 def build():
     with open(OPTIMUM) as f:
         opt = json.load(f)
-    # by name: a variable added to the optimizer since this design was saved
-    # (e.g. twist_tip_deg) takes its baseline value, which is what was built
-    saved = dict(zip(opt["design_vars"], opt["x"]))
-    p = np.array([saved.get(n, float(am.BASELINE[i]))
-                  for i, n in enumerate(am.DESIGN_VARS)], dtype=float)
+    # by name, older variables converted (airfoil_model.convert_legacy): a
+    # variable added to the optimizer since this design was saved takes its
+    # baseline value -- flat and untwisted, which is what was built
+    p = am.design_vector(dict(zip(opt["design_vars"], opt["x"])))
     g = am.unpack(p)
     cad = load_cad()
 
@@ -311,6 +313,8 @@ def build():
             "flapEffectiveness": am.FLAP_EFFECTIVENESS_FACTOR,
             "flapStallDeg": am.FLAP_STALL_DEG,
             "flapSaturationDeg": am.FLAP_SATURATION_DEG,
+            "flapClmaxKeep": am.FLAP_CLMAX_KEEP,
+            "flapPostFadeDeg": am.FLAP_POST_FADE_DEG,
             "slipstreamDevelopment": 0.5,
             "slipstreamWidthFactor": 1.0,
             "cd0": 0.02,
@@ -320,6 +324,8 @@ def build():
             "cdInduced": 0.0,
             "cdmaxViterna": 0.0,
             "numStrips": 33,
+            # booms, motors, props: see sim/powertrain.py
+            "parasiteCdA": pt.PARASITE_CDA,
         },
 
         # Output mapping.  Which physical servo/motor sits on which BF output
@@ -345,24 +351,28 @@ def build():
         },
         "fcYawDeg": 180.0,
 
-        # propulsion: no bench data for the as-built motor; closest fitted
-        # motor/prop constants from the SimITL factor-graph catalogue.
-        # thrustScale is the plan's exposed trim for the unmeasured static
-        # thrust.
-        "motor": {"kv": 21000.0, "r": 0.07, "i0": 0.845,
-                  "rth": 35.0, "cth": 2.5, "maxT": 180.0},
+        # propulsion: the motor fitted to the wing's own flight logs and the
+        # Gemfan 2009-3 as C_T(J)/C_P(J) (provisional), see sim/powertrain.py.
+        # The thrustFactor fields are the old fit, kept for the quad path and
+        # ignored by TailsitterPhysics while ct/cp are present.
+        "motor": pt.sim_config()["motor"],
         "propeller": {
             "bladeCount": 3, "maxRpm": 30000.0,
             "aFactor": 5.2746e-10, "torqueFactor": 6.5823e-3,
             "inertia": 1.154e-7,
             "thrustFactor": {"x": 0.0, "y": -9.626e-3, "z": 0.4747},
+            **pt.sim_config()["prop_coeffs"],
         },
+        "avionicsCurrent": pt.AVIONICS_CURRENT,
         # 1S 480 mAh BT2.0 cell; sag tuned for ~9.8 mOhm internal R at hover
         # current
         "battery": {"maxVoltageSag": 0.35, "cellCount": 1,
                     "capacityCharged": 480.0, "capacity": 480.0},
         "ambientTemp": 25.0,
         "eepromName": "wing.bin",
+        # where the hardware is, as built (the Onshape assembly), for
+        # sim.wing_cad
+        "layout": components.as_built_layout(),
     }
 
     return doc, dict(model_mass=model_mass, cg=cg, mac=float(mac),
@@ -377,6 +387,8 @@ def build():
 def main():
     if "--fetch" in sys.argv[1:]:
         fetch_cad()
+        components.fetch()
+        components.extract_profiles()
     doc, derived = build()
     with open(OUT, "w") as f:
         json.dump(doc, f, indent=2)

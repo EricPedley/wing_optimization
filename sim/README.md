@@ -82,16 +82,48 @@ cd sim/frontend
 
 `uv run --with build123d python -m sim.wing_cad <wing.json>` builds the
 airframe as solids (STEP + STL per part, in `sim/cad_out/<name>/`) from the
-same config: the wing loft, the elevons split off with the knuckle hinge
-(5.25 mm nose in a 0.43 mm-clearance socket, ends square to the hinge
-line), the FC cavity with its rib, the battery slot, motor booms with mount
-holes, servo pockets, belly wire grooves and the pushrod channel. Feature
-sizes follow the Onshape "Flying Wing" part studio (and the as-built STL
-where the feature tree only has face references); against the as-built CAD
-the wing thickness agrees to a median 0.1 mm. Not reproduced: chamfers and
-fillets, the FC plate, battery clip and motor-mount part details. The
-cockpit layout (FC, battery, servos) stays at the as-built positions for
-variants.
+same config, in the as-built pieces -- a centre piece out to the motor
+nacelles and a wing panel either side, each panel joined by two tongues --
+with the hardware built in where the config's `layout` block puts it:
+
+- elevons on the knuckle hinge (a nose arc covering the whole depth, in a
+  0.43 mm-clearance socket), turning on two conical pivots on the hinge
+  axis, with a tab horn
+  where the servo's pushrod meets the hinge;
+- battery bay open to the belly, with slots for the clip strap's flanges
+  and a pocket above the cell's lead end, channelled along the bay's side
+  to the FC pocket;
+- FC pocket (the board's 45-degree square), open to the belly and closed
+  above, the lid the board hangs from let into its ceiling; it opens into
+  the battery bay when the board sits on the cell (as built);
+- motor nacelles from the mount's flange to the leading edge, faired into
+  the wing behind it: the keyed socket for the mount's spigot, pockets for
+  the motor screws' heads, and the radial screws, counterbored;
+- servo pockets turned with the stroke square to the hinge line, with room
+  beyond the output face for the slider's arm and the rod, which leaves
+  through the open belly;
+- lead channels: a belly slot from the FC straight toward each motor's
+  base, out through the leading edge (not through the nacelle), and one to
+  each servo.
+
+The motors are built from their drawing (13.59 mm bell, 8.25 mm long) with
+their prop disks, and `fit.json` reports what the bells and disks clear the
+airframe by, and the skin over and under the cell, board and servos.
+
+It also writes the printed hardware (motor mounts, FC lid, battery clip)
+moved to the design's stations, and the components themselves under
+`reference/` for an assembly. All of that comes from `sim/assets/components/`: the as-built
+Onshape parts and their assembly placements (`sim.components`; refreshed
+with `sim.as_built --fetch`), which also size the optimizer's packaging
+(`airfoil_model` BATTERY_*, FC_*, SERVO_*, MOTOR_BODY_LENGTH;
+`sim/test_components.py` holds them to the meshes).
+
+The layout is the optimizer's own (`airfoil_model.hardware_layout`, the
+placement its CG and packaging constraints use), written by
+`sim.wing_variants`; `sim.as_built` writes the assembly's. A config
+without one gets the as-built layout. The flight controller's station is a
+design variable (`fc_station`): on the cell it stacks 14 mm in the root,
+off it each needs its own 7 mm. Not reproduced: chamfers and fillets.
 
 - Site: Black Mountain Ranch Park, pilot at the photo-sphere spot
   (32.99064, -117.12827), launching toward 308.8 deg true. `terrain.py`

@@ -6,9 +6,10 @@
 // Frames
 //   CAD  : Onshape part studio, m, x fwd, y left, z up, origin root LE.
 //          Only the right half (y < 0) exists; the left half is its mirror.
-//   aero : x fwd from CG, y right, z down        = (cgX + x, -y, -z)
+//   aero : x fwd from CG, y right, z down        = (cgX + x, -y, cgZ - z)
 //   sim  : x port, y dorsal, z nose (TailsitterPhysics body frame)
-//          = aeroToSim(aero) = (y_cad, z_cad, cgX + x_cad)
+//          = aeroToSim(aero) = (y_cad, z_cad - cgZ, cgX + x_cad)
+//   (cgZ: the CG's height above the root chord plane, 0 for a flat wing)
 //
 // raylib's MatrixMultiply(a, b) applies a FIRST, then b.  Everything that
 // hangs off the body is composed with bodyChild() so the order is in one place.
@@ -24,7 +25,7 @@
 #include "json.h"
 
 struct WingGeom {
-  float span, cgX;
+  float span, cgX, cgZ;
   Vector3 hingePtR, hingeAxR, hingePtL, hingeAxL;  // sim body frame
   float motorY, motorXAft, motorZ, propDia;
   std::string meshDir;   // generated model (sim/wing_mesh.py); empty = the CAD
@@ -33,8 +34,8 @@ struct WingGeom {
 inline Vector3 aeroToSim(float xa, float ya, float za) {
   return Vector3{-ya, -za, xa};
 }
-inline Vector3 cadToSim(float x, float y, float z, float cgX) {
-  return Vector3{y, z, cgX + x};
+inline Vector3 cadToSim(float x, float y, float z, float cgX, float cgZ) {
+  return Vector3{y, z - cgZ, cgX + x};
 }
 inline Vector3 jvec3(const json::JsonObject& v) {
   const Vec3F a = v.asVec3();
@@ -46,6 +47,7 @@ inline WingGeom loadWingGeom(const std::string& path) {
   WingGeom g{};
   g.span      = (float)j.get("span").asNumber(0.33);
   g.cgX       = (float)j.get("cgX").asNumber(0.08);
+  g.cgZ       = (float)j.get("cgZ").asNumber(0.0);
   auto h = j.get("hinge");
   auto conv = [](const json::JsonObject& p) {
     const Vector3 a = jvec3(p);
@@ -122,7 +124,7 @@ inline bool readStl(const std::string& path, std::vector<Vector3>& tris) {
 // half, re-centred on `pivot` (sim frame).  Faces are flat-shaded into vertex
 // colours with a fixed body-frame light, and the top (dorsal) and bottom get
 // different colours so attitude reads at LOS distances.
-inline Mesh buildMesh(const std::vector<Vector3>& cadTris, float cgX,
+inline Mesh buildMesh(const std::vector<Vector3>& cadTris, float cgX, float cgZ,
                       bool mirrorLeft, Vector3 pivot, Color top, Color bottom) {
   const int nv = (int)cadTris.size();
   Mesh m{};
@@ -136,7 +138,7 @@ inline Mesh buildMesh(const std::vector<Vector3>& cadTris, float cgX,
     Vector3 p[3];
     for (int k = 0; k < 3; k++) {
       const Vector3 c = cadTris[3*t + k];
-      p[k] = cadToSim(c.x, mirrorLeft ? -c.y : c.y, c.z, cgX);
+      p[k] = cadToSim(c.x, mirrorLeft ? -c.y : c.y, c.z, cgX, cgZ);
     }
     // mirroring flips handedness: swap two vertices to keep outward winding
     if (mirrorLeft) { const Vector3 s = p[1]; p[1] = p[2]; p[2] = s; }
@@ -181,19 +183,19 @@ inline bool loadAircraft(std::string assetDir, const WingGeom& g,
   const Color top{238, 238, 234, 255}, bottom{232, 232, 228, 255};
   const Color elevTop = top, elevBottom = bottom;
 
-  out.body = LoadModelFromMesh(buildMesh(bodyTris, g.cgX, false, {0, 0, 0},
+  out.body = LoadModelFromMesh(buildMesh(bodyTris, g.cgX, g.cgZ, false, {0, 0, 0},
                                          top, bottom));
   // second body half as an extra mesh on the same model
-  Mesh left = buildMesh(bodyTris, g.cgX, true, {0, 0, 0}, top, bottom);
+  Mesh left = buildMesh(bodyTris, g.cgX, g.cgZ, true, {0, 0, 0}, top, bottom);
   out.body.meshCount = 2;
   out.body.meshes = (Mesh*)MemRealloc(out.body.meshes, 2 * sizeof(Mesh));
   out.body.meshes[1] = left;
   out.body.meshMaterial = (int*)MemRealloc(out.body.meshMaterial, 2 * sizeof(int));
   out.body.meshMaterial[1] = 0;
 
-  out.elevon[0] = LoadModelFromMesh(buildMesh(elevTris, g.cgX, true,
+  out.elevon[0] = LoadModelFromMesh(buildMesh(elevTris, g.cgX, g.cgZ, true,
                                               g.hingePtL, elevTop, elevBottom));
-  out.elevon[1] = LoadModelFromMesh(buildMesh(elevTris, g.cgX, false,
+  out.elevon[1] = LoadModelFromMesh(buildMesh(elevTris, g.cgX, g.cgZ, false,
                                               g.hingePtR, elevTop, elevBottom));
   return true;
 }
@@ -281,4 +283,34 @@ inline Mesh makeMotorMesh(float radius, float length) {
     c.insert(c.end(), 3, cap);
   }
   return meshFromTris(v, c);
+}
+
+// The propulsion pair for a wing: both props, their blur discs, and the motor
+// bells, at the wing's own motor stations.  motorXAft is the prop disk's
+// chordwise station aft of the root leading edge, so the sim-frame position is
+// the same (cgX - motorXAft, +-motorY, motorZ + cgZ) arm the physics applies thrust
+// at.  Rebuilt on a wing switch: each design's boom puts these somewhere else.
+struct PropModels {
+  Model prop[2], blur[2], motor[2];
+  Vector3 at[2];   // sim body frame: 0 = right, 1 = left
+};
+
+inline PropModels loadProps(const WingGeom& g) {
+  PropModels p{};
+  for (int i = 0; i < 2; i++) {
+    p.prop[i]  = LoadModelFromMesh(makePropMesh(g.propDia));
+    p.blur[i]  = LoadModelFromMesh(makePropDiscMesh(g.propDia));
+    p.motor[i] = LoadModelFromMesh(makeMotorMesh(0.0065f, 0.012f));
+    p.at[i] = aeroToSim(g.cgX - g.motorXAft,
+                        i == 0 ? g.motorY : -g.motorY, g.motorZ + g.cgZ);
+  }
+  return p;
+}
+
+inline void unloadProps(PropModels& p) {
+  for (int i = 0; i < 2; i++) {
+    UnloadModel(p.prop[i]);
+    UnloadModel(p.blur[i]);
+    UnloadModel(p.motor[i]);
+  }
 }

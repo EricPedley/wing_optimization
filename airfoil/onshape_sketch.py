@@ -297,13 +297,14 @@ def expected_points(p=None):
 
     root_chord = float(g["root_chord"])
     tip_chord = float(g["tip_chord"])
-    tip_le = float(am.leading_edge_x(span, 1.0, float(g["le_sweep_deg"])))
+    pf = am.planform_of(g)
+    tip_le = float(am.leading_edge_x(span, 1.0, float(g["le_sweep_deg"]), pf=pf))
     mac = float(r["mac"])
     elevon_chord = float(am.elevon_chord_at(mac, float(g["x_hinge"]), mac))
 
     def le_at(y):
         return float(am.leading_edge_x(span, y / semi,
-                                       float(g["le_sweep_deg"])))
+                                       float(g["le_sweep_deg"]), pf=pf))
 
     def chord_at(y):
         """Local chord at a spanwise station, in metres.
@@ -317,7 +318,7 @@ def expected_points(p=None):
         return float(am.local_geometry(
             span, root_chord, tip_chord,
             float(g["root_thickness"]), float(g["tip_thickness"]),
-            y / semi)[0])
+            y / semi, pf=pf)[0])
 
     e_in = float(g["elevon_inboard_y"])
     e_out = float(g["elevon_outboard_y"])

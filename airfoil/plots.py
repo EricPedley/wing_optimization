@@ -80,15 +80,16 @@ def planform_figure(p=None):
 
     # x runs aft from the root leading edge, y outboard from the centreline.
     le_sweep = float(g["le_sweep_deg"])
+    pf = am.planform_of(g)
 
     def chord_at(y):
         # Through the model's own loft, so the constant-chord centre section
         # shows up in the drawing instead of only in the numbers.
         return float(am.local_geometry(span, root_c, tip_c, 0.0, 0.0,
-                                       abs(y) / semi)[0])
+                                       abs(y) / semi, pf=pf)[0])
 
     def le_at(y):
-        return float(am.leading_edge_x(span, abs(y) / semi, le_sweep))
+        return float(am.leading_edge_x(span, abs(y) / semi, le_sweep, pf=pf))
 
     # Hinge position, computed the same way the model does it, so the drawing
     # cannot disagree with the numbers.  With a constant-chord elevon this runs
@@ -145,7 +146,8 @@ def planform_figure(p=None):
         float(g["root_thickness"]), float(g["tip_thickness"]),
         le_sweep, float(g["battery_station"]),
         float(g["servo_chord_frac"]), float(g["servo_span_frac"]),
-        float(g["motor_standoff"]), float(g["motor_y"]))
+        float(g["motor_standoff"]), float(g["motor_y"]),
+        fc_station_frac=float(g["fc_station"]))
     total = sum(float(m) for m, _ in items.values())
     breakdown = "<br>".join(
         f"{k}: {float(m) * 1e3:.1f} g at {float(s) * 1e3:+.0f} mm"
@@ -221,13 +223,23 @@ def planform_figure(p=None):
     batt_x0 = le_at(0.0) + float(g["battery_station"]) * root_c
     batt_x1 = batt_x0 + am.BATTERY_LENGTH
     fig.add_trace(go.Scatter(
-        x=np.array([-0.5 * am.SERVO_WIDTH, 0.5 * am.SERVO_WIDTH,
-                    0.5 * am.SERVO_WIDTH, -0.5 * am.SERVO_WIDTH,
-                    -0.5 * am.SERVO_WIDTH]) * 1e3,
+        x=np.array([-0.5, 0.5, 0.5, -0.5, -0.5]) * am.BATTERY_WIDTH * 1e3,
         y=np.array([batt_x0, batt_x0, batt_x1, batt_x1, batt_x0]) * 1e3,
         mode="lines", line={"color": "green", "width": 2},
         fill="toself", fillcolor="rgba(80,180,80,0.35)",
         name="Battery", hoverinfo="skip",
+    ))
+    # The flight controller, a cross of arms on the centreline at its own
+    # station -- on the cell or beside it.
+    fx = le_at(0.0) + float(am.fc_station(root_c, float(g["fc_station"])))
+    hl, hs = 0.5 * am.FC_LENGTH, 0.5 * am.FC_ARM_SPAN
+    arm = 0.15 * am.FC_LENGTH
+    fig.add_trace(go.Scatter(
+        x=np.array([-arm, arm, arm, hs, hs, arm, arm, -arm, -arm, -hs, -hs, -arm, -arm]) * 1e3,
+        y=(fx + np.array([-hl, -hl, -arm, -arm, arm, arm, hl, hl, arm, arm, -arm, -arm, -hl])) * 1e3,
+        mode="lines", line={"color": "darkorange", "width": 2},
+        fill="toself", fillcolor="rgba(240,150,40,0.35)",
+        name="Flight controller", hoverinfo="skip",
     ))
 
     servo_y = float(g["servo_y"])
@@ -257,7 +269,7 @@ def planform_figure(p=None):
     # without going any further out.  Drawn as the locus so the picture shows
     # the constraint the model applies rather than the spanwise simplification
     # it used to.
-    x_fc = float(am.fc_station(root_c))
+    x_fc = float(am.fc_station(root_c, float(g["fc_station"])))
     for limit, colour, label in ((am.MAX_MOTOR_WIRE, "blue", "Motor reach"),
                                  (am.MAX_SERVO_WIRE, "purple", "Servo reach")):
         arc = np.linspace(-np.pi / 2, np.pi / 2, 121)
@@ -272,16 +284,15 @@ def planform_figure(p=None):
             ))
 
     # Motors and props, drawn where the model actually puts them, which is
-    # *ahead* of the leading edge rather than on it.  The mount pad stands proud
-    # by the motor standoff so it is a flat face instead of a knife edge, the
-    # body occupies MOTOR_BODY_LENGTH forward of that, and the prop disc sits at
-    # its front.  Drawing the disc on the leading edge -- which is what this did
+    # *ahead* of the leading edge rather than on it.  The prop disc stands the
+    # standoff proud of the leading edge, and the motor body runs
+    # MOTOR_BODY_LENGTH aft of it to the mount face on the end of the boom.  Drawing the disc on the leading edge -- which is what this did
     # before the motor station was modelled -- hides both the standoff and the
     # only mass on the aircraft that sits forward of the wing.
     theta = np.linspace(0, 2 * np.pi, 60)
     standoff = float(g["motor_standoff"])
-    prop_y = le_at(motor_y) - standoff - am.MOTOR_BODY_LENGTH
-    body_y0 = le_at(motor_y) - standoff
+    prop_y = le_at(motor_y) - standoff
+    body_y0 = prop_y + am.MOTOR_BODY_LENGTH
     motor_x = float(am.motor_station(standoff)) + le_at(motor_y)
     for sign in (1, -1):
         fig.add_trace(go.Scatter(
@@ -330,7 +341,7 @@ def planform_figure(p=None):
     return fig
 
 
-def _box(x0, x1, depth, chord, thickness, a1, a2):
+def _box(x0, x1, depth, chord, thickness, a1, a2, floor=None):
     """A rigid box seated in the section, as plotly x/y in millimetres.
 
     Boxes used to be drawn centred on the chord line, which was right while the
@@ -344,11 +355,13 @@ def _box(x0, x1, depth, chord, thickness, a1, a2):
     footprint, which is where a real box lands: it rests on whichever part of
     the inner skin rises furthest into it.  The remaining gap to the upper
     surface is then the real spare room, which is what the drawing is for.
+    ``floor`` overrides the seat: the flight controller on the cell.
     """
-    xs = np.linspace(x0 / chord, x1 / chord, 9)
-    half = 0.5 * np.asarray(am.thickness_at(xs, thickness))
-    camber = np.asarray(am.camber_line(xs, a1, a2)) * chord
-    floor = float(np.max(camber - half))
+    if floor is None:
+        xs = np.linspace(x0 / chord, x1 / chord, 9)
+        half = 0.5 * np.asarray(am.thickness_at(xs, thickness))
+        camber = np.asarray(am.camber_line(xs, a1, a2)) * chord
+        floor = float(np.max(camber - half))
     return {
         "x": np.array([x0, x1, x1, x0, x0]) * 1e3,
         "y": np.array([floor, floor, floor + depth, floor + depth, floor]) * 1e3,
@@ -438,6 +451,19 @@ def section_figure(p=None):
         mode="lines", line={"color": "green", "width": 2},
         fill="toself", fillcolor="rgba(80,180,80,0.3)",
         name="Battery", hoverinfo="skip",
+    ))
+    # The flight controller at its own station, seated where the model seats
+    # it: on the cell if it lands on it, on the belly beside it if not.
+    bay = r["bay"]
+    fx0, fx1 = (float(v) for v in bay["fc_x"])
+    stacked = float(bay["stacked"])
+    fig.add_trace(go.Scatter(
+        **_box(fx0, fx1, am.FC_HEIGHT, chord, thick, float(g["camber_a1"]),
+               float(g["camber_a2"]), floor=float(bay["fc_floor"])),
+        mode="lines", line={"color": "darkorange", "width": 2},
+        fill="toself", fillcolor="rgba(240,150,40,0.3)",
+        name="Flight controller" + (" (on the cell)" if stacked >= 1.0 else ""),
+        hoverinfo="skip",
     ))
 
     # Servo, drawn dashed because it does not live in this section: it sits
@@ -667,8 +693,15 @@ _VAR_UNITS = {
     "flap_x_mm": ("mm", 1.0),
     "flap_y_mm": ("mm", 1.0),
     "servo_span_frac": ("% semi", 1e2),
-    "le_sweep_deg": ("deg", 1.0),
     "battery_station": ("% chord", 1e2),
+    "fc_station": ("% chord", 1e2),
+    "break_frac": ("% taper", 1e2),
+    "break_chord": ("mm", 1e3),
+    "break_thickness": ("mm", 1e3),
+    "break_le": ("mm", 1e3),
+    "tip_le": ("mm", 1e3),
+    "break_z": ("mm", 1e3),
+    "tip_z": ("mm", 1e3),
     "motor_standoff_mm": ("mm", 1.0),
 }
 

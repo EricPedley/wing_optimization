@@ -1,0 +1,169 @@
+{
+  "vehicleType": 1,
+  "mass": 0.06566208962439786,
+  "cgX": 0.0666621340271632,
+  "inertia": {
+    "xx": 0.00020491063274211905,
+    "yy": 4.2907817343401166e-05,
+    "zz": 0.0002476625091738233,
+    "xy": 0.0,
+    "xz": 0.0,
+    "yz": 0.0
+  },
+  "span": 0.26581493549128027,
+  "rootChord": 0.1296344369378477,
+  "tipChord": 0.058183062015265394,
+  "rootHalfWidth": 0.009399311075489155,
+  "leSweepDeg": 44.60029907647593,
+  "quarterChordSweepDeg": 40.02082270518197,
+  "hingeSweepDeg": 28.371526428358646,
+  "thicknessRatioRoot": 0.11826760528079171,
+  "thicknessRatioTip": 0.11009348786388785,
+  "camber": {
+    "a1Root": 0.032487824873165545,
+    "a2Root": 0.010614504919886723,
+    "a1Tip": 0.06439980751429747,
+    "a2Tip": 0.00465734163687591
+  },
+  "xHinge": 0.7616322150417512,
+  "elevonInboardY": 0.013290746774564014,
+  "elevonOutboardY": 0.12290746774564014,
+  "elevonMaxDeg": 18.28730014139533,
+  "hinge": {
+    "pointR": {
+      "x": -0.034167788104703445,
+      "y": 0.013290746774564014,
+      "z": 0.00022337453064716968
+    },
+    "axisR": {
+      "x": -0.2987410978372699,
+      "y": 0.9542780842646231,
+      "z": -0.0103486402596499
+    },
+    "pointL": {
+      "x": -0.034167788104703445,
+      "y": -0.013290746774564014,
+      "z": 0.00022337453064716968
+    },
+    "axisL": {
+      "x": 0.2987410978372699,
+      "y": 0.9542780842646231,
+      "z": 0.0103486402596499
+    }
+  },
+  "motorY": 0.06719223453298553,
+  "motorXAft": 0.030872618457429384,
+  "motorZ": 0.0037764162405176938,
+  "motorSpinDir": {
+    "right": 1,
+    "left": -1
+  },
+  "motorIndex": {
+    "right": 1,
+    "left": 0
+  },
+  "thrustScale": 1.0,
+  "propDiameter": 0.051,
+  "propStoppedCd": 0.15,
+  "aero": {
+    "clMaxBase": 0.8,
+    "clMaxCamberGain": 8.0,
+    "clMaxTcGain": 1.5,
+    "clMaxTcRef": 0.085,
+    "clMaxReGain": 0.12,
+    "clMaxReRef": 40000.0,
+    "clMaxCeiling": 1.35,
+    "flapEffectiveness": 0.65,
+    "flapStallDeg": 15.0,
+    "flapSaturationDeg": 30.0,
+    "slipstreamDevelopment": 0.5,
+    "slipstreamWidthFactor": 1.0,
+    "cd0": 0.02,
+    "cdInduced": 0.0,
+    "cdmaxViterna": 0.0,
+    "numStrips": 33,
+    "flapDragK": 0.9,
+    "parasiteCdA": 0.00037102209238895455,
+    "liftCutoffSweepDeg": 45.0
+  },
+  "servo": {
+    "indexL": 0,
+    "indexR": 1,
+    "centerUs": 1500.0,
+    "degPerUs": 0.04063844475865629,
+    "signL": -1.0,
+    "signR": 1.0,
+    "tauSec": 0.02,
+    "rateDps": 600.0,
+    "minUs": 500.0,
+    "maxUs": 2500.0
+  },
+  "fcYawDeg": 180.0,
+  "motor": {
+    "kv": 22550.0,
+    "r": 0.313,
+    "i0": 0.94,
+    "rth": 35.0,
+    "cth": 2.5,
+    "maxT": 180.0
+  },
+  "propeller": {
+    "bladeCount": 3,
+    "maxRpm": 30000.0,
+    "aFactor": 5.2746e-10,
+    "torqueFactor": 0.0065823,
+    "inertia": 1.154e-07,
+    "thrustFactor": {
+      "x": 0.0,
+      "y": -0.009626,
+      "z": 0.4747
+    },
+    "ct": {
+      "x": 0.24378,
+      "y": -0.25088,
+      "z": -0.16881
+    },
+    "cp": {
+      "x": 0.10823,
+      "y": 0.00446,
+      "z": -0.21227
+    }
+  },
+  "battery": {
+    "maxVoltageSag": 0.35,
+    "cellCount": 1,
+    "capacityCharged": 480.0,
+    "capacity": 480.0
+  },
+  "ambientTemp": 25.0,
+  "eepromName": "wing.bin",
+  "avionicsCurrent": 0.47,
+  "label": "acro, 85 mm leads: acro 1.13, 6.91 W, boom 26 mm + ventral fin 16 cm2",
+  "cgZ": -0.000917788939861394,
+  "twistRootDeg": 1.8632360974738822,
+  "twistTipDeg": -3.148492940366749,
+  "twistExponent": 1.0,
+  "camberBlendExponent": 1.0,
+  "tipZ": -0.0037598477280131387,
+  "break": {
+    "t": 0.7611651131328034,
+    "chord": 0.07457267918322395,
+    "thicknessRatio": 0.11946902904654239,
+    "a1": 0.055043533960688174,
+    "a2": 0.03990728152847627,
+    "twistDeg": -9.052792927971664,
+    "z": -0.002851386051052513,
+    "leSweepOuterDeg": -16.90068899634464,
+    "quarterChordSweepOuterDeg": -23.880916012739448,
+    "hingeSweepOuterDeg": -36.01760356366093
+  },
+  "meshDir": "acro_wire85_fin_ventral",
+  "fins": {
+    "bottom": {
+      "x": -0.0729723029106845,
+      "z": 0.019082211060138608,
+      "area": 0.0016,
+      "aspect": 1.0
+    }
+  }
+}

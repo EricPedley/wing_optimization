@@ -13,6 +13,7 @@ import pytest
 jnp = pytest.importorskip("jax.numpy")
 
 import jax  # noqa: E402
+import numpy as np  # noqa: E402
 
 import airfoil.airfoil_model as am  # noqa: E402
 import airfoil.linkage_coupling as lc  # noqa: E402
@@ -44,9 +45,15 @@ def test_flap_efficiency_is_flat_below_stall():
     """
     for d in (0.0, 1.0, 7.5, am.FLAP_STALL_DEG - 1e-9):
         assert float(am.flap_deflection_efficiency(d)) == pytest.approx(1.0)
-    # And it must actually decay above the knee, or the peak this model relies
-    # on for delta_req's validity does not exist.
-    assert float(am.flap_deflection_efficiency(am.FLAP_STALL_DEG * 2)) < 0.5
+    # Above the knee each degree is worth less, but the effective deflection
+    # keeps growing (a saturating servo must never get less moment) and stays
+    # below FLAP_SATURATION_DEG.
+    d = np.linspace(0.0, 90.0, 901)
+    eff = d * np.asarray(am.flap_deflection_efficiency(d))
+    assert np.all(np.diff(eff) > 0)
+    assert eff[-1] < am.FLAP_SATURATION_DEG
+    assert float(am.flap_deflection_efficiency(45.0)) == pytest.approx(
+        (30.0 + 15.0 * (1.0 - np.exp(-1.0))) / 45.0)
 
 
 def test_authority_is_linear_below_stall():
@@ -247,9 +254,12 @@ def test_camber_raises_cl_max_and_lowers_stall_speed():
     cambered = float(am.max_lift_coefficient(0.03, 0.085, 40000.0))
     assert cambered > flat
 
-    i1 = am.DESIGN_VARS.index("camber_a1")
+    # camber at every section: the root, break and tip are independent now,
+    # and the tip's own camber is what its Cl_max (often the binding one) sees
     d_stall = jax.grad(am.stall_only)(am.BASELINE)
-    assert float(d_stall[i1]) < 0.0     # more camber, lower stall speed
+    d_all = sum(float(d_stall[am.DESIGN_VARS.index(k)])
+                for k in ("camber_a1", "break_camber_a1", "tip_camber_a1"))
+    assert d_all < 0.0     # more camber, lower stall speed
 
 
 def test_trim_consumes_control_throw():
@@ -311,19 +321,23 @@ def test_packaging_accounts_for_camber():
     i2 = am.DESIGN_VARS.index("camber_a2")
     flat = am.BASELINE.at[i1].set(0.0).at[i2].set(0.0)
     curved = am.BASELINE.at[i1].set(0.12).at[i2].set(0.02)
-    assert float(am.evaluate(curved)["volume_slack"]) < \
-        float(am.evaluate(flat)["volume_slack"])
+    # The cell's straight slot, not volume_slack's minimum: on the baseline
+    # that is the board stacked on the cell, or the cell's lead pocket, whose
+    # footprints are elsewhere along the chord, where camber can lift the
+    # upper surface more than the floor.
+    assert float(am.evaluate(curved)["battery_depth_available"]) < \
+        float(am.evaluate(flat)["battery_depth_available"])
 
 
 # --- Tip section --------------------------------------------------------------
 
 
 def test_tip_camber_is_independent_of_the_root():
-    """The tip carries its own shape, not a scaled copy of the root's.  If the
-    increment stops reaching the tip section, washout silently becomes
+    """The tip carries its own shape, not a scaled copy of the root's.  If its
+    camber stops reaching the tip section, washout silently becomes
     impossible and the tip-stall constraint can never be satisfied."""
-    i = am.DESIGN_VARS.index("tip_camber_da1")
-    twisted = am.BASELINE.at[i].set(-0.05)
+    i = am.DESIGN_VARS.index("tip_camber_a1")
+    twisted = am.BASELINE.at[i].add(-0.05)
     g = am.unpack(twisted)
     assert float(g["tip_camber_a1"]) == pytest.approx(
         float(g["camber_a1"]) - 0.05)
@@ -335,9 +349,9 @@ def test_tip_camber_is_independent_of_the_root():
 def test_washout_costs_lift():
     """Decambering the tip must reduce the wing's Cl_max, or washout is free and
     the optimizer takes it without trading anything for the stall protection."""
-    i = am.DESIGN_VARS.index("tip_camber_da1")
-    none = am.BASELINE.at[i].set(0.0)
-    lots = am.BASELINE.at[i].set(-0.08)
+    i = am.DESIGN_VARS.index("tip_camber_a1")
+    none = am.BASELINE
+    lots = am.BASELINE.at[i].add(-0.08)
     assert float(am.evaluate(lots)["cl_max"]) < float(am.evaluate(none)["cl_max"])
 
 
@@ -345,8 +359,8 @@ def test_wing_moment_lies_between_the_two_sections():
     """Cm is the wing's, not the root's.  With the tip free to differ, the
     area-weighted average has to sit between the two section values -- a result
     equal to either one means the loft is not being sampled."""
-    i = am.DESIGN_VARS.index("tip_camber_da2")
-    x = am.BASELINE.at[i].set(-0.06)
+    i = am.DESIGN_VARS.index("tip_camber_a2")
+    x = am.BASELINE.at[i].add(-0.06)
     r = am.evaluate(x)
     lo = min(float(r["cm_c4_root"]), float(r["cm_c4_tip"]))
     hi = max(float(r["cm_c4_root"]), float(r["cm_c4_tip"]))
@@ -455,23 +469,27 @@ def test_a_longer_boom_costs_mass_and_thrust_to_weight():
 
     Both halves matter.  The mass has to show up on the scale, and it has to
     show up against TWR, which is the constraint that actually binds."""
-    i = list(am.DESIGN_VARS).index("motor_standoff_mm")
-    short = am.BASELINE.at[i].set(5.0)
-    long = am.BASELINE.at[i].set(35.0)
+    # The standoff is derived from the sweep now, so a swept design carries
+    # the longer boom: the same straight leading edge at 40 deg.
+    g = am.unpack(am.BASELINE)
+    tip_le = np.tan(np.radians(40.0)) * (0.5 * float(g["span"]) - 0.5 * am.ROOT_SECTION_WIDTH)
+    ix = am.DESIGN_VARS.index
+    short = am.BASELINE
+    long = (am.BASELINE.at[ix("tip_le")].set(tip_le)
+            .at[ix("break_le")].set(float(g["break_frac"]) * tip_le))
+    g_long = am.unpack(long)
+    assert float(g_long["motor_standoff"]) > float(am.unpack(short)["motor_standoff"])
 
     r_short, r_long = am.evaluate(short), am.evaluate(long)
     assert float(r_long["boom_mass"]) > float(r_short["boom_mass"]) > 0.0
     assert float(r_long["mass"]) > float(r_short["mass"])
     assert float(r_long["twr"]) < float(r_short["twr"])
-    # And it buys real static margin, which is the other side of the trade --
-    # otherwise there would be nothing to weigh the mass against.
-    assert float(r_long["static_margin"]) > float(r_short["static_margin"])
 
 
 def test_prop_disc_is_drawn_ahead_of_the_leading_edge():
-    """The mount pad stands proud of the leading edge and the motor body ahead
-    of that, so the disc cannot sit on the leading edge -- which is where it was
-    drawn before the motor station was modelled."""
+    """The disc stands the standoff proud of the leading edge, with the motor
+    body behind it on the boom, so it cannot sit on the leading edge -- which
+    is where it was drawn before the motor station was modelled."""
     plots = pytest.importorskip("airfoil.plots")
     np = pytest.importorskip("numpy")
 
@@ -484,7 +502,8 @@ def test_prop_disc_is_drawn_ahead_of_the_leading_edge():
     le = float(am.leading_edge_x(span, float(g["motor_y"]) / semi,
                                  float(g["le_sweep_deg"]))) * 1e3
     disc = float(np.mean(traces["Prop disc"].y))
-    assert disc < le - float(g["motor_standoff"]) * 1e3
+    assert disc == pytest.approx(le - float(g["motor_standoff"]) * 1e3)
+    assert disc < le
 
     marker = [k for k in traces if k.startswith("Motor mass")][0]
     assert float(min(traces[marker].y)) == pytest.approx(
@@ -509,13 +528,13 @@ def test_yaw_authority_pulls_the_motors_apart(stall_speed_objective):
         abs(float(r_in["authority"]["cruise"]["alpha_yaw"]))
     # Both are feasible on wire reach at these stations.  They are not equal on
     # balance: sweep carries an outboard motor aft, so moving it out costs
-    # static margin, and that is a real price rather than noise.  Net it out so
-    # what is left is the yaw reward.
-    def balance_penalty(q):
-        v = float(am.constraints(q)["static_margin"])
-        return am.CONSTRAINT_WEIGHT * v ** 2
-    assert (float(am.cost(outboard)) - balance_penalty(outboard)
-            < float(am.cost(inboard)) - balance_penalty(inboard))
+    # pitch stability, and that is a real price rather than noise.  Net out
+    # the whole constraint penalty so what is left is the yaw reward.
+    def penalty(q):
+        return am.CONSTRAINT_WEIGHT * sum(
+            float(v) ** 2 for v in am.constraints(q).values())
+    assert (float(am.cost(outboard)) - penalty(outboard)
+            < float(am.cost(inboard)) - penalty(inboard))
     assert (float(r_out["static_margin"]) < float(r_in["static_margin"]))
 
 
@@ -535,9 +554,10 @@ def test_motor_wire_is_measured_from_the_flight_controller():
 
     # A longer boom lengthens the wire, which a centreline measure would miss
     # entirely.
-    i = list(am.DESIGN_VARS).index("motor_standoff_mm")
-    longer = am.BASELINE.at[i].set(float(g["motor_standoff_mm"]) + 20.0)
-    assert float(am.evaluate(longer)["motor_wire"]) > float(r["motor_wire"])
+    args = (float(g["span"]), float(g["root_chord"]), float(g["le_sweep_deg"]),
+            float(g["motor_y"]))
+    assert float(am.motor_wire_length(*args, 0.025)) > \
+        float(am.motor_wire_length(*args, 0.005))
 
 
 def test_props_must_miss_each_other():

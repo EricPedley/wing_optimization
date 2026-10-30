@@ -71,10 +71,29 @@ def screen(lower, upper, n_keep, n_cand, warm=(), seed=0):
         cand.append(np.clip(w, lo, hi)[None])
         cand.append(np.clip(w + 0.05 * (hi - lo) * rng.standard_normal((15, lo.size)), lo, hi))
     if n_cand == 0:       # optimize.py's own 256 starts, screened
-        cand.append(np.asarray(ao._starts(lower, upper))[1:])
+        scatter = np.array(ao._starts(lower, upper))[1:]
     else:
-        cand.append(rng.random((n_cand, lo.size)) * (hi - lo) + lo)
-    cand = jnp.asarray(np.vstack(cand))
+        scatter = rng.random((n_cand, lo.size)) * (hi - lo) + lo
+    # Tame half the scatter: a straight leading edge at 10 deg, flat and
+    # untwisted.  The objective prices the uncommanded moments sweep makes,
+    # but Adam cannot climb out of the high-sweep basin once seeded into it
+    # -- every earlier solve sat at 40 deg while a bounded run found a
+    # strictly cheaper 1 deg design -- and a uniform draw of three free
+    # section positions is a crank or a gull far more often than not.  The
+    # other half stays wild, so the cranked shapes are still searched.
+    tame = scatter[: len(scatter) // 2]
+    ix = {k: am.DESIGN_VARS.index(k) for k in am.DESIGN_VARS}
+    semi = 0.5 * tame[:, ix["span"]]
+    yt = semi - 0.5 * tame[:, ix["root_width"]]
+    tan10 = np.tan(np.radians(10.0))
+    tame[:, ix["tip_le"]] = tan10 * yt
+    tame[:, ix["break_le"]] = tan10 * yt * np.clip(tame[:, ix["break_frac"]], 0.0, 1.0)
+    for k in ("break_z", "tip_z", "root_incidence_deg", "break_incidence_deg",
+              "tip_incidence_deg"):
+        tame[:, ix[k]] = 0.0
+    cand.append(np.clip(scatter, lo, hi))
+    cand = np.vstack(cand)
+    cand = jnp.asarray(cand)
     f = jax.jit(jax.vmap(am.cost))
     c = np.concatenate([np.asarray(f(cand[k:k + 256])) for k in range(0, len(cand), 256)])
     c = np.where(np.isfinite(c), c, np.inf)
@@ -163,11 +182,7 @@ def main():
     warm = []
     for path in args.warm:
         d = json.load(open(path))
-        x = np.asarray(am.BASELINE, float).copy()
-        for k, v in zip(d["design_vars"], d["x"]):
-            if k in am.DESIGN_VARS:
-                x[am.DESIGN_VARS.index(k)] = v
-        warm.append(x)
+        warm.append(am.design_vector(dict(zip(d["design_vars"], d["x"]))))
     x, c, el = solve(args.starts, args.screen, args.steps, env, warm)
     a3 = am.aero3d_evaluate(jnp.asarray(x))
     print(f"done: cost {c:.4f}  score {float(a3['score']):.4f}  {el:.0f} s")

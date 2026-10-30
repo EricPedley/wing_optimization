@@ -4,7 +4,8 @@ same state grid the C++ equivalence test uses, as built and twisted."""
 import numpy as np
 
 from sim import wing_jax, wing_model
-from sim.test_wing_equiv import AS_BUILT, broken_wing, make_grid, twisted_wing
+from sim.test_wing_equiv import (AS_BUILT, broken_wing, make_grid, rounded_tip_wing,
+                                 sectioned_wing, twisted_wing)
 
 
 def compare(path):
@@ -33,4 +34,14 @@ def test_jax_matches_numpy_twisted(tmp_path):
 
 def test_jax_matches_numpy_break(tmp_path):
     f, m = compare(broken_wing(tmp_path))
+    assert f < 1e-9 and m < 1e-10, (f, m)
+
+
+def test_jax_matches_numpy_sections(tmp_path):
+    f, m = compare(sectioned_wing(tmp_path))
+    assert f < 1e-9 and m < 1e-10, (f, m)
+
+
+def test_jax_matches_numpy_cutoff(tmp_path):
+    f, m = compare(rounded_tip_wing(tmp_path))
     assert f < 1e-9 and m < 1e-10, (f, m)
