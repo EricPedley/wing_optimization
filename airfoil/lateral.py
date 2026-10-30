@@ -92,6 +92,7 @@ CL_ZETA = 0.7             # target loop damping
 # as-built manages ~+1.6 pitch pole margin and ~0.08 damping, and demanding
 # more than the shipped wing achieved just priced a constant nobody could pay.
 CL_MIN_POLE_RATE = 0.5    # 1/s
+POLE_SWEEPS = 150         # Durand-Kerner sweeps in _pole_margin_n
 # ...and every oscillatory pole at least this damped.
 CL_MIN_ZETA = 0.05
 
@@ -104,7 +105,9 @@ CL_YAW_WN = 15.0          # rad/s
 # ...and every lateral-directional pole at least this far left.  Flat wings
 # have little dihedral effect, so even the as-built only reaches ~+0.35 and a
 # 10 deg wing ~+0.15: the floor sits just below the known-flyable envelope.
-CL_LAT_MIN_RATE = 0.1     # 1/s
+# The rate is the slow spiral, ~10 s, which the pilot flies: below 0.1 the floor
+# was holding the root 15 mm taller than the parts need, for a 3% change in it.
+CL_LAT_MIN_RATE = 0.09    # 1/s
 # Envelope departure floor: the flight-time-weighted mass of unstable-mode
 # pole margins measured on the as-built.  Every wing loses some corner of the
 # envelope -- the shipped wing loses this much -- so "feasible" means no
@@ -306,27 +309,9 @@ def evaluate(am, g, r):
     }
 
 
-def _routh_slack(a2, a1, a0, sigma):
-    """Routh-Hurwitz slack of the cubic p(s-sigma), where p(s) = s^3 + a2 s^2
-    + a1 s + a0.  Positive while every pole sits left of -sigma, so its zero
-    crossing in sigma is the dominant pole's real part."""
-    A2 = a2 - 3.0 * sigma
-    A1 = a1 - 2.0 * a2 * sigma + 3.0 * sigma ** 2
-    A0 = a0 - a1 * sigma + a2 * sigma ** 2 - sigma ** 3
-    return jnp.minimum(jnp.minimum(A2, A1), jnp.minimum(A0, A2 * A1 - A0))
-
-
 def _pole_margin(a2, a1, a0):
-    """-max Re(eigenvalues) of a cubic system, by bisection on the shifted
-    Routh slack.  All closed-form polynomial arithmetic -- no eigvals, which
-    the CUDA backend does not have for general matrices and which made the
-    cost function take minutes to compile even pinned to the CPU."""
-    lo, hi = jnp.asarray(-200.0), jnp.asarray(200.0)
-    for _ in range(24):
-        mid = 0.5 * (lo + hi)
-        ok = _routh_slack(a2, a1, a0, mid) > 0.0
-        lo, hi = jnp.where(ok, mid, lo), jnp.where(ok, hi, mid)
-    return lo
+    """-max Re(eigenvalues) of a cubic system (_pole_margin_n)."""
+    return _pole_margin_n([jnp.ones(()), a2, a1, a0])
 
 
 def _damping(a2, a1, a0):
@@ -410,40 +395,40 @@ def _charpoly(a):
     return c
 
 
-def _shift_poly(c, sigma):
-    """Coefficients of p(s - sigma), given p's coefficients c (leading 1)."""
-    n = len(c) - 1
-    return [sum(c[j] * math.comb(n - j, k - j) * (-sigma) ** (k - j)
-                for j in range(0, k + 1)) for k in range(n + 1)]
-
-
-def _routh_first_col(c):
-    """First column of the Routh array; all-positive <=> all roots in the
-    LHP.  Rows are built with the standard recursion, missing entries padded
-    by zero, and the divisions guarded for the sign-only use below."""
-    n = len(c) - 1
-    rows = [[c[2 * i] for i in range((n + 2) // 2)],
-            [c[2 * i + 1] for i in range((n + 1) // 2)]]
-    for _ in range(2, n + 1):
-        prev, pprev = rows[-1], rows[-2]
-        den = jnp.where(jnp.abs(prev[0]) > 1e-12, prev[0],
-                        jnp.sign(prev[0] + 1e-30) * 1e-12)
-        row = [(prev[0] * pprev[j + 1]
-                - pprev[0] * (prev[j + 1] if j + 1 < len(prev) else 0.0)) / den
-               for j in range(len(pprev) - 1)]
-        rows.append(row)
-    return jnp.stack([row[0] for row in rows])
+def _poly_at(c, s):
+    """The polynomial with coefficients c (highest power first) at s."""
+    v = c[0] + 0j
+    for a in c[1:]:
+        v = v * s + a
+    return v
 
 
 def _pole_margin_n(c):
-    """-max Re(roots) of the polynomial, by bisection on the shifted Routh
-    first column."""
-    lo, hi = jnp.asarray(-200.0), jnp.asarray(200.0)
-    for _ in range(24):
-        mid = 0.5 * (lo + hi)
-        ok = jnp.all(_routh_first_col(_shift_poly(c, mid)) > 0.0)
-        lo, hi = jnp.where(ok, mid, lo), jnp.where(ok, hi, mid)
-    return lo
+    """-max Re(roots) of the polynomial c (leading 1).  Polynomial arithmetic
+    -- no eigvals, which the CUDA backend does not have for general matrices.
+
+    The roots come from Durand-Kerner with the coefficients held constant;
+    one Newton step in the live coefficients then leaves the value at the root
+    and gives its derivative exactly (implicit function theorem: dr/dc_k =
+    -r^(n-k) / p'(r)).  A bisection here would return the same value and a
+    gradient of exactly zero, and the optimizer would walk into every pole
+    constraint without seeing it."""
+    c = [jnp.asarray(a, float) for a in c]
+    held = [jax.lax.stop_gradient(a) + 0j for a in c]
+    n = len(c) - 1
+    radius = 1.0 + jnp.max(jnp.abs(jnp.stack(held)))
+    z0 = jnp.stack([radius * (0.4 + 0.9j) ** k for k in range(n)])
+
+    def sweep(z, _):
+        def one(i):
+            d = jnp.prod(jnp.where(jnp.arange(n) == i, 1.0 + 0j, z[i] - z))
+            return z[i] - _poly_at(held, z[i]) / jnp.where(jnp.abs(d) > 1e-30, d, 1e-30 + 0j)
+        return jax.vmap(one)(jnp.arange(n)), None
+    z, _ = jax.lax.scan(sweep, z0, None, length=POLE_SWEEPS)
+    r = jax.lax.stop_gradient(z[jnp.argmax(z.real)])
+    slope = _poly_at([a * (n - k) for k, a in enumerate(held[:-1])], r)
+    slope = jnp.where(jnp.abs(slope) > 1e-9, slope, 1e-9 + 0j)
+    return -(r - _poly_at(c, r) / slope).real
 
 
 def _closed_loop_lateral(am, g, r, F, M, dMp, dMr):

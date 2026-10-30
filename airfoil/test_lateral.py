@@ -269,3 +269,23 @@ def test_growth_sees_the_actuator_limits(built):
     full = np.asarray(lateral.envelope_growth(am, g, r, state, 30.0))
     tiny = np.asarray(lateral.envelope_growth(am, g, r, state, 0.02))
     assert np.all(tiny > full + 0.1)
+
+
+def test_pole_margin_is_the_dominant_root_with_its_gradient():
+    """Value against numpy's roots, and the gradient against finite
+    differences: a bisection gets the first and returns zero for the second,
+    which hid every pole constraint from the optimizer."""
+    rng = np.random.default_rng(0)
+    for _ in range(6):
+        poles = rng.uniform(-30.0, 3.0, 4)
+        wn, zeta = rng.uniform(1.0, 15.0), rng.uniform(-0.2, 0.8)
+        c = np.real(np.poly(np.concatenate([poles, np.roots([1.0, 2 * zeta * wn, wn ** 2])])))
+        assert float(lateral._pole_margin_n(list(c))) == pytest.approx(
+            -np.max(np.roots(c).real), abs=1e-6)
+        f = lambda v: lateral._pole_margin_n([v[i] for i in range(c.size)])
+        g = np.asarray(jax.grad(f)(jnp.asarray(c)))
+        u = rng.standard_normal(c.size) * np.abs(c)
+        u[0] = 0.0
+        h = 1e-6 / np.max(np.abs(u / c.clip(1e-9)))
+        fd = (float(f(jnp.asarray(c + h * u))) - float(f(jnp.asarray(c - h * u)))) / (2 * h)
+        assert g @ u == pytest.approx(fd, rel=1e-3, abs=1e-6)

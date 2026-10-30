@@ -3152,7 +3152,9 @@ AGILITY_WEIGHT = 0.01
 # with the actuators' lags and limits, over the flight, its departures and a
 # sweep past the stall (lateral.envelope_growth, aero3d.growth_states).
 GROWTH_WEIGHT = 1.0
-EFFICIENCY_WEIGHT = 0.0
+# 0.1 / 9 W: about 0.1 of the cost at the current designs' cruise power, enough
+# to price what the acro terms cannot see (a tall root, a heavy pod)
+EFFICIENCY_WEIGHT = 0.1 / 9.0
 # ...+ DEPARTURE_WEIGHT * departure term: how far past their controls the
 # states a logged flight departed from leave the airframe, uncapped
 # (airfoil/departures.json, airfoil.aero3d.departure_term).  The envelope
