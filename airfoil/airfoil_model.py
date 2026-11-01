@@ -185,6 +185,13 @@ MOTOR_LENGTH = 0.00825           # m, mount face to the bell's top
 MOTOR_BELL_REAR = 0.0029         # m, mount face to the bell's rear edge (scaled)
 MOTOR_SHAFT_PROUD = 0.00375      # m, shaft beyond the bell, the prop's hub
 MOTOR_BODY_LENGTH = MOTOR_LENGTH + 0.5 * MOTOR_SHAFT_PROUD   # m, face to disk mid-plane
+# The mount's three radial screws, into the spigot from the nacelle's skin:
+# the back of their head's counterbore behind the mount face (the flange's
+# 2.03 mm, then sim/wing_cad RADIAL_HOLE and RADIAL_CBORE), and the bare nacelle
+# kept between that and the leading edge.  Inside the leading edge the holes
+# break through the wing's nose and a driver cannot reach them.
+MOTOR_RADIAL_SCREW_AFT = 0.00623      # m
+MOTOR_RADIAL_SCREW_CLEARANCE = 0.001  # m
 # The motor's mass centre ahead of its mount face: bell, stator and base
 # (3.0 g) at the middle of the 8.25 mm body, the prop (0.5 g) on the disk.
 MOTOR_CG_AHEAD_OF_MOUNT = (3.0 * 0.5 * MOTOR_LENGTH + 0.5 * MOTOR_BODY_LENGTH) / 3.5
@@ -237,19 +244,16 @@ BATTERY_STATION_DEFAULT = 0.05
 # populated core runs 34 mm along the chord, and the arm tips with their mount
 # grommets (4 mm tall) reach 20.3 mm out either side.
 FC_LENGTH = 0.034            # m, along the chord
-FC_HEIGHT = 0.007            # m, board and components
+FC_HEIGHT = 0.0053           # m, the stack over the cell, grommet to lid
 FC_ARM_SPAN = 0.0407         # m, arm tip to arm tip across the span
 FC_ARM_HEIGHT = 0.004        # m, the grommet at each arm tip
-# The lid the board hangs from is a diamond over the whole board, its top
-# 6.21 mm above the board's lowest point; only the tallest components (the
-# USB plug) stand above it, through an 11.6 x 7.2 mm window 10.3 mm aft of
-# the board's centre, to FC_HEIGHT (sim/assets/components fc_plate, fc).
-# So the roof has to clear the lid over the diamond, and the board's full
-# height only over the window.
-FC_LID_TOP = 0.00621         # m, above the board's bottom
-FC_TALL_LENGTH = 0.0116      # m, along the chord
-FC_TALL_WIDTH = 0.0072       # m
-FC_TALL_AFT = 0.0103         # m, its centre aft of the board's
+# The board goes in flipped, turned 90 degrees, so its USB plug hangs down
+# beside the cell, toward the open belly, and takes no height over it.  What
+# stands over the cell is then the arm grommet, the board, and the lid it hangs
+# from, whose opening takes the block on the board's other face.  So the stack
+# is the lid's top above the grommet's foot, and the roof has only the lid's
+# diamond to clear (sim/assets/components fc_plate, fc).
+FC_LID_TOP = 0.0053          # m, above the board's bottom
 # Fore-and-aft gap the board needs from the cell to sit beside it rather than
 # on it: the battery lead and plug, and a printed wall between the pockets.
 # Closer than this (or overlapping) and the board is on the cell.
@@ -260,6 +264,7 @@ FC_BATTERY_GAP = 0.002       # m
 # Every pocket keeps a roof of two printed walls between it and the upper
 # surface, and the cell's lead leaves its end through a pocket above it.
 SKIN_MIN = 0.0008              # m, roof left over any pocket: two 0.4 mm walls
+SERVO_COVER = 0.001            # m, the panel screwed over the press-fit servo
 POCKET_CLEAR = 0.0003          # m, between a part and its pocket's ceiling (the CAD's)
 BATTERY_LEAD_LENGTH = 0.006  # m, the lead pocket at the cell's end
 BATTERY_LEAD_HEIGHT = 0.003  # m, above the cell (as built: 3 mm)
@@ -868,23 +873,16 @@ def yaw_moment(differential_thrust_n, motor_y):
     return differential_thrust_n * motor_y
 
 
-def available_differential_thrust(throttle_fraction):
-    """Differential thrust available at a given throttle setting, in N.
+def available_differential_thrust():
+    """Largest right-minus-left thrust, in N: one motor at full, the other off.
 
-    Yaw authority is *not* worst in hover, which is the natural assumption.  In
-    hover the motors sit near half throttle with room to push one up and pull
-    the other down, and the aircraft is fighting only its own inertia.  In
-    forward flight at cruise throttle there is less headroom above the current
-    setting, and yaw additionally fights the wing's weathercock stability.  So
-    the binding yaw case is forward flight, and it has to be checked there.
-
-    The differential is limited by whichever headroom is smaller: how far the
-    up-motor can rise toward full, or how far the down-motor can fall toward
-    zero.  Symmetric about half throttle, hence the min.
+    Not limited by the throttle: Betaflight's airmode mixer gives up thrust
+    tracking for attitude control, shifting the collective to fit the split
+    the PID loops ask for inside the motors' range.  (A flight shows it: from
+    0.25 on both, a yaw demand took the motors to 0.81 and 0.06.)  The thrust
+    is what it costs, for as long as the demand lasts.
     """
-    t = jnp.clip(throttle_fraction, 0.0, 1.0)
-    headroom = jnp.minimum(1.0 - t, t)
-    return 2.0 * headroom * THRUST_PER_MOTOR * G
+    return THRUST_PER_MOTOR * G
 
 
 def hinge_moment(deflection_deg, x_hinge, thrust_n, v_inf, motor_y,
@@ -1738,8 +1736,8 @@ def bay_layout(root_chord, root_thickness, battery_station, fc_station_frac,
     ``edge`` is battery_edge_bounds: where the cell is wider than the root
     strip, the belly and skin at its edges as well.  ``lid`` is
     lid_ceiling: the skin over the board's lid, the whole diamond of it.
-    The board's own full height only has to clear the roof over the window
-    in the lid its tallest parts stand through; the lid, everywhere.
+    The lid is the top of the stack: it has to clear the roof everywhere
+    over its diamond (FC_LID_TOP).
     Every ceiling keeps POCKET_CLEAR and then SKIN_MIN under the surface.
 
     Heights are from the root chord line, m; stations (``*_x``) from the root
@@ -1760,12 +1758,8 @@ def bay_layout(root_chord, root_thickness, battery_station, fc_station_frac,
                                     jnp.clip(f1, 0.0, 1.0), a1, a2)
     b_top = b_floor + BATTERY_THICKNESS
     roof = SKIN_MIN + POCKET_CLEAR
-    xt = fc_station_frac + FC_TALL_AFT / c
-    _, tall_ceil = surfaces_over(c, root_thickness,
-                                 jnp.clip(xt - 0.5 * FC_TALL_LENGTH / c, 0.0, 1.0),
-                                 jnp.clip(xt + 0.5 * FC_TALL_LENGTH / c, 0.0, 1.0), a1, a2)
     # the board's bottom, hung from the lid as high as the roof allows
-    hung = tall_ceil - roof - FC_HEIGHT
+    hung = f_ceil - roof - FC_HEIGHT
     if lid is not None:
         hung = jnp.minimum(hung, lid - roof - FC_LID_TOP)
     need = f_floor + stacked * jnp.maximum(b_top - f_floor, 0.0)
@@ -1810,7 +1804,8 @@ def hardware_floors(pf, battery_station, fc_station_frac, servo_chord_frac,
         z = section_height(s, u)
         return z + lo, z + hi
     (f_mid, c_mid), (f_edge, c_edge) = seat(sv), seat(edge)
-    servo_floor = jnp.maximum(f_mid, f_edge)
+    # (it sits a cover panel's thickness up from there)
+    servo_floor = jnp.maximum(f_mid, f_edge) + SERVO_COVER
     roof = SKIN_MIN + POCKET_CLEAR
     return {
         "battery": section_height(root, battery_station + 0.5 * BATTERY_LENGTH / c)
@@ -2586,13 +2581,19 @@ def unpack(p):
     # ...and the bell: its rear edge ahead of the leading edge everywhere
     # across its own diameter (see MOTOR_BELL_CLEARANCE)
     bell = (0.5 * MOTOR_BELL_DIAMETER + MOTOR_BELL_CLEARANCE) / jnp.maximum(semi, 1e-9)
+    # ...and the mount's radial screws: their heads on the nacelle's bare
+    # cylinder, ahead of the leading edge across its width (MOTOR_RADIAL_SCREW_AFT)
+    boom = 0.5 * BOOM_DIAMETER / jnp.maximum(semi, 1e-9)
     le_m = pf_le_point(pf, v["motor_frac"])[0]
     le_fwd = lambda w: jnp.minimum(pf_le_point(pf, jnp.clip(v["motor_frac"] - w, 0.0, 1.0))[0],
                                    pf_le_point(pf, jnp.clip(v["motor_frac"] + w, 0.0, 1.0))[0])
     standoff = jnp.maximum(
         jnp.maximum(PROP_TIP_CLEARANCE,
                     le_m - pf_le_point(pf, jnp.clip(v["motor_frac"] - reach, 0.0, 1.0))[0]),
-        MOTOR_BODY_LENGTH - MOTOR_BELL_REAR + MOTOR_BELL_CLEARANCE + le_m - le_fwd(bell))
+        jnp.maximum(
+            MOTOR_BODY_LENGTH - MOTOR_BELL_REAR + MOTOR_BELL_CLEARANCE + le_m - le_fwd(bell),
+            MOTOR_BODY_LENGTH + MOTOR_RADIAL_SCREW_AFT + MOTOR_RADIAL_SCREW_CLEARANCE
+            + le_m - le_fwd(boom)))
     sweep_in, sweep_out = pf_panel_sweeps(pf, 0.0)
     g.update({
         "elevon_inboard_y": v["elevon_inboard_frac"] * semi,
@@ -2791,7 +2792,7 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
                          area, mac),
             roll_moment(delta_deg, g["x_hinge"], thrust, v, g["motor_y"],
                         g["elevon_inboard_y"], g["elevon_outboard_y"], mac),
-            yaw_moment(available_differential_thrust(throttles[cond]),
+            yaw_moment(available_differential_thrust(),
                        g["motor_y"]),
             hinge_moment(total_deg, g["x_hinge"], thrust, v, g["motor_y"],
                          g["elevon_inboard_y"], g["elevon_outboard_y"], mac,
@@ -3051,9 +3052,9 @@ evaluate_jit = jax.jit(evaluate, static_argnames=())
 #
 # The authority floors are set in hover for pitch and roll, because with no
 # freestream those axes have only prop wash to work with.  Yaw is floored in
-# cruise instead: differential thrust is limited by throttle headroom, and at
-# cruise throttle there is less of it than in hover, so hover is not the binding
-# case for yaw the way it is for the other two axes.
+# cruise instead: its authority does not change with the throttle
+# (available_differential_thrust), but in cruise it fights the wing's
+# weathercock stability too.
 
 # Minimum angular accelerations, rad/s^2.  These decide the whole design, so
 # they are derived rather than guessed: each is the acceleration that swings the
@@ -3147,6 +3148,7 @@ AERO3D_LATERAL_KEEP = ("stall_break", "closed_loop_rate", "closed_loop_damping",
 #                                    aero3d.CRUISE_SPEED; airfoil.aero3d.cruise)
 # Sweeping EFFICIENCY_WEIGHT traces the acro-vs-efficiency Pareto frontier
 # (airfoil/pareto.py).
+SCORE_WEIGHT = 1.0
 AGILITY_WEIGHT = 0.01
 # Departure growth: how fast a small kick grows under Betaflight-like loops
 # with the actuators' lags and limits, over the flight, its departures and a
@@ -3248,9 +3250,9 @@ CONSTRAINT_WEIGHT = 25000.0
 # exactly the flat direction the tie-break was papering over.
 #
 # So yaw acceleration in cruise enters the objective directly, as a *reward*
-# rather than a floor.  Cruise is the binding case for yaw -- see
-# available_differential_thrust, where throttle headroom is what limits the
-# differential and there is less of it at cruise than in hover.
+# rather than a floor.  Cruise is the binding case for yaw: the same
+# differential thrust (available_differential_thrust) against weathercock
+# stability as well as inertia.
 #
 # The weight sets what a rad/s^2 of yaw is worth in m/s of stall speed, which is
 # a real engineering judgement rather than a numerical convenience.  At 0.002 a
@@ -3503,7 +3505,7 @@ def cost(p, cl_max=None, deflection_deg=None):
         if EFFICIENCY_WEIGHT:
             trim = jnp.maximum(0.0, a3["cruise"]["trim_residual"] - CRUISE_TRIM_TOL) / CRUISE_TRIM_TOL
             penalty = penalty + trim ** 2
-        return (a3["score"] + AGILITY_WEIGHT * a3["agility"]
+        return (SCORE_WEIGHT * a3["score"] + AGILITY_WEIGHT * a3["agility"]
                 + DEPARTURE_WEIGHT * a3["departure"]
                 + GROWTH_WEIGHT * a3["growth"]
                 + EFFICIENCY_WEIGHT * a3["cruise"]["power"]

@@ -570,9 +570,9 @@ def envelope_lateral(am, g, r, env):
 # elevons at full throw).  So each state is also flown, for DEP_SIM_T, from a
 # small kick: the same linearized airframe, controllers and actuator lags,
 # with every command saturated softly (tanh) at what is left there -- the
-# elevon throw, and the motors' headroom between their thrust at the state
-# and full thrust.  The score is how fast the kick grows: slow dynamics are
-# fine however unstable the airframe, as long as the controls keep up.
+# elevon throw, and the whole of the motors' range, which airmode gives up
+# thrust tracking for (airfoil_model.available_differential_thrust).  The
+# score is how fast the kick grows: slow dynamics are fine however unstable the airframe, as long as the controls keep up.
 #
 # The controllers are Betaflight's in acro, not the per-state ones the pole
 # check places: rate loops only (nothing holds bank), and one sign and one gain
@@ -597,7 +597,7 @@ def envelope_growth(am, g, r, env, deflection_deg):
     sys_at = _env_lat_system(am, g, r)
     ts, tm = SERVO_TAU_SEC, MOTOR_TAU_SEC
     e_max = jnp.radians(deflection_deg)
-    t_max = am.THRUST_PER_MOTOR * 9.81
+    d_max = am.available_differential_thrust()   # N, right minus left
     n = int(round(DEP_SIM_T / DEP_SIM_DT))
     scale = jnp.array([1.0, 0.0, 1.0 / DEP_RATE_REF, 1.0 / DEP_RATE_REF])
     x0 = jnp.asarray(DEP_KICK)
@@ -611,9 +611,6 @@ def envelope_growth(am, g, r, env, deflection_deg):
     def one(V, a, b, t, q_pitch):
         q = sys_at(V, a, b, t, q_pitch)
         A, ld, ndt = q["A"], q["ld"], q["ndt"]
-        tc = jnp.minimum(t, t_max)
-        # right-minus-left moment arm: each side has min(T, Tmax - T) to give
-        d_max = 2.0 * jnp.maximum(jnp.minimum(tc, t_max - tc), 1e-4)
 
         def step(c, _):
             x, de, dt_ = c

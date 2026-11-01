@@ -1,6 +1,7 @@
 """One variable at a time: line searches on the full cost.
 
     uv run python -m airfoil.optimize_coord --warm a.json --out b.json [--v-stall 10] [--minutes 8]
+                                            [--hold battery_station root_width ...]
 
 A design that has been refined sits against several stiff constraint walls, so
 a step that moves every variable at once nearly always breaks one of them, and
@@ -34,11 +35,13 @@ def line(x, i, width, lo, hi):
     return X
 
 
-def descend(cost_batch, x0, lo, hi, minutes=8.0, sweeps=40, seed=0, log=print, save=None):
+def descend(cost_batch, x0, lo, hi, minutes=8.0, sweeps=40, seed=0, log=print, save=None,
+            hold=()):
     """Sweeps of line searches over every free variable, in random order, from
-    x0.  ``cost_batch`` maps (POP, n) to POP costs.  Returns (x, cost)."""
+    x0.  ``cost_batch`` maps (POP, n) to POP costs; the indices in ``hold``
+    stay where they are.  Returns (x, cost)."""
     x = np.array(x0, dtype=float)
-    free = np.flatnonzero(hi > lo)
+    free = np.array([i for i in np.flatnonzero(hi > lo) if i not in set(hold)])
     best = float(np.asarray(cost_batch(line(x, free[0], 0.0, lo, hi)))[0])
     log(f"start cost {best:.4f}")
     rng, t0 = np.random.default_rng(seed), time.time()
@@ -65,8 +68,10 @@ def main():
     ap.add_argument("--warm", required=True, help="design file to start from (its first point)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--v-stall", type=float, default=None, help="stall speed ceiling, m/s")
+    ap.add_argument("--score-weight", type=float, default=None, help="weight of the uncommanded-moment score")
     ap.add_argument("--minutes", type=float, default=8.0)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--hold", nargs="*", default=[], help="design variables to keep at their start")
     args = ap.parse_args()
 
     import jax
@@ -76,6 +81,8 @@ def main():
     from airfoil import pareto
     if args.v_stall is not None:
         am.MAX_V_STALL = args.v_stall       # before the cost is traced
+    if args.score_weight is not None:
+        am.SCORE_WEIGHT = args.score_weight
     with open(args.warm) as f:
         d = json.load(f)
     lo, hi = (np.asarray(v) for v in ao._bounds_arrays())
@@ -87,11 +94,13 @@ def main():
         if describe:
             pt = {"cost": float(am.cost(jnp.asarray(x))), **pt, **pareto.describe(x)}
         with open(args.out, "w") as f:
-            json.dump({"note": f"optimize_coord from {args.warm}, stall ceiling {am.MAX_V_STALL:g} m/s",
+            json.dump({"note": f"optimize_coord from {args.warm}, stall ceiling {am.MAX_V_STALL:g} m/s, "
+                               f"score weight {am.SCORE_WEIGHT:g}",
                        "design_vars": list(am.DESIGN_VARS), "points": [pt]}, f, indent=1)
 
     x, cost = descend(lambda X: batch(jnp.asarray(X)), x0, lo, hi, args.minutes, seed=args.seed,
-                      log=lambda s: print(s, flush=True), save=write)
+                      log=lambda s: print(s, flush=True), save=write,
+                      hold=[list(am.DESIGN_VARS).index(v) for v in args.hold])
     write(x, describe=True)
     print(f"cost {cost:.4f}; wrote {args.out}")
 

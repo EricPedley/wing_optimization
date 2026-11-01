@@ -53,9 +53,16 @@ COMPONENTS = {
 }
 HARDWARE = {                                            # Flying Wing parts
     "motor_mount": "JlD",
-    "fc_plate": "RYCD",
-    "battery_clip": "RjCD",
+    "fc_plate": "RdCD",
+    "battery_clip": "RoCD",
 }
+# The board in its mesh: its mid-plane above the mesh's lowest point, and how
+# far its arm grommets reach below that plane once it is flipped.
+FC_BOARD_MID = 2.96
+FC_GROMMET_BELOW = 2.05
+# The horn on the servo's slider, measured off the real one: a part of the
+# servo's own studio, so its mesh is in the servo's frame.
+SERVO_HORN = ("fa91fa7e7b4cd9909e4b79ea", "JVD")
 
 
 # --- binary STL -----------------------------------------------------------------
@@ -166,6 +173,7 @@ def fetch():
                 f"{name}.stl")
             parts[name] = {"mesh": f"{name}.stl", "instance": None,
                            "T": np.eye(4).tolist()}
+    stl({"documentId": doc, "elementId": SERVO_HORN[0], "partId": SERVO_HORN[1]}, "servo_horn.stl")
     missing = (set(COMPONENTS) | set(HARDWARE)) - set(parts)
     if missing:
         raise RuntimeError(f"not in the assembly: {sorted(missing)}")
@@ -269,6 +277,13 @@ SERVO_BOXES = {
 SERVO_HALF_DEPTH = 4.1
 SERVO_STROKE = 9.0                        # linkage: servo_travel_mm
 SERVO_WIRE_EXIT = (4.7, -21.8)            # the gearbox end, where the leads leave
+# The horn, in the servo's frame: the disc on the slider, and the arm along
+# -z with two 0.8 mm holes, whose axes run along y through its plate.
+HORN_AXIS = (-4.0, 0.0)                   # x, z of the disc on the slider
+HORN_DISC_R = 2.6
+HORN_PLATE = (3.0, 3.85)                  # y
+HORN_ARM_TIP = -7.7                       # z
+HORN_HOLES = (-4.3, -5.9)                 # z
 
 
 def _placed_centre(name, local):

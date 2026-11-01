@@ -112,7 +112,8 @@ static void toggleWindowedFullscreen() {
 // -- wing selector -----------------------------------------------------------
 // The wing the sim starts with (--wing), then every sim/wings/*.json: design
 // variants of the same airframe (see sim/wing_variants.py).  A variant's
-// optional "label" names it on the HUD.
+// optional "label" names it on the HUD.  --wing-filter keeps only the wings
+// whose file name contains it, for flying a set against each other.
 
 struct WingChoice { std::string label, path; };
 
@@ -121,12 +122,15 @@ static std::string wingLabel(const std::string& path, const char* fallback) {
   return j.has("label") ? j.get("label").asString() : std::string(fallback);
 }
 
-static std::vector<WingChoice> findWings(const std::string& first, const std::string& dir) {
+static std::vector<WingChoice> findWings(const std::string& first, const std::string& dir,
+                                         const std::string& filter) {
   std::vector<WingChoice> w{{wingLabel(first, "as built"), first}};
   std::vector<std::string> more;
   std::error_code ec;
   for (const auto& e : std::filesystem::directory_iterator(dir, ec))
-    if (e.path().extension() == ".json") more.push_back(e.path().string());
+    if (e.path().extension() == ".json"
+        && e.path().stem().string().find(filter) != std::string::npos)
+      more.push_back(e.path().string());
   std::sort(more.begin(), more.end());
   for (const auto& m : more)
     if (!std::filesystem::equivalent(m, first, ec))
@@ -140,6 +144,7 @@ int main(int argc, char** argv) {
   std::string wingPath = "../as_built.json";
   std::string eeprom = "../wing.bin";   // sim/wing.bin, built by sim/load_cli.py
   std::string calPath = "calib.json";
+  std::string wingFilter;
   std::string assetDir = "../assets";
   // equirectangular photo sphere from the pilot spot; see skybox.h
   std::string skyPath = "../assets/sky/placeholder_equirect.png";
@@ -156,6 +161,7 @@ int main(int argc, char** argv) {
       return std::string(argv[++i]);
     };
     if (a == "--wing") wingPath = val("wing");
+    else if (a == "--wing-filter") wingFilter = val("wing-filter");
     else if (a == "--eeprom") eeprom = val("eeprom");
     else if (a == "--cal") calPath = val("cal");
     else if (a == "--preset")   // 1-based, same as the 1/2/3 keys
@@ -210,7 +216,7 @@ int main(int argc, char** argv) {
     memcpy(si.eepromName, eeprom.c_str(), std::min(eeprom.size(), (size_t)511));
   }
   WingGeom wg = loadWingGeom(wingPath);
-  const std::vector<WingChoice> wings = findWings(wingPath, "../wings");
+  const std::vector<WingChoice> wings = findWings(wingPath, "../wings", wingFilter);
   size_t wingIdx = 0;
   // before simitl_init: the FC reads the blackbox path when it arms
   FlightLog flog;

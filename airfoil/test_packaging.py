@@ -37,15 +37,14 @@ def bay(p):
                          am.lid_ceiling(g["fc_station"], pf))
 
 
-def test_the_as_built_stack_is_just_short_of_a_full_roof(built):
-    """As built the board sits on the cell, and the lid it hangs from broke
-    the top skin at its corners -- the roof over the lid's diamond is less
-    than the two walls and the pocket's clearance.  The model has to agree,
-    by about that much."""
+def test_the_flipped_board_clears_the_as_built_roof(built):
+    """As built the board sat plug-up on the cell, and the lid it hung from
+    broke the top skin at its corners.  Flipped, with the plug beside the
+    cell, the stack is 1.7 mm shorter and the same section has room."""
     fc_built = 0.04180 / float(am.unpack(built)["root_chord"])
     b = bay(with_vars(built, fc_station=fc_built))
     assert float(b["stacked"]) == 1.0
-    assert -(am.SKIN_MIN + am.POCKET_CLEAR) < float(b["fc_slack"]) < 0.0
+    assert 0.0 < float(b["fc_slack"]) < 0.001
     # the cell alone has room to spare: it was the stack, not the cell, that
     # the old 11 mm "battery" stood in for
     assert float(b["battery_slack"]) > 0.001
@@ -141,15 +140,16 @@ def test_the_board_arms_have_to_be_in_the_wing(built):
     assert float(am.constraints(with_vars(built, fc_station=0.02))["fc_width"]) > 0.0
 
 
-def test_the_bell_sets_the_boom_on_a_straight_wing():
-    """On an unswept leading edge the prop disk only needs its tip clearance,
-    but the 13.6 mm bell behind it has to clear the leading edge too: that
-    is what sets the boom."""
+def test_the_radial_screws_set_the_boom_on_a_straight_wing():
+    """On an unswept leading edge the prop disk only needs its tip clearance
+    and the bell a little more, but the mount's radial screws have to stay on
+    the nacelle, ahead of the leading edge: that is what sets the boom."""
     straight = {"span": 0.40, "root_chord": 0.12, "break_frac": 0.5, "break_chord": 0.12,
                 "break_le": 0.0, "tip_chord": 0.12, "tip_le": 0.0, "motor_frac": 0.4}
     g = am.unpack(jnp.asarray(am.design_vector(straight)))
-    need = am.MOTOR_BODY_LENGTH - am.MOTOR_BELL_REAR + am.MOTOR_BELL_CLEARANCE
+    need = am.MOTOR_BODY_LENGTH + am.MOTOR_RADIAL_SCREW_AFT + am.MOTOR_RADIAL_SCREW_CLEARANCE
     assert float(g["motor_standoff"]) == pytest.approx(need, abs=1e-6)
+    assert need > am.MOTOR_BODY_LENGTH - am.MOTOR_BELL_REAR + am.MOTOR_BELL_CLEARANCE
     assert need > am.PROP_TIP_CLEARANCE
 
 
@@ -213,8 +213,7 @@ def test_a_cell_wider_than_the_root_strip_rests_on_its_edges(built):
 def test_the_lid_has_to_be_under_the_skin_all_over_its_diamond(built):
     """The lid the board hangs from is a 41 mm diamond, out into thinner
     section than the board's core on the centreline: the roof over its
-    corners, not over the core, is what binds -- and on the build it is
-    what broke the top skin."""
+    corners, not over the core, is what binds."""
     g = am.unpack(built)
     pf = am.planform_of(g)
     fc_built = 0.04180 / float(g["root_chord"])
@@ -229,4 +228,18 @@ def test_the_lid_has_to_be_under_the_skin_all_over_its_diamond(built):
     without = am.bay_layout(root.chord, root.thick, g["battery_station"], fc_built,
                             root.a1, root.a2)
     assert float(with_lid["fc_slack"]) < float(without["fc_slack"])
-    assert float(with_lid["fc_slack"]) < 0.0          # as built: through the skin
+
+
+def test_the_motor_mount_stands_ahead_of_the_leading_edge():
+    """The radial screws' heads stay on the nacelle, clear of the wing's nose
+    across the nacelle's width, whatever the wing does at the motor."""
+    import json
+    with open(os.path.join(os.path.dirname(__file__), "pod_thin.json")) as f:
+        d = json.load(f)
+    g = am.unpack(jnp.asarray(am.design_vector(dict(zip(d["design_vars"], d["points"][0]["x"])))))
+    pf = am.planform_of(g)
+    semi, y = 0.5 * float(g["span"]), float(g["motor_y"])
+    reach = 0.5 * am.BOOM_DIAMETER
+    le = [float(am.pf_le_point(pf, (y + dy) / semi)[0]) for dy in (-reach, 0.0, reach)]
+    face = float(am.pf_le_point(pf, y / semi)[0]) + float(am.motor_mount_station(g["motor_standoff"]))
+    assert min(le) - (face + am.MOTOR_RADIAL_SCREW_AFT) >= am.MOTOR_RADIAL_SCREW_CLEARANCE - 1e-6

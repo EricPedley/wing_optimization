@@ -111,3 +111,21 @@ def test_departure_entries_are_scored_uncapped():
     w = lateral.strip_wing(am, g, r); s = wing_jax.strips(w)
     lo, hi = (float(aero3d.departure_term(am, w, s, deps, d)) for d in (15.0, 30.0))
     assert hi < lo
+
+
+def test_yaw_authority_does_not_depend_on_the_throttle():
+    """Airmode gives up thrust tracking for attitude, so the differential is
+    the motors' whole range at any throttle.  With the headroom to the nearer
+    limit, a state at full thrust had no yaw authority, and its ratio was
+    small only where the yaw moment happened to vanish: a notch the optimizer
+    found."""
+    import json
+    from sim import wing_model
+    with open(os.path.join(os.path.dirname(__file__), "..", "sim", "as_built.json")) as f:
+        w = wing_jax.wing_from_params(wing_model.Params(json.load(f)))
+    s = wing_jax.strips(w)
+    t_max = am.THRUST_PER_MOTOR * aero3d.G
+    env = {"airspeed": np.full(3, 12.0), "alpha": np.full(3, 8.0), "beta": np.full(3, 10.0),
+           "thrust": np.array([0.0, 0.5 * t_max, 1.5 * t_max]), "weight": np.full(3, 1.0 / 3.0)}
+    ratios = np.asarray(aero3d.evaluate(am, w, s, env)["ratios"])
+    assert np.all(np.isfinite(ratios)) and np.all(ratios[:, 2] < 5.0)

@@ -23,7 +23,10 @@ def test_battery_and_board_constants_match_the_parts():
     assert sorted(size_mm("battery")) == pytest.approx(
         sorted(np.array([am.BATTERY_LENGTH, am.BATTERY_WIDTH, am.BATTERY_THICKNESS]) * 1e3), abs=0.05)
     fc = size_mm("fc")
-    assert fc[2] == pytest.approx(am.FC_HEIGHT * 1e3, abs=0.05)
+    # the mesh's full height, plug to block; flipped, the stack over the cell
+    # is the grommet's foot to the lid, the plug hanging beside the cell
+    assert fc[2] == pytest.approx(7.0, abs=0.05)
+    assert am.FC_HEIGHT == am.FC_LID_TOP
     assert fc[:2] == pytest.approx([am.FC_ARM_SPAN * 1e3] * 2, abs=0.05)
 
 
@@ -132,3 +135,26 @@ def test_generated_cad_builds_with_the_hardware_in_it(tmp_path):
     wing_cad.export(parts, str(tmp_path), hw, fit, L)
     for f in ("fuselage.stl", "wing_left.stl", "reference/fc.stl", "reference/motor_right.stl"):
         assert (tmp_path / f).exists()
+
+
+def test_radial_screw_reach_matches_the_cad():
+    """The standoff the model keeps for the mount's radial screws is where the
+    CAD cuts them: the flange, the hole behind it, the counterbore's radius."""
+    from sim import wing_cad as wc
+    with open(os.path.join(comp.DIR, "profiles.json")) as f:
+        flange = json.load(f)["spigot"]["flange"]
+    assert am.MOTOR_RADIAL_SCREW_AFT * 1e3 == pytest.approx(
+        flange + wc.RADIAL_HOLE[1] + wc.RADIAL_CBORE[0], abs=0.02)
+
+
+def test_the_battery_bay_is_the_as_built_length():
+    """71 mm for the 65 mm cell: the as-built bay's room for the connector."""
+    from sim import wing_cad as wc
+    assert am.BATTERY_LENGTH * 1e3 + wc.BAY_FWD + wc.BAY_AFT == pytest.approx(70.99, abs=0.01)
+
+
+def test_the_servo_horn_constants_match_its_mesh():
+    v = comp.read_stl(os.path.join(comp.DIR, "servo_horn.stl")).reshape(-1, 3) * 1e3
+    assert v[:, 2].min() == pytest.approx(comp.HORN_ARM_TIP, abs=0.05)
+    assert v[:, 1].max() == pytest.approx(comp.HORN_PLATE[1], abs=0.05)
+    assert 0.5 * (v[:, 0].min() + v[:, 0].max()) == pytest.approx(comp.HORN_AXIS[0], abs=0.05)

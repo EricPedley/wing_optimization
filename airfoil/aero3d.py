@@ -13,7 +13,9 @@ aerodynamics the simulator flies (sim/wing_jax.py), this compares:
                   roll   differential elevon, +-ELEVON_THROW_DEG
                   pitch  symmetric elevon, +-ELEVON_THROW_DEG
                   (the authority peak, which the linkage is required to reach)
-                  yaw    differential thrust within the motors' headroom
+                  yaw    differential thrust, one motor at full and the other
+                         off: airmode gives up thrust tracking for it
+                         (airfoil_model.available_differential_thrust)
 
 and scores each state by the worst axis's ratio, softly capped (a state where
 authority vanishes counts as 2, not infinity), weighted by the time the flight
@@ -106,29 +108,32 @@ def evaluate(am, w, s, env=None, inertia=None, deflection=None):
     D = am.ELEVON_THROW_DEG if deflection is None else deflection
     t_max = am.THRUST_PER_MOTOR * G
     T = jnp.minimum(env["thrust"], t_max)
-    dT = jnp.clip(jnp.minimum(T, t_max - T), 0.0, None)
     # seven conditions per state: neutral, roll +/-, pitch +/-, yaw +/-
     el = jnp.array([[0, 0], [-D, D], [D, -D], [D, D], [-D, -D], [0, 0], [0, 0]], dtype=jnp.float64)
     dt_sign = jnp.array([0, 0, 0, 0, 0, 1, -1], dtype=jnp.float64)
 
-    def state(V, a, b, t, dt):
+    def split(k):
+        """{right, left} thrust of a full yaw demand of sign k."""
+        return 0.5 * t_max * jnp.stack([1.0 + k, 1.0 - k])
+
+    def state(V, a, b, t):
         vel = wing_jax.wind(V, a, b)
         z3 = jnp.zeros(3)
         if SHARE_LU:
             M5 = wing_jax.forces_moments(w, s, vel, z3, el[:5], jnp.stack([t, t]))[1]
             My = jax.vmap(lambda k: wing_jax.forces_moments(
-                w, s, vel, z3, el[5:6], jnp.stack([t + k * dt, t - k * dt]))[1][0])(dt_sign[5:])
+                w, s, vel, z3, el[5:6], split(k))[1][0])(dt_sign[5:])
             M = jnp.concatenate([M5, My])                     # (7, 3)
         else:
             def cond(e, k):
-                thr = jnp.stack([t + k * dt, t - k * dt])     # {right, left}
+                thr = jnp.where(k == 0.0, jnp.stack([t, t]), split(k))
                 return wing_jax.forces_moments(w, s, vel, z3, e, thr)[1]
             M = jax.vmap(cond)(el, dt_sign)                   # (7, 3)
         auth = jnp.stack([jnp.abs(M[1, 0] - M[2, 0]), jnp.abs(M[3, 1] - M[4, 1]),
                           jnp.abs(M[5, 2] - M[6, 2])]) / 2.0
         return jnp.abs(M[0]), auth
 
-    dist, auth = jax.vmap(state)(env["airspeed"], env["alpha"], env["beta"], T, dT)   # (N, 3)
+    dist, auth = jax.vmap(state)(env["airspeed"], env["alpha"], env["beta"], T)       # (N, 3)
     ratios = dist / jnp.maximum(auth, 1e-6)
     worst = jnp.sum(ratios ** AXIS_SOFTMAX, axis=1) ** (1.0 / AXIS_SOFTMAX)
     capped = RATIO_CAP * jnp.tanh(worst / RATIO_CAP)

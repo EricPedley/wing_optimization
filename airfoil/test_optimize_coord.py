@@ -21,6 +21,13 @@ def test_descend_slides_along_a_wall():
     assert c < 1e-3
 
 
+def test_descend_keeps_a_held_variable():
+    lo, hi = np.zeros(2), np.ones(2)
+    cost = lambda X: np.sum((np.asarray(X) - 0.3) ** 2, axis=1)
+    x, _ = oc.descend(cost, [0.8, 0.8], lo, hi, log=lambda s: None, hold=[1])
+    assert abs(x[0] - 0.3) < 0.01 and x[1] == 0.8
+
+
 def test_descend_ignores_nonfinite_points():
     lo, hi = np.zeros(1), np.ones(1)
 

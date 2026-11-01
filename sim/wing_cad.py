@@ -17,9 +17,12 @@ edge -- the frame the Onshape model uses):
   motor_mount_left/right.stl, fc_plate.stl, battery_clip.stl
                  the as-built printed hardware (sim.components), moved to
                  this design's stations
+  servo_cover_left/right.stl
+                 the panels over the servos
   reference/     what goes in it, where the layout puts it: battery, fc,
-                 servo_*, and the motors (built from their drawing) with
-                 their prop disks; reference.step has the lot
+                 servo_*, servo_horn_*, the control rods, and the motors
+                 (built from their drawing) with their prop disks;
+                 reference.step has the lot
   fit.json       how much room each component has (skin over it and under
                  it), and what the motors and props clear the wing by
 
@@ -43,29 +46,41 @@ Features, after the Onshape "Flying Wing" part studio:
                    two conical pivots on the axis -- the inboard one on the
                    body into the elevon, the outboard one on the elevon into
                    the wing panel
-  horn             a 2 mm tab under the elevon where the pushrod meets it,
-                   its hole along the hinge at the linkage's horn point
-  battery bay      a slot from the belly for the cell, open underneath, with
-                   slots in its sides for the clip strap's flanges, and a
-                   pocket above the cell's lead end with a channel along its
-                   side to the FC pocket
+  horn             a 2 mm tab under the elevon where the rod meets it, its hole
+                   along the hinge at the linkage's horn point and its root
+                   raked aft of the hole; the wing is notched round the tab's
+                   swept path across the whole throw
+  rod              Z-bent through both horns, so its run lies outboard of them;
+                   the belly is grooved along its swept path and the elevon's
+                   nose relieved along that path in the elevon's own frame.
+                   sim.wing_motion steps all of it through the stroke
+  battery bay      a slot from the belly for the cell, the as-built length,
+                   open underneath, with slots in its sides for the clip
+                   strap's flanges, and a pocket across the cell's lead end
+                   with a channel down each side of it to the FC pocket
   FC pocket        the board's 45-degree square, open to the belly and closed
                    above, with the recess for the lid it hangs from in its
-                   ceiling; on the cell it opens into the battery bay
+                   ceiling; on the cell it opens into the battery bay.  The
+                   board is flipped and turned so its USB plug hangs down
+                   beside the cell, and the plate turns with it, its opening
+                   taking the block on the board's other face
   motor nacelles   11 mm, from the mount's flange to the leading edge, then
                    faired into the wing over 30 mm; the keyed socket for the
                    mount's spigot, pockets for the motor screws' heads behind
                    the flange, and the three radial screw holes into the
                    spigot, counterbored so their heads sit flush
   servo pockets    from the belly, turned with the stroke square to the
-                   hinge: body, gearbox end, flange slot, and room beyond the
-                   output face for the slider's arm and the rod's Z-bend
-                   across its travel; the rod leaves through the open belly
-                   and runs in the open to the horn
-  wire channels    a slot in the belly from the FC pocket straight toward each
-                   motor's base, out through the leading edge (the leads run
-                   in the open from there, not through the nacelle), and a
-                   slot in the belly from the FC pocket to each servo
+                   hinge: a press fit for the body, gearbox end and flange,
+                   and room beyond the output face for the horn on its slider
+                   across its travel.  The servo sits a panel's thickness up
+                   from the belly, and servo_cover_*.stl screws into a recess
+                   over it, its slot passing the horn's arm
+  wire channels    narrow slots in the belly the wires stack in on edge,
+                   shallow along the belly and chamfered up into the bays at
+                   their inboard ends: from the FC pocket along behind the
+                   leading edge and out through it just inboard of the
+                   nacelle, and from the battery bay's lead channel, aft of
+                   the clip, to each servo
 Not reproduced: chamfers and fillets.
 """
 
@@ -74,6 +89,7 @@ import os
 import sys
 
 import numpy as np
+from scipy.spatial import ConvexHull
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -88,27 +104,81 @@ TE_THICKNESS = 0.15       # printable trailing edge
 CLEAR = 0.3               # pocket clearance round each component
 BOOM_D = 11.0             # airfoil_model.BOOM_DIAMETER
 SPIGOT_CLEAR = 0.15       # round the motor mount's keyed spigot
+SOCKET_DEPTH_CLEAR = 0.3  # the socket's depth past the spigot's end
+SEAT_FWD = 6.0            # the flange's seat: cut this far ahead of it, clear of the bell
 SCREW_HEAD = (1.45, 1.2)  # motor screw head pockets behind the flange: radius, depth
 RADIAL_HOLE = (0.9, 2.9, (0.0, 120.0, 240.0))   # radius, behind the flange,
                           # angles from inboard toward up (right motor)
 RADIAL_CBORE = (1.3, 1.0) # counterbore for the radial screws' heads: radius, depth
 FAIRING = 30.0            # nacelle fairing: how far aft of the leading edge it
                           # tapers into the wing
-MOTOR_SLOT = (5.0, 5.0)   # motor lead slot in the belly: width, depth (as built ~6 x 5)
-SERVO_SLOT = (3.0, 4.0)   # servo lead slot in the belly: width, depth
+# Lead channels are narrow slots the wires stack in on edge: width, depth
+MOTOR_SLOT = (1.8, 3.6)   # three motor wires, one above the other
+SERVO_SLOT = (1.8, 4.0)   # the servo's flat lead, on edge
+SLOT_SKIN = 1.2           # skin left over a lead slot
+SLOT_LE_WALL = 2.0        # and between the motor slot and the leading edge, which it
+                          # runs nearly along
+SLOT_NACELLE_WALL = 1.5   # wall left between the slot's exit and the nacelle
+SLOT_RAMP = 12.0          # the chamfer up from the shallow slot into the FC bay
+SLOT_STEP = 2.0           # how often the slot's roof is sampled along it
 LEAD_CHANNEL_W = 4.0      # battery lead channel along the bay's side
-GROOVE_SEG = 8.0          # channel segment length: the floor follows the belly
-FLANGE_SLOT = 1.0         # servo flange slot, for the 0.5 mm flange
-HORN = {"plate": 2.0, "tip_r": 2.3, "hole_r": 0.7,
-        "fwd": 3.3, "aft": 4.1, "embed": 1.5}   # the tab, about its hole
+# The as-built bay is 71 mm for the 65 mm cell: room for its connector
+BAY_FWD = 4.58            # past the cell's forward end
+BAY_AFT = 1.41            # past its aft end
+PRESS = 0.05              # the servo's press fit in its pocket
+FLANGE_SLOT = 0.6         # servo flange slot, for the 0.5 mm flange
+# The panel over a servo: its outline in the servo's frame, and the screws,
+# the motor mounts' radial ones, in holes in its corners
+COVER_XY = ((-13.5, 13.5), (-23.5, 8.5))
+COVER_CLEAR = 0.08        # round the panel in its recess
+COVER_SCREWS = ((-10.5, -20.0), (-10.5, 6.2), (10.5, -20.0), (10.5, 6.2))
+COVER_CBORE_LEFT = 0.5    # panel left under a screw head's counterbore
+PILOT = (0.55, 3.5)       # the screw's hole in the wing: radius, depth
+COVER_SOCKET_WALL = 0.8   # wall between the panel's recess and the hinge socket
+HORN_SLOT_CLEAR = 0.4     # round the horn's arm in the panel's slot
+ROD_R = 0.4               # the control rod
+ROD_FACE_CLEAR = 0.1      # between its run and the face of a horn it passes
+ELEVON_RELIEF_CLEAR = 0.3 # round it, where it swings under the elevon's nose
+ROD_STUB = 1.5            # its Z-bend's end, past the far face of the horn
+ROD_GROOVE = (2.2, 0.3)   # the belly's relief along its swept path: width, room over it
+# The elevon horn, after the as-built one: its root rakes aft of the hole, so
+# as the rod pulls it forward the root swings up clear of the wing's lower lip
+HORN = {"plate": 2.0, "tip_r": 2.0, "hole_r": 0.7,
+        "root_fwd": 1.0,  # the root's forward end, aft of the hinge axis
+        "root_aft": 7.8,  # its aft end, aft of the hole
+        "embed": 1.5}
+NOTCH_CLEAR = 0.6         # the notch in the wing round the horn's swept path
+NOTCH_STEP = 8.0          # deg between the swept path's copies
 # Room beyond the servo's output face for the arm on its slider and the rod's
 # Z-bend, in the servo's frame (mm): across the slider's whole travel and
 # toward the elevon, where the rod leaves through the open belly.  As built
 # it was 28 x 7 mm, more than needed.
-SERVO_OUTPUT_SPACE = ((-12.0, 12.0), (0.0, 5.0))
+SERVO_OUTPUT_SPACE = ((-12.0, 12.0), (0.0, 4.3))
 TONGUE = (13.4, 6.5, 4.3) # wing panel tongues: along x, into the centre piece, tall
 TONGUE_AT = (0.2, 0.8)    # along the joint's chord, leading edge to hinge socket
 TONGUE_CLEAR = 0.15
+TONGUE_SOCKET_WALL = 1.5  # material between a tongue's slot and the motor socket
+TONGUE_POCKET_WALL = 1.0  # and between a tongue's slot and the servo pocket
+TONGUE_MIN = 2.5          # the least a tongue reaches into the centre piece
+
+
+def _seat_servo(d, L):
+    """Lift the servo so its whole floor is inside the wing: it stands on the
+    layout's height at its middle, and the belly falls away under it where
+    the section tapers."""
+    from sim import components as comp
+    s = L["servo"]
+    (x0, x1), (y0, y1) = comp.SERVO_BOXES["body"]
+    centre = np.array([0.5 * (x0 + x1), -10.9])                 # as placements()
+    R = _rz(s["yawDeg"])[:2, :2]
+    g = np.linspace(0.0, 1.0, 7)
+    local = np.array([(x0 + u * (x1 - x0), y0 + v * (y1 - y0)) for u in g for v in g]) - centre
+    xy = (R @ local.T).T + (s["x"], s["y"])
+    rise = (xy[:, 0] - s["x"]) * np.tan(np.radians(s["pitchDeg"]))
+    lo, _ = surface_z(d, xy[:, 0], xy[:, 1])
+    import airfoil.airfoil_model as am
+    cover = am.SERVO_COVER * 1e3
+    s["zFloor"] += max(float(np.max(lo + cover - s["zFloor"] - rise)), 0.0)
 
 
 def _bd():
@@ -273,23 +343,53 @@ def horn(d, side, s_h, hole_aft, hole_down):
     bd = _bd()
     p, a, aft, *_ = hinge_frame(d, side)
     o = p + a * s_h
-    lo, _ = surface_z(d, [(o + aft * hole_aft)[0]], [(o + aft * hole_aft)[1]])
-    v_lo = float(lo[0]) - o[2]                          # lower surface, from the axis
-    top = v_lo + HORN["embed"]
-    t = np.linspace(0, 2 * np.pi, 33)[:-1]
-    prof = [(hole_aft - HORN["fwd"], top), (hole_aft + HORN["aft"], top)]
-    prof += [(hole_aft + HORN["tip_r"] * np.cos(q), -hole_down + HORN["tip_r"] * np.sin(q)) for q in t]
-    prof = _hull(prof)
-    # the profile lives in the plane square to the hinge: (aft, up) there
     half = 0.5 * HORN["plate"]
-    plane = bd.Plane(origin=tuple(o - a * half), x_dir=tuple(aft), z_dir=tuple(a))
-    ydir = np.cross(a, aft)                             # the plane's own y
-    sy = 1.0 if ydir[2] > 0 else -1.0
-    loc = lambda pts: [(u, sy * v) for u, v in pts]
-    solid = _prism(bd, plane, loc(prof), 2 * half)
+    solid = _plane_prism(bd, o - a * half, a, aft, _horn_profile(d, o, aft, hole_aft, hole_down),
+                         2 * half)
     hole = o + aft * hole_aft - np.array([0.0, 0.0, hole_down])
     solid = solid - _between(bd, hole - a * (half + 1), hole + a * (half + 1), HORN["hole_r"])
     return solid, hole
+
+
+def _horn_profile(d, o, aft, hole_aft, hole_down):
+    """The horn's outline square to the hinge, (aft, up) of the axis at o: the
+    tip round the hole, and the root in the elevon, raked aft of the hole."""
+    root = hole_aft + HORN["root_aft"]
+    lo, _ = surface_z(d, [(o + aft * HORN["root_fwd"])[0], (o + aft * root)[0]],
+                      [(o + aft * HORN["root_fwd"])[1], (o + aft * root)[1]])
+    top = float(np.max(lo)) - o[2] + HORN["embed"]
+    t = np.linspace(0, 2 * np.pi, 33)[:-1]
+    prof = [(HORN["root_fwd"], top), (root, top)]
+    prof += [(hole_aft + HORN["tip_r"] * np.cos(q), -hole_down + HORN["tip_r"] * np.sin(q)) for q in t]
+    return _hull(prof)
+
+
+def _plane_prism(bd, origin, a, aft, prof, width, grow=0.0):
+    """A prism ``width`` along a from the plane through origin square to it,
+    on an outline given as (aft, up)."""
+    plane = bd.Plane(origin=tuple(origin), x_dir=tuple(aft), z_dir=tuple(a))
+    sy = 1.0 if np.cross(a, aft)[2] > 0 else -1.0       # the plane's own y
+    return _prism(bd, plane, [(u, sy * v) for u, v in prof], width, grow=grow)
+
+
+def horn_notch(d, side, s_h, hole_aft, hole_down, throw, stub=0.0):
+    """What the wing gives up to the horn: the tab's outline at each angle of
+    the throw, with clearance.  Below the axis it sweeps up into the lower
+    lip of the socket as the elevon drops."""
+    bd = _bd()
+    p, a, aft, *_ = hinge_frame(d, side)
+    o = p + a * s_h
+    prof = np.array(_horn_profile(d, o, aft, hole_aft, hole_down))
+    half = 0.5 * HORN["plate"] + NOTCH_CLEAR
+    # stub: the rod's end past the tab, signed along the hinge
+    w0, w1 = -half + min(stub, 0.0), half + max(stub, 0.0)
+    out = []
+    n = int(np.ceil(throw / NOTCH_STEP))
+    for deg in np.linspace(-throw, throw, 2 * n + 1):
+        c, s_ = np.cos(np.radians(deg)), np.sin(np.radians(deg))
+        q = np.c_[prof[:, 0] * c + prof[:, 1] * s_, -prof[:, 0] * s_ + prof[:, 1] * c]
+        out.append(_plane_prism(bd, o + a * w0, a, aft, q, w1 - w0, grow=NOTCH_CLEAR))
+    return out
 
 
 # --- where things are -------------------------------------------------------------
@@ -356,6 +456,8 @@ def layout(d):
             aft = -aft
         L["servo"]["yawDeg"] = float(np.degrees(np.arctan2(aft[1], aft[0])))
     L["source"] = lay.get("source", "")
+    if d.get("layout"):
+        _seat_servo(d, L)
     return L
 
 
@@ -411,9 +513,6 @@ def placements(d, L):
     prof = comp.profiles()
     strap_top = max(z for y, z in prof["clip"]["yz"] if abs(y) < 10.0)   # its flat, under the cell
     T["battery_clip"] = moved("battery_clip", dbx, 0.0, b["zFloor"] - CLEAR - strap_top)
-    dfc = (fc["x"] - ab["fc"]["x"], 0.0, fc["zFloor"] - ab["fc"]["zFloor"])
-    T["fc"] = moved("fc", *dfc)
-    T["fc_plate"] = moved("fc_plate", *dfc)
     dm = (m["mountX"] - ab["motor"]["mountX"], m["y"] - ab["motor"]["y"], m["z"] - ab["motor"]["z"])
     T["motor"] = moved("motor", *dm)
     T["motor_mount"] = moved("motor_mount", *dm)
@@ -431,6 +530,18 @@ def placements(d, L):
     for k in T:
         if k != "servo":
             T[k][:3, :3] = T[k][:3, :3] * 1e3
+    # the board, flipped and turned so the plug hangs down on the left, and
+    # the plate turned with it: both about the board's centre
+    lo_, hi_ = comp.bounds("fc", True)
+    c0 = np.array([*(0.5 * (lo_[:2] + hi_[:2]) * 1e3), ab["fc"]["zFloor"] + comp.FC_BOARD_MID])
+    p1 = np.array([fc["x"], 0.0, fc["zFloor"] + comp.FC_GROMMET_BELOW])
+    turn = np.array([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])      # -90 about z
+    flip = np.diag([1.0, -1.0, -1.0])
+    for name, R_ in (("fc", turn @ flip), ("fc_plate", turn)):
+        t = P[name]["T"].copy()
+        t[:3, :3] = R_ @ t[:3, :3] * 1e3
+        t[:3, 3] = R_ @ (t[:3, 3] * 1e3 - c0) + p1
+        T[name] = t
     # each lies along its own section's chord line
     pv = _pivots(L)
     T["servo_level"] = T["servo"].copy()
@@ -472,24 +583,35 @@ def _prism(bd, plane, pts, amount, grow=0.0):
     return plane * bd.extrude(face, amount=amount)
 
 
-def _segments(p0, p1):
-    p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
-    n = max(1, int(np.ceil(np.linalg.norm(p1 - p0) / GROOVE_SEG)))
-    return [(p0 + (p1 - p0) * i / n, p0 + (p1 - p0) * (i + 1) / n) for i in range(n)]
-
-
-def _slot(bd, d, p0, p1, zb, width, depth):
-    """A channel in the belly from (x, y) p0 to p1, ``width`` wide, in
-    segments whose roof stands ``depth`` above the lower surface under it."""
-    ang = float(np.degrees(np.arctan2(p1[1] - p0[1], p1[0] - p0[0])))
-    out = []
-    for a, b in _segments(p0, p1):
-        mid = 0.5 * (a + b)
-        lo, _ = surface_z(d, [a[0], b[0], mid[0]], [a[1], b[1], mid[1]])
-        top = float(lo.max()) + depth
-        seg = bd.Box(float(np.linalg.norm(b - a)) + width, width, top - zb,
-                     align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN))
-        out.append(bd.Pos(mid[0], mid[1], zb) * bd.Rot(0, 0, ang) * seg)
+def _wire(bd, d, pts, zb, width, depth, start_top, exits=False):
+    """A lead channel along the plan polyline pts, inboard end first, ``width``
+    wide and open to the belly.  Its roof stands ``depth`` above the lower
+    surface under it, at least SLOT_SKIN under the upper one, so it stays
+    shallow in the belly; over the first SLOT_RAMP it chamfers down from
+    ``start_top``, the height it leaves the bay at.  ``exits``: the last leg
+    runs out through the leading edge, where the surfaces meet."""
+    pts = [np.asarray(q, float) for q in pts]
+    out, gone = [], 0.0
+    for k, (a, b) in enumerate(zip(pts[:-1], pts[1:])):
+        run = float(np.linalg.norm(b - a))
+        u3 = np.array([*((b - a) / run), 0.0])
+        n3 = np.array([-u3[1], u3[0], 0.0])
+        ss = np.linspace(-0.5 * width, run + 0.5 * width,
+                         max(2, int(np.ceil((run + width) / SLOT_STEP)) + 1))
+        xy = a + np.outer(ss, u3[:2])
+        lo, up = surface_z(d, xy[:, 0], xy[:, 1])
+        top = lo + depth
+        if not (exits and k == len(pts) - 2):
+            top = np.minimum(top, up - SLOT_SKIN)
+        ramp = np.clip((gone + ss) / SLOT_RAMP, 0.0, 1.0)
+        top = np.maximum(top, top * ramp + start_top * (1.0 - ramp))
+        prof = [(float(ss[0]), zb), (float(ss[-1]), zb)] + [(float(q), float(z)) for q, z in zip(ss[::-1], top[::-1])]
+        origin = np.array([*a, 0.0]) - n3 * 0.5 * width
+        # the plane's y is -z here (n x u)
+        plane = bd.Plane(origin=tuple(origin), x_dir=tuple(u3), z_dir=tuple(n3))
+        sy = 1.0 if np.cross(n3, u3)[2] > 0 else -1.0
+        out.append(_prism(bd, plane, [(q, sy * z) for q, z in prof], width))
+        gone += run
     return out
 
 
@@ -514,33 +636,36 @@ def _nacelle(bd, d, x_front, x_le, y, z):
     return fairing
 
 
-def _leading_edge_crossing(d, p0, p1):
-    """Where the straight run from p0 (inside the wing) toward p1 leaves it
-    through the leading edge, (x, y) mm."""
-    p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
-    for t in np.linspace(0.0, 1.0, 400):
-        q = p0 + (p1 - p0) * t
-        if q[0] > -surface_le(d, abs(q[1])):
-            return q
-    return p1
-
-
 def linkage(d, L, T, side):
-    """The servo end and horn end of one side's pushrod: the slider, the
-    station along the hinge where its stroke line meets the hinge line (the
-    horn's), and the stroke direction."""
+    """One side's rod, as it is bent: it passes through each horn's hole with
+    a Z-bend, so its run lies beside the horns, not in their plane.  The run
+    goes along the stroke on the outboard side of both, so it stays square
+    to the hinge and does not swing sideways.  Returns (the run's servo end,
+    the station along the hinge where the run meets it, the stroke direction,
+    the elevon tab's station, the servo horn's hole).  Each end's hole is
+    offset from the run by the plate's half thickness, ROD_FACE_CLEAR and the
+    rod's radius."""
     from sim import components as comp
     sgn = 1.0 if side > 0 else -1.0
     mirror = np.diag([1.0, sgn, 1.0, 1.0])
     Ts = mirror @ T["servo"]
-    start = _servo_point(Ts, (0.5 * sum(comp.SERVO_BOXES["slider"][0]), 1.5, 0.0))
+    plate = comp.HORN_PLATE
+    hole = _servo_point(Ts, (comp.HORN_AXIS[0], 0.5 * sum(plate), comp.HORN_HOLES[1]))
+    # the output face's normal, in plan
+    out = _servo_point(Ts, (0.0, 1.0, 0.0)) - _servo_point(Ts, (0.0, 0.0, 0.0))
+    out[2] = 0.0
+    out /= np.linalg.norm(out)
+    start = hole + out * (0.5 * (plate[1] - plate[0]) + ROD_FACE_CLEAR + ROD_R)
     stroke = _servo_point(Ts, (1.0, 0.0, 0.0)) - _servo_point(Ts, (0.0, 0.0, 0.0))
     stroke[2] = 0.0
     stroke /= np.linalg.norm(stroke)
     p, a, *_ = hinge_frame(d, side)
     A = np.array([[stroke[0], -a[0]], [stroke[1], -a[1]]])
     _, s_h = np.linalg.solve(A, (p - start)[:2])
-    return start, float(s_h), stroke
+    # the tab is on the run's servo side, so the Z-bends match
+    toward = -1.0 if float(np.dot(out, a)) > 0 else 1.0
+    s_tab = float(s_h) + toward * (0.5 * HORN["plate"] + ROD_FACE_CLEAR + ROD_R)
+    return start, float(s_h), stroke, s_tab, hole
 
 
 def body_cuts_and_adds(d, L, T):
@@ -558,11 +683,13 @@ def body_cuts_and_adds(d, L, T):
     # battery bay, open to the belly
     bw = 0.5 * am.BATTERY_WIDTH * 1e3 + CLEAR
     top_b = b["zFloor"] + am.BATTERY_THICKNESS * 1e3 + CLEAR
-    bay = bd.Pos(0.5 * (b["xFwd"] + b["xAft"]), 0.0, deep) * bd.Box(
-        b["xFwd"] - b["xAft"] + 2 * CLEAR, 2 * bw, top_b - deep,
+    bay_fwd, bay_aft = b["xFwd"] + BAY_FWD, b["xAft"] - BAY_AFT
+    bay = bd.Pos(0.5 * (bay_fwd + bay_aft), 0.0, deep) * bd.Box(
+        bay_fwd - bay_aft, 2 * bw, top_b - deep,
         align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN))
     # the lead leaves the end nearer the board, up into a pocket over the
-    # cell, and along the bay's side to the board's pocket (as built: aft)
+    # cell, and along the bay's side to the board's pocket (as built: aft);
+    # a channel down each side, so the board can face either way
     lead_h = am.BATTERY_LEAD_HEIGHT * 1e3
     lead_l = am.BATTERY_LEAD_LENGTH * 1e3
     fwd = fc["x"] > b["xFwd"]
@@ -571,35 +698,39 @@ def body_cuts_and_adds(d, L, T):
     bay = bay + bd.Pos(0.5 * (x_end + x_in), 0.0, top_b) * bd.Box(
         lead_l + CLEAR, 2 * bw, lead_h, align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN))
     x0, x1 = sorted((x_in, fc["x"]))
-    bay = bay + bd.Pos(0.5 * (x0 + x1), bw - 0.5 * LEAD_CHANNEL_W, top_b) * bd.Box(
-        x1 - x0, LEAD_CHANNEL_W, lead_h, align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN))
+    for sgn_ in (1.0, -1.0):
+        bay = bay + bd.Pos(0.5 * (x0 + x1), sgn_ * (bw - 0.5 * LEAD_CHANNEL_W), top_b) * bd.Box(
+            x1 - x0, LEAD_CHANNEL_W, lead_h, align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN))
     cuts.append(_pitched(bd, bay, pv["battery"], b["pitchDeg"]))
     # slots for the clip strap's flanges: its own outline, moved with it
     tc = np.linalg.inv(_pitch(pv["battery"], b["pitchDeg"])) @ T["battery_clip"]
-    yz = [(y + tc[1, 3], z + tc[2, 3]) for y, z in prof["clip"]["yz"]]
+    # (the profile is the strap's mid-section: its flanges flare past it, so
+    # they are scaled out to the part's true width)
+    half = np.abs(comp.transform(comp.read_stl(os.path.join(comp.DIR, "battery_clip.stl")),
+                                 T["battery_clip"]).reshape(-1, 3)[:, 1]).max()
+    flare = half / max(abs(y) for y, _ in prof["clip"]["yz"])
+    yz = [((y * flare if abs(y) > 20.0 else y) + tc[1, 3], z + tc[2, 3]) for y, z in prof["clip"]["yz"]]
     cx0, cx1 = (x + tc[0, 3] for x in prof["clip"]["x"])
     cuts.append(_pitched(bd, _prism(bd, bd.Plane.YZ.offset(cx0 - 0.2), yz, cx1 - cx0 + 0.4, grow=0.2),
                          pv["battery"], b["pitchDeg"]))
 
     # FC pocket: the board's square at 45 degrees, open to the belly (the board
     # goes in from below) up to the lid it hangs from, the lid's recess over
-    # it, and above that only the window the board's tallest parts stand
-    # through -- closed under the top skin everywhere
-    half = 0.5 * am.FC_ARM_SPAN * 1e3 + CLEAR
-    tp = np.linalg.inv(_pitch(pv["fc"], fc["pitchDeg"])) @ T["fc_plate"]
+    # it -- closed under the top skin everywhere
+    # (the outlines are the parts' own: the arms end in wider tips than the
+    # square through their corners, and the lid's stand past its flat)
+    unpitch = np.linalg.inv(_pitch(pv["fc"], fc["pitchDeg"]))
+    tp = unpitch @ T["fc_plate"]
     lid_top = prof["lid"]["top_z"] + tp[2, 3]
     lid_bottom = lid_top - prof["lid"]["thickness"]
-    side = half * np.sqrt(2.0)
-    pocket = (bd.Pos(fc["x"], 0.0, deep) * bd.Rot(0, 0, 45) *
-              bd.Box(side, side, lid_bottom - deep + 0.01,
-                     align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN)))
-    lid = [(x + tp[0, 3], y + tp[1, 3]) for x, y in prof["lid"]["xy"]]
-    pocket = pocket + _prism(bd, bd.Plane.XY.offset(lid_bottom - 0.1), lid,
+    verts = lambda name, t: comp.transform(
+        comp.read_stl(os.path.join(comp.DIR, f"{name}.stl")), t).reshape(-1, 3)
+    board, plate = verts("fc", unpitch @ T["fc"]), verts("fc_plate", tp)
+    hull = lambda v: v[ConvexHull(v[:, :2]).vertices, :2]
+    pocket = _prism(bd, bd.Plane.XY.offset(deep), hull(np.vstack([board, plate[plate[:, 2] < lid_bottom]])),
+                    lid_bottom - deep + 0.01, grow=CLEAR)
+    pocket = pocket + _prism(bd, bd.Plane.XY.offset(lid_bottom - 0.1), hull(plate),
                              lid_top + CLEAR - lid_bottom + 0.1, grow=0.2)
-    tall_top = fc["zFloor"] + am.FC_HEIGHT * 1e3 + CLEAR
-    pocket = pocket + bd.Pos(fc["x"] - am.FC_TALL_AFT * 1e3, 0.0, lid_bottom) * bd.Box(
-        am.FC_TALL_LENGTH * 1e3 + 2 * CLEAR, am.FC_TALL_WIDTH * 1e3 + 2 * CLEAR,
-        tall_top - lid_bottom, align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN))
     cuts.append(_pitched(bd, pocket, pv["fc"], fc["pitchDeg"]))
 
     sp = prof["spigot"]
@@ -616,9 +747,14 @@ def body_cuts_and_adds(d, L, T):
         sh = sp["shaft"]
         # the key as built is the right motor's; the left one is its mirror
         yz = [(y + sgn * (yy - sh[0]), m["z"] + (zz - sh[1])) for yy, zz in sp["yz"]]
-        depth = sp["depth"] + 0.3
+        depth = sp["depth"] + SOCKET_DEPTH_CLEAR
         cuts.append(_prism(bd, bd.Plane.YZ.offset(boom_front - depth), yz, depth + 0.01,
                            grow=SPIGOT_CLEAR))
+        # the flange's seat: the wing's nose stands ahead of it wherever the
+        # standoff is shorter than the mount, so face it off, wider than the
+        # flange so no lip is left round the motor's back
+        cuts.append(_between(bd, (boom_front, y, m["z"]), (boom_front + SEAT_FWD, y, m["z"]),
+                             0.5 * BOOM_D + CLEAR))
         for dy, dz in sp["screws"]:
             c = (boom_front + 0.01, y + sgn * dy, m["z"] + dz)
             cuts.append(_between(bd, c, (c[0] - SCREW_HEAD[1], c[1], c[2]), SCREW_HEAD[0]))
@@ -636,31 +772,207 @@ def body_cuts_and_adds(d, L, T):
         mirror = np.diag([1.0, sgn, 1.0, 1.0])
         Ts, Tl = mirror @ T["servo"], mirror @ T["servo_level"]
         pivot = np.array(pv["servo"]) * flip
-        top_s = s["zFloor"] + 2 * comp.SERVO_HALF_DEPTH + CLEAR
+        top_s = s["zFloor"] + 2 * comp.SERVO_HALF_DEPTH + PRESS
         for name, ((lx0, lx1), (ly0, ly1)) in {**comp.SERVO_BOXES,
                                                 "output": SERVO_OUTPUT_SPACE}.items():
             if name == "flange":
                 ly0, ly1 = 0.5 * (ly0 + ly1) - 0.5 * FLANGE_SLOT, 0.5 * (ly0 + ly1) + 0.5 * FLANGE_SLOT
             if name == "slider":
                 lx0, lx1 = lx0 - 0.5 * comp.SERVO_STROKE, lx1 + 0.5 * comp.SERVO_STROKE
-            corners = np.array([[lx0 - CLEAR, ly0 - CLEAR, 0.0], [lx1 + CLEAR, ly0 - CLEAR, 0.0],
-                                [lx1 + CLEAR, ly1 + CLEAR, 0.0], [lx0 - CLEAR, ly1 + CLEAR, 0.0]])
+            c_ = PRESS if name in ("body", "gearbox", "flange") else CLEAR
+            corners = np.array([[lx0 - c_, ly0 - c_, 0.0], [lx1 + c_, ly0 - c_, 0.0],
+                                [lx1 + c_, ly1 + c_, 0.0], [lx0 - c_, ly1 + c_, 0.0]])
             w = np.array([_servo_point(Tl, c) for c in corners])
             cuts.append(_pitched(bd, _prism(bd, bd.Plane.XY.offset(deep), w[:, :2],
                                             top_s - deep), pivot, s["pitchDeg"]))
-        # (the pushrod leaves through the pocket's open belly and runs in
-        # the open to the horn, as built: no channel)
+        # the recess the cover panel sits in, and its screws' holes
+        recess, screws = cover_tools(d, L, T, side_, grow=COVER_CLEAR)
+        cuts.append(recess)
+        cuts += screws["pilots"]
 
-        # lead channels from the FC pocket: a slot in the belly straight
-        # toward the motor's base, out through the leading edge, and a tunnel
-        # at mid depth to the servo's gearbox end
-        base = (face, y)
-        out = _leading_edge_crossing(d, (fc["x"], 0.0), base)
-        out = out + (out - np.array([fc["x"], 0.0])) / np.linalg.norm(out - [fc["x"], 0.0]) * 3.0
-        cuts += _slot(bd, d, np.array([fc["x"], 0.0]), out, deep, *MOTOR_SLOT)
-        exit_ = _servo_point(Ts, (*comp.SERVO_WIRE_EXIT, 0.0))
-        cuts += _slot(bd, d, np.array([fc["x"], 0.0]), exit_[:2], deep, *SERVO_SLOT)
+        cuts += lead_channels(bd, d, L, T, sgn, deep, lid_bottom, top_b + lead_h, bw, Ts)
+        cuts.append(rod_groove(d, L, T, side_)[0])
     return cuts, adds
+
+
+def lead_channels(bd, d, L, T, sgn, deep, fc_top, lead_top, bw, Ts):
+    """One side's lead channels (sgn = 1: y < 0).  The motor's leaves the FC
+    pocket forward of the battery clip and runs behind the leading edge,
+    turning out through it just inboard of the nacelle.  The servo's starts
+    from the bay's lead channel aft of the clip, so it never meets the clip's
+    flanges, and runs straight to the gearbox end."""
+    from sim import components as comp
+    fc, m = L["fc"], L["motor"]
+    w = MOTOR_SLOT[0]
+    side_y = -sgn                                      # y sign of this side
+    wing_y = lambda ay: side_y * ay
+    x_le = lambda ay: -surface_le(d, ay)
+    # the leading edge's own kink: the break, where the fairing from the pod ends
+    t_break = d.get("break", {}).get("t", 0.0)
+    y_break = (d["rootHalfWidth"] + t_break * (0.5 * d["span"] - d["rootHalfWidth"])) * 1e3
+    y_out = abs(m["y"]) - 0.5 * BOOM_D - SLOT_NACELLE_WALL - 0.5 * w
+    behind = lambda ay: x_le(ay) - SLOT_LE_WALL - 0.5 * w
+    start = (fc["x"], wing_y(15.0))
+    knee = (behind(max(y_break + 2.0, 30.0)), wing_y(max(y_break + 2.0, 30.0)))
+    turn = (behind(y_out), wing_y(y_out))
+    leave = (x_le(y_out) + 3.0, wing_y(y_out))
+    out = _wire(bd, d, [start, knee, turn, leave], deep, *MOTOR_SLOT, fc_top, exits=True)
+    # the clip's aft edge, in the wing's frame
+    clip = comp.transform(comp.read_stl(os.path.join(comp.DIR, "battery_clip.stl")),
+                          T["battery_clip"]).reshape(-1, 3)
+    x_clip = float(clip[:, 0].min())
+    w_s = SERVO_SLOT[0]
+    a = (x_clip - 1.5 - 0.5 * w_s, wing_y(bw - 0.5 * LEAD_CHANNEL_W))
+    b = _servo_point(Ts, (*comp.SERVO_WIRE_EXIT, 0.0))[:2]
+    return out + _wire(bd, d, [a, b], deep, *SERVO_SLOT, lead_top)
+
+
+def cover_tools(d, L, T, side, grow=0.0):
+    """The cover over one side's servo: (the region it fills from the belly
+    up to the servo's bottom face, its screws' {"holes": through the panel
+    with their counterbores, "pilots": into the wing}).  The region's aft edge
+    stops short of the hinge socket."""
+    bd = _bd()
+    from sim import components as comp
+    s = L["servo"]
+    sgn = 1.0 if side > 0 else -1.0
+    Tl = np.diag([1.0, sgn, 1.0, 1.0]) @ T["servo_level"]
+    pivot = np.array(_pivots(L)["servo"]) * np.array([1.0, sgn, 1.0])
+    p, a, aft, *_ = hinge_frame(d, side)
+    centre = _servo_point(Tl, (0.0, -8.0, 0.0))
+    stroke = _servo_point(Tl, (1.0, 0.0, 0.0)) - _servo_point(Tl, (0.0, 0.0, 0.0))
+    stroke /= np.linalg.norm(stroke)
+    # distance along the stroke to the socket's forward reach
+    room = (float(np.dot(p - centre, aft)) - knuckle_radius(d) - HINGE_GAP) / float(np.dot(stroke, aft))
+    (x0, x1), (y0, y1) = COVER_XY
+    x1 = min(x1, room - COVER_SOCKET_WALL)
+    z0 = _belly_z(d) - 3.0
+    corners = [[x0 - grow, y0 - grow, 0.0], [x1 + grow, y0 - grow, 0.0],
+               [x1 + grow, y1 + grow, 0.0], [x0 - grow, y1 + grow, 0.0]]
+    w = np.array([_servo_point(Tl, c) for c in corners])
+    region = _pitched(bd, _prism(bd, bd.Plane.XY.offset(z0), w[:, :2], s["zFloor"] - z0),
+                      pivot, s["pitchDeg"])
+    holes, pilots = [], []
+    for sx, sy in COVER_SCREWS:
+        c = _servo_point(Tl, (min(sx, x1 - 2.5), sy, 0.0))
+        at = lambda z0_, z1_, r: _pitched(bd, _between(bd, (c[0], c[1], z0_), (c[0], c[1], z1_), r),
+                                          pivot, s["pitchDeg"])
+        holes.append(at(z0, s["zFloor"] + 0.1, RADIAL_HOLE[0]))
+        holes.append(at(z0, s["zFloor"] - COVER_CBORE_LEFT, RADIAL_CBORE[0]))
+        pilots.append(at(s["zFloor"] - 0.1, s["zFloor"] + PILOT[1], PILOT[0]))
+    return region, {"holes": holes, "pilots": pilots}
+
+
+def servo_cover(d, L, T, side, wing, slots):
+    """The panel: the wing's own belly under the servo, flat on the servo's
+    bottom face, with a slot for the horn's arm across its travel."""
+    bd = _bd()
+    from sim import components as comp
+    region, sc = cover_tools(d, L, T, side)
+    panel = wing & region
+    s = L["servo"]
+    sgn = 1.0 if side > 0 else -1.0
+    Tl = np.diag([1.0, sgn, 1.0, 1.0]) @ T["servo_level"]
+    pivot = np.array(_pivots(L)["servo"]) * np.array([1.0, sgn, 1.0])
+    reach = 0.5 * comp.SERVO_STROKE + comp.HORN_DISC_R + HORN_SLOT_CLEAR
+    hx, (hy0, hy1) = comp.HORN_AXIS[0], comp.HORN_PLATE
+    corners = [[hx - reach, hy0 - HORN_SLOT_CLEAR, 0.0], [hx + reach, hy0 - HORN_SLOT_CLEAR, 0.0],
+               [hx + reach, hy1 + HORN_SLOT_CLEAR, 0.0], [hx - reach, hy1 + HORN_SLOT_CLEAR, 0.0]]
+    w = np.array([_servo_point(Tl, c) for c in corners])
+    z0 = _belly_z(d) - 3.0
+    panel = panel - _pitched(bd, _prism(bd, bd.Plane.XY.offset(z0), w[:, :2], s["zFloor"] + 1.0 - z0),
+                             pivot, s["pitchDeg"])
+    for c in sc["holes"] + slots:
+        panel = panel - c
+    return panel
+
+
+def rod_positions(d, L, T, side, n=5):
+    """The rod across the servo's stroke: [(servo end, horn end, elevon deg)],
+    CAD mm, the elevon's deflection positive trailing edge down."""
+    from sim import components as comp
+    start, s_h, stroke, *_ = linkage(d, L, T, side)
+    p, a, aft, *_ = hinge_frame(d, side)
+    o = p + a * s_h
+    up = np.cross(a, aft)
+    up = up if up[2] > 0 else -up
+    u0, v0 = L["horn"]["x"], -L["horn"]["y"]
+    hole = lambda th: o + aft * (u0 * np.cos(th) + v0 * np.sin(th)) + up * (-u0 * np.sin(th) + v0 * np.cos(th))
+    length = float(np.linalg.norm(hole(0.0) - start))
+    ths = np.radians(np.linspace(-85.0, 85.0, 3401))
+    holes = np.array([hole(th) for th in ths])
+    out = []
+    for t in np.linspace(-0.5, 0.5, n) * comp.SERVO_STROKE:
+        q = start + stroke * t
+        k = int(np.argmin(np.abs(np.linalg.norm(holes - q, axis=1) - length)))
+        out.append((q, holes[k], float(np.degrees(ths[k]))))
+    return out
+
+
+def rod_groove(d, L, T, side):
+    """The relief along the rod's run, from under the servo's horn past the
+    hinge: a wedge following the top of its swept path, so it clears the wing
+    and the elevon's nose at every point of the stroke.  Returns the prism,
+    and how deep it is and what is left over it."""
+    bd = _bd()
+    start, _, stroke, *_ = linkage(d, L, T, side)
+    pos = rod_positions(d, L, T, side, n=9)
+    p, a, aft, *_ = hinge_frame(d, side)
+    u = stroke / np.linalg.norm(stroke)
+    ss = np.linspace(-6.0, max(float(np.dot(h - start, u)) for _, h, _ in pos) + 1.0, 60)
+    top = np.full(ss.shape, -1e9)
+    for q, h, _ in pos:
+        a0, a1 = float(np.dot(q - start, u)), float(np.dot(h - start, u))
+        z = np.interp(ss, [a0, a1], [q[2], h[2]])
+        top = np.where((ss >= a0 - 1.0) & (ss <= a1 + 1.0), np.maximum(top, z), top)
+    top = top + ROD_R + ROD_GROOVE[1]
+    top = np.maximum(top, np.nanmax(top) - 50.0)
+    xy = start[:2] + np.outer(ss, u[:2])
+    lo, up_ = surface_z(d, xy[:, 0], xy[:, 1])
+    top = np.maximum(top, lo - 0.5)                    # no deeper than it has to be
+    z0 = _belly_z(d) - 3.0
+    n3 = np.array([-u[1], u[0], 0.0])
+    w = ROD_GROOVE[0]
+    origin = np.array([start[0], start[1], 0.0]) - n3 * 0.5 * w
+    plane = bd.Plane(origin=tuple(origin), x_dir=tuple(u), z_dir=tuple(n3))
+    sy = 1.0 if np.cross(n3, u)[2] > 0 else -1.0
+    prof = [(float(ss[0]), z0), (float(ss[-1]), z0)] + [(float(q), float(z)) for q, z in zip(ss[::-1], top[::-1])]
+    return _prism(bd, plane, [(q, sy * z) for q, z in prof], w), {
+        "depth": round(float(np.max(top - lo)), 2), "skin": round(float(np.min(up_ - top)), 2)}
+
+
+def elevon_relief(d, L, T, side):
+    """The rod's run as the elevon sees it: at each point of the stroke, turned
+    back through the elevon's own angle about the hinge.  A cut in the wing's
+    frame would not do: the elevon has moved by the time the rod gets there."""
+    bd = _bd()
+    p, a, aft, *_ = hinge_frame(d, side)
+    up = np.cross(a, aft)
+    up = up if up[2] > 0 else -up
+
+    def back(q, deg):
+        r = q - p
+        u, v, w = float(r @ aft), float(r @ up), float(r @ a)
+        c, s_ = np.cos(np.radians(deg)), np.sin(np.radians(deg))
+        return p + aft * (u * c - v * s_) + up * (u * s_ + v * c) + a * w
+
+    out = []
+    for q, h, deg in rod_positions(d, L, T, side, n=13):
+        if deg > 0.0:                                  # dropping, it swings away
+            continue
+        out.append(_between(bd, back(q, deg), back(h, deg), ROD_R + ELEVON_RELIEF_CLEAR))
+    return out
+
+
+def linkage_report(d, L, T):
+    """The right side's linkage as it will move, mm and deg: the rod's length,
+    the throw each way across the servo's stroke, and the groove its path
+    needs in the belly and the wing left over it."""
+    pos = rod_positions(d, L, T, 1, n=3)
+    _, groove = rod_groove(d, L, T, 1)
+    q, h, _ = pos[1]
+    return {"rod_length": round(float(np.linalg.norm(h - q)), 2), "throw_down": round(pos[0][2], 1),
+            "throw_up": round(pos[2][2], 1), "groove_depth": groove["depth"], "groove_skin": groove["skin"]}
 
 
 def surface_le(d, ay_mm):
@@ -688,17 +1000,31 @@ def _tongues(bd, d, L, side, R):
     s = (y - p[1]) / a[1]
     x_socket = (p + a * s)[0] + (R + HINGE_GAP)       # the socket's forward reach
     ln, dp, ht = TONGUE
+    # the joint runs just outboard of the motor, so the forward tongue has to
+    # start behind the mount's socket
+    from sim import components as comp
+    sp = comp.profiles()["spigot"]
+    x_mount = L["motor"]["mountX"] - sp["flange"] - sp["depth"] - SOCKET_DEPTH_CLEAR
+    x_fwd = x_mount - TONGUE_SOCKET_WALL - TONGUE_CLEAR - 0.5 * ln
+    # how far inboard the servo's pocket leaves room for, where it is alongside
+    (px0, px1), (_, py1) = comp.SERVO_BOXES["body"], SERVO_OUTPUT_SPACE[1]
+    Tl = placements(d, L)["servo_level"]
+    near = np.array([_servo_point(Tl, (u, py1 + CLEAR, 0.0))
+                     for u in (SERVO_OUTPUT_SPACE[0][0], SERVO_OUTPUT_SPACE[0][1])])
+    room = yj - float(np.max(np.abs(near[:, 1]))) - TONGUE_POCKET_WALL - TONGUE_CLEAR
     tongues, slots = [], []
     for f in TONGUE_AT:
-        xc = x_le + f * (x_socket - x_le)
+        xc = min(x_le + f * (x_socket - x_le), x_fwd)
+        alongside = near[:, 0].min() - 0.5 * ln - 1.0 < xc < near[:, 0].max() + 0.5 * ln + 1.0
+        dp_ = max(min(dp, room), TONGUE_MIN) if alongside else dp
         lo, up = surface_z(d, [xc - 0.5 * ln, xc, xc + 0.5 * ln], [y] * 3)
         zc = float(np.mean(0.5 * (lo + up)))
         h = min(ht, float(np.min(up - lo)) - 2.0)
         if h < 1.0:
             continue
         # from 0.5 mm inside the panel to dp inboard of the joint
-        yc = y + sgn * 0.5 * (dp - 0.5)
-        box = lambda c: bd.Pos(xc, yc, zc) * bd.Box(ln + 2 * c, dp + 0.5 + 2 * c, h + 2 * c)
+        yc = y + sgn * 0.5 * (dp_ - 0.5)
+        box = lambda c: bd.Pos(xc, yc, zc) * bd.Box(ln + 2 * c, dp_ + 0.5 + 2 * c, h + 2 * c)
         tongues.append(box(0.0))
         slots.append(box(TONGUE_CLEAR))
     return tongues, slots
@@ -720,12 +1046,24 @@ def build(d, L=None, R=None):
     for name, side in (("elevon_right", 1), ("elevon_left", -1)):
         el, socket = elevon_tools(d, side, R)
         pv = pivots(d, side)
-        start, s_h, _ = linkage(d, L, T, side)
-        hrn, _ = horn(d, side, s_h, L["horn"]["x"], L["horn"]["y"])
-        parts[name] = (wing & el) + pv["elevon_add"] + hrn - pv["elevon_cut"]
+        *_, s_tab, _ = linkage(d, L, T, side)
+        hrn, _ = horn(d, side, s_tab, L["horn"]["x"], L["horn"]["y"])
+        # the rod's run passes the tab, and swings up under the elevon's nose
+        body_ = wing & el
+        for c_ in elevon_relief(d, L, T, side):
+            body_ = body_ - c_
+        parts[name] = body_ + pv["elevon_add"] + hrn - pv["elevon_cut"]
         body = body - socket + pv["body_add"] - pv["body_cut"]
+        s_run = linkage(d, L, T, side)[1]
+        for n_ in horn_notch(d, side, s_tab, L["horn"]["x"], L["horn"]["y"], d["elevonMaxDeg"],
+                             -np.sign(s_run - s_tab) * (ROD_STUB + ROD_R + 0.2)):
+            body = body - n_
     for c in cuts:
         body = body - c
+    # the panels over the servos, with the channels that pass under them
+    for name, side in (("servo_cover_right", 1), ("servo_cover_left", -1)):
+        parts[name] = servo_cover(d, L, T, side, wing, _covers_slots(d, L, T, side)
+                                  + [rod_groove(d, L, T, side)[0]])
     # the pieces: the centre out to the nacelles, a panel either side
     yj = joint_y(L)
     big = 1000.0
@@ -739,6 +1077,18 @@ def build(d, L=None, R=None):
             parts["fuselage"] = parts["fuselage"] - s_
         parts[name] = panel
     return parts
+
+
+def _covers_slots(d, L, T, side):
+    """The servo channel, where it runs into the panel's recess."""
+    from sim import components as comp
+    bd = _bd()
+    sgn = 1.0 if side > 0 else -1.0
+    Ts = np.diag([1.0, sgn, 1.0, 1.0]) @ T["servo"]
+    import airfoil.airfoil_model as am
+    bw = 0.5 * am.BATTERY_WIDTH * 1e3 + CLEAR
+    top = L["battery"]["zFloor"] + am.BATTERY_THICKNESS * 1e3 + CLEAR + am.BATTERY_LEAD_HEIGHT * 1e3
+    return lead_channels(bd, d, L, T, sgn, _belly_z(d) - 3.0, top, top, bw, Ts)
 
 
 def motor_solid(side=1):
@@ -799,6 +1149,11 @@ def motor_clearance(d, L, loft=None):
             "bell_to_wing": round(m["bell"].distance_to(loft), 2),
             "prop_disk_to_wing": round(m["prop"].distance_to(loft), 2),
             "prop_disk_ahead_of_le": round(disk_x + surface_le(d, abs(m0["y"])), 2),
+            # the back of the radial screws' head pockets ahead of the leading
+            # edge, at its most forward across the nacelle
+            "radial_screws_ahead_of_le": round(
+                m0["mountX"] - am.MOTOR_RADIAL_SCREW_AFT * 1e3
+                + min(surface_le(d, abs(m0["y"]) + dy) for dy in (-0.5 * BOOM_D, 0.0, 0.5 * BOOM_D)), 2),
         }
     return out
 
@@ -816,8 +1171,8 @@ def hardware_meshes(d, L=None):
     out = {}
     for name in ("battery", "battery_clip", "fc", "fc_plate"):
         out[name] = comp.transform(comp.read_stl(os.path.join(comp.DIR, f"{name}.stl")), T[name])
-    for name in ("motor_mount", "servo"):
-        right = comp.transform(comp.read_stl(os.path.join(comp.DIR, f"{name}.stl")), T[name])
+    for name, t in (("motor_mount", T["motor_mount"]), ("servo", T["servo"]), ("servo_horn", T["servo"])):
+        right = comp.transform(comp.read_stl(os.path.join(comp.DIR, f"{name}.stl")), t)
         out[f"{name}_right"], out[f"{name}_left"] = right, comp.mirror_y(right)
     return out
 
@@ -850,15 +1205,11 @@ def fit_report(d, L=None):
     bw = 0.5 * am.BATTERY_WIDTH * 1e3
     xy = np.array([(b["xAft"] + u * (b["xFwd"] - b["xAft"]), v) for u in g for v in (-bw, 0.0, bw)])
     room("battery", xy, b["zFloor"], b["zFloor"] + am.BATTERY_THICKNESS * 1e3)
-    # the board's lid, the whole diamond of it, and the window over its
-    # tallest parts
+    # the board's lid, the whole diamond of it
     rd = 0.5 * am.FC_ARM_SPAN * 1e3
     xy = np.array([(fc["x"] + u, v) for u in np.linspace(-rd, rd, 9) for v in np.linspace(-rd, rd, 9)
                    if abs(u) + abs(v) <= rd + 1e-9])
     room("fc", xy, fc["zFloor"], fc["zFloor"] + am.FC_LID_TOP * 1e3)
-    xt, lt, wt = fc["x"] - am.FC_TALL_AFT * 1e3, 0.5 * am.FC_TALL_LENGTH * 1e3, 0.5 * am.FC_TALL_WIDTH * 1e3
-    xy = np.array([(xt + u, v) for u in np.linspace(-lt, lt, 5) for v in (-wt, 0.0, wt)])
-    room("fc", xy, fc["zFloor"], fc["zFloor"] + am.FC_HEIGHT * 1e3)
     (bx0, bx1), (by0, by1) = comp.SERVO_BOXES["body"]
     xy = np.array([_servo_point(T["servo_level"], (bx0 + u * (bx1 - bx0), by0 + v * (by1 - by0), 0.0))[:2]
                    for u in g for v in g])
@@ -868,7 +1219,7 @@ def fit_report(d, L=None):
     return rep
 
 
-def export(parts, out_dir, hardware=None, fit=None, L=None):
+def export(parts, out_dir, hardware=None, fit=None, L=None, d=None):
     bd = _bd()
     from sim import components as comp
     os.makedirs(out_dir, exist_ok=True)
@@ -886,6 +1237,18 @@ def export(parts, out_dir, hardware=None, fit=None, L=None):
     if L is not None:
         os.makedirs(ref, exist_ok=True)
         solids = []
+        T = placements(d, L)
+        for name, side in (("rod_right", 1), ("rod_left", -1)):
+            start, s_h, _, s_tab, s_hole = linkage(d, L, T, side)
+            _, e_hole = horn(d, side, s_tab, L["horn"]["x"], L["horn"]["y"])
+            a = hinge_frame(d, side)[1]
+            run_end = e_hole + a * (s_h - s_tab)
+            past = 0.5 * HORN["plate"] + ROD_STUB
+            rod = (_between(bd, start, run_end, ROD_R)
+                   + _between(bd, start, s_hole - (start - s_hole) / np.linalg.norm(start - s_hole) * ROD_STUB, ROD_R)
+                   + _between(bd, run_end, e_hole - a * np.sign(s_h - s_tab) * past, ROD_R))
+            bd.export_stl(rod, os.path.join(ref, f"{name}.stl"))
+            solids.append(rod)
         for side, m in motors(L).items():
             bd.export_stl(m["motor"], os.path.join(ref, f"motor_{side}.stl"))
             bd.export_stl(m["prop"], os.path.join(ref, f"prop_disk_{side}.stl"))
@@ -908,7 +1271,8 @@ def main():
     fit = fit_report(d, L)
     fit["knuckle_radius"] = round(R, 2)
     fit["motors"] = motor_clearance(d, L)
-    export(parts, out, hardware_meshes(d, L), fit, L)
+    fit["linkage"] = linkage_report(d, L, placements(d, L))
+    export(parts, out, hardware_meshes(d, L), fit, L, d)
     for name, s in parts.items():
         print(f"{name:13s} volume {s.volume / 1e3:7.1f} cm3  valid {s.is_valid}")
     print(f"layout: {L['source']}   elevon nose radius {R:.2f} mm")
@@ -919,7 +1283,9 @@ def main():
     for side, r in fit["motors"].items():
         print(f"motor {side:5s} bell clears the wing by {r['bell_to_wing']:.2f} mm, "
               f"prop disk by {r['prop_disk_to_wing']:.2f} mm "
-              f"({r['prop_disk_ahead_of_le']:.1f} mm ahead of the leading edge at the motor)")
+              f"({r['prop_disk_ahead_of_le']:.1f} mm ahead of the leading edge at the motor), "
+              f"radial screws {r['radial_screws_ahead_of_le']:.1f} mm ahead of it")
+    print(f"linkage: {fit['linkage']}")
     print(f"wrote {out}/")
 
 

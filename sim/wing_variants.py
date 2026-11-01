@@ -217,7 +217,12 @@ def _pareto_designs():
     # are included feasible or not, with what they violate on the label.
     for name, what in (("straight_roundtip", "straight, raked tips"),
                        ("pod_straight45", "pod + straight wing, 45 deg elevons"),
-                       ("pod_growth", "pod + straight wing, departure-growth optimized")):
+                       ("pod_growth", "pod + straight wing, departure-growth optimized"),
+                       ("pod_thin2", "thin pod + straight wing, stall sweep clear"),
+                       ("pod_fwd", "pod + straight wing, forward battery"),
+                       ("pod_long_s25", "long wing, score weight 0.25"),
+                       ("pod_long_noscore", "long wing, no score"),
+                       ("pod_build", "long wing, as built")):
         path = os.path.join(ROOT, "airfoil", f"{name}.json")
         if not os.path.exists(path):
             continue

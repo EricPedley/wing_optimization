@@ -78,6 +78,11 @@ cd sim/frontend
   hinge line; for the as-built config it lands within ~1 mm of the CAD
   hinge).
 
+`uv run --with websocket-client python -m sim.stall_test <wing.json>` flies
+hard pulls through Betaflight and reports any roll or yaw departure; `--keep`
+repeats them at other values of the flap lift kept through the stall.  Wings
+are found with `airfoil/optimize_es.py` (see its docstring for the order).
+
 ## Programmatic CAD
 
 `uv run --with build123d python -m sim.wing_cad <wing.json>` builds the
