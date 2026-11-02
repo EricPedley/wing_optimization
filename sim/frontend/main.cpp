@@ -260,9 +260,9 @@ int main(int argc, char** argv) {
   LosCamera loscam;
 
   // ---- aircraft model -----------------------------------------------------------
+  const Vector3 sun = sunDirection(siteLaunchHeading("../assets/terrain/site.json"));
   Terrain terrain;
-  if (!terrainPath.empty() &&
-      !terrain.load(terrainPath, siteLaunchHeading("../assets/terrain/site.json")))
+  if (!terrainPath.empty() && !terrain.load(terrainPath, sun))
     fprintf(stderr, "terrain %s not loaded; using flat ground\n", terrainPath.c_str());
 
   Runway runway;
@@ -279,8 +279,9 @@ int main(int argc, char** argv) {
     fprintf(stderr, "sky image %s not loaded; using the plain ground\n",
             skyPath.c_str());
 
+  const Shader aircraftShader = loadAircraftShader(sun);   // survives wing switches
   AircraftModels aircraft;
-  if (!loadAircraft(assetDir, wg, aircraft)) return 1;
+  if (!loadAircraft(assetDir, wg, aircraftShader, aircraft)) return 1;
 
   // props: blades + a blur disc that fades in with rpm, and the motor bells,
   // placed at the wing's own motor stations (rebuilt on a wing switch)
@@ -345,7 +346,7 @@ int main(int argc, char** argv) {
         simitl_reinit_physics(si);
         wg = loadWingGeom(wings[wingIdx].path);
         unloadAircraft(aircraft);                      // this wing's own model
-        if (!loadAircraft(assetDir, wg, aircraft)) return 1;
+        if (!loadAircraft(assetDir, wg, aircraftShader, aircraft)) return 1;
         unloadProps(props);
         props = loadProps(wg);
         flog.wing = wings[wingIdx].label;
@@ -522,6 +523,7 @@ int main(int argc, char** argv) {
   flog.close();
   simitl_stop();
   UnloadRenderTexture(pip);
+  UnloadShader(aircraftShader);
   sky.unload();
   runway.unload();
   scenery.unload();

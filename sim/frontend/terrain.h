@@ -16,6 +16,15 @@
 #include <rlgl.h>
 #include "json.h"
 
+// Unit vector toward the sun in sim axes.  sunBearingDeg/sunElevDeg are true
+// (same afternoon sun as sim/terrain.py); launchHeadingDeg places them in sim axes.
+inline Vector3 sunDirection(float launchHeadingDeg, float sunBearingDeg = 225.0f,
+                            float sunElevDeg = 45.0f) {
+  const float rel = (sunBearingDeg - launchHeadingDeg) * DEG2RAD;
+  const float el = sunElevDeg * DEG2RAD;
+  return Vector3{cosf(el) * cosf(rel), sinf(el), cosf(el) * sinf(rel)};
+}
+
 struct Terrain {
   bool loaded = false;
   int nx = 0, nz = 0;
@@ -36,9 +45,7 @@ struct Terrain {
          + (at(ix, iz + 1) * (1 - tx) + at(ix + 1, iz + 1) * tx) * tz;
   }
 
-  // sunBearingDeg/sunElevDeg are true; launchHeadingDeg places them in sim axes
-  bool load(const std::string& path, float launchHeadingDeg,
-            float sunBearingDeg = 225.0f, float sunElevDeg = 45.0f) {
+  bool load(const std::string& path, Vector3 sun) {
     FILE* f = fopen(path.c_str(), "rb");
     if (!f) return false;
     int32_t dims[2];
@@ -51,10 +58,6 @@ struct Terrain {
     }
     fclose(f);
     if (!ok || nx < 2 || nz < 2) return false;
-
-    const float rel = (sunBearingDeg - launchHeadingDeg) * DEG2RAD;
-    const float el = sunElevDeg * DEG2RAD;
-    const Vector3 sun{cosf(el) * cosf(rel), sinf(el), cosf(el) * sinf(rel)};
 
     const int tris = (nx - 1) * (nz - 1) * 2;
     Mesh m{};

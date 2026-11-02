@@ -121,9 +121,9 @@ inline bool readStl(const std::string& path, std::vector<Vector3>& tris) {
 }
 
 // CAD triangles -> sim-frame raylib mesh, optionally mirrored to the left
-// half, re-centred on `pivot` (sim frame).  Faces are flat-shaded into vertex
-// colours with a fixed body-frame light, and the top (dorsal) and bottom get
-// different colours so attitude reads at LOS distances.
+// half, re-centred on `pivot` (sim frame).  Vertex colours hold the surface
+// colour only, top (dorsal) and bottom separately; the per-face normals are lit
+// in world space at draw time (see loadAircraftShader).
 inline Mesh buildMesh(const std::vector<Vector3>& cadTris, float cgX, float cgZ,
                       bool mirrorLeft, Vector3 pivot, Color top, Color bottom) {
   const int nv = (int)cadTris.size();
@@ -133,7 +133,6 @@ inline Mesh buildMesh(const std::vector<Vector3>& cadTris, float cgX, float cgZ,
   m.vertices = (float*)MemAlloc(nv * 3 * sizeof(float));
   m.normals  = (float*)MemAlloc(nv * 3 * sizeof(float));
   m.colors   = (unsigned char*)MemAlloc(nv * 4);
-  const Vector3 light = Vector3Normalize({0.3f, 1.0f, 0.5f});
   for (int t = 0; t < nv / 3; t++) {
     Vector3 p[3];
     for (int k = 0; k < 3; k++) {
@@ -145,20 +144,55 @@ inline Mesh buildMesh(const std::vector<Vector3>& cadTris, float cgX, float cgZ,
     const Vector3 nrm = Vector3Normalize(Vector3CrossProduct(
         Vector3Subtract(p[1], p[0]), Vector3Subtract(p[2], p[0])));
     const Color base = nrm.y >= 0.0f ? top : bottom;
-    const float shade = 0.55f + 0.45f * fmaxf(0.0f, Vector3DotProduct(nrm, light));
     for (int k = 0; k < 3; k++) {
       const int i = 3*t + k;
       const Vector3 v = Vector3Subtract(p[k], pivot);
       m.vertices[3*i] = v.x; m.vertices[3*i+1] = v.y; m.vertices[3*i+2] = v.z;
       m.normals[3*i] = nrm.x; m.normals[3*i+1] = nrm.y; m.normals[3*i+2] = nrm.z;
-      m.colors[4*i]   = (unsigned char)(base.r * shade);
-      m.colors[4*i+1] = (unsigned char)(base.g * shade);
-      m.colors[4*i+2] = (unsigned char)(base.b * shade);
+      m.colors[4*i]   = base.r;
+      m.colors[4*i+1] = base.g;
+      m.colors[4*i+2] = base.b;
       m.colors[4*i+3] = 255;
     }
   }
   UploadMesh(&m, false);
   return m;
+}
+
+// Sun plus sky: the normals turn with the aircraft, so whichever side faces the
+// sun is the bright one.  Ambient runs from the ground's bounce light on faces
+// pointing down to the brighter sky on faces pointing up, so the side away from
+// the sun still shows its form.  No cast shadows.  Model transforms are rigid,
+// so mat3(matModel) rotates normals directly.
+static const char* kAircraftVs = R"(#version 330
+in vec3 vertexPosition;
+in vec3 vertexNormal;
+in vec4 vertexColor;
+uniform mat4 mvp;
+uniform mat4 matModel;
+uniform vec3 sun;   // unit vector toward the sun, world frame
+out vec3 color;
+void main() {
+    vec3 n = normalize(mat3(matModel) * vertexNormal);
+    float ambient = mix(0.45, 0.60, 0.5 + 0.5 * n.y);
+    float direct = 0.50 * max(dot(n, sun), 0.0);
+    color = vertexColor.rgb * (ambient + direct);
+    gl_Position = mvp * vec4(vertexPosition, 1.0);
+}
+)";
+
+static const char* kAircraftFs = R"(#version 330
+in vec3 color;
+out vec4 finalColor;
+void main() {
+    finalColor = vec4(color, 1.0);
+}
+)";
+
+inline Shader loadAircraftShader(Vector3 sun) {
+  Shader s = LoadShaderFromMemory(kAircraftVs, kAircraftFs);
+  SetShaderValue(s, GetShaderLocation(s, "sun"), &sun, SHADER_UNIFORM_VEC3);
+  return s;
 }
 
 // The whole airframe: body (both halves) plus one model per elevon, each
@@ -168,7 +202,7 @@ struct AircraftModels {
   Model elevon[2];   // 0 = left, 1 = right (StateOutput.elevonDeg order)
 };
 
-inline bool loadAircraft(std::string assetDir, const WingGeom& g,
+inline bool loadAircraft(std::string assetDir, const WingGeom& g, Shader lit,
                          AircraftModels& out) {
   if (!g.meshDir.empty()) assetDir = g.meshDir;   // the wing's own model
   std::vector<Vector3> bodyTris, elevTris;
@@ -179,7 +213,7 @@ inline bool loadAircraft(std::string assetDir, const WingGeom& g,
             assetDir.c_str());
     return false;
   }
-  // all white, like the printed airframe; the baked sun shading gives form
+  // all white, like the printed airframe; the sun shading gives form
   const Color top{238, 238, 234, 255}, bottom{232, 232, 228, 255};
   const Color elevTop = top, elevBottom = bottom;
 
@@ -197,6 +231,9 @@ inline bool loadAircraft(std::string assetDir, const WingGeom& g,
                                               g.hingePtL, elevTop, elevBottom));
   out.elevon[1] = LoadModelFromMesh(buildMesh(elevTris, g.cgX, g.cgZ, false,
                                               g.hingePtR, elevTop, elevBottom));
+  out.body.materials[0].shader = lit;
+  out.elevon[0].materials[0].shader = lit;
+  out.elevon[1].materials[0].shader = lit;
   return true;
 }
 
