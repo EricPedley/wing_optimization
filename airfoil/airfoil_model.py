@@ -93,7 +93,16 @@ MOTOR_MASS = 0.007           # kg, both motors with their props, 3.5 g each
 AVIONICS_MASS = 0.007        # kg, AIO board (FC + RX + ESC) and its wiring
 SERVO_MASS = 0.009           # kg, both servos, 4.5 g each
 
-FIXED_MASS = BATTERY_MASS + MOTOR_MASS + AVIONICS_MASS + SERVO_MASS  # kg
+# Payload carried beyond the as-built aircraft's own hardware (none on it):
+# PAYLOAD_NOSE_MASS of it at PAYLOAD_NOSE_X aft of the root leading edge (a
+# forward-looking camera), the rest with the flight controller (VTX, GPS).
+# Its volume is not packaged: it rides in or on the centre pod.
+PAYLOAD_MASS = 0.0           # kg, all of it
+PAYLOAD_NOSE_MASS = 0.0      # kg, the part at the nose
+PAYLOAD_NOSE_X = 0.010       # m aft of the root leading edge
+
+FIXED_MASS = (BATTERY_MASS + MOTOR_MASS + AVIONICS_MASS + SERVO_MASS
+              + PAYLOAD_MASS)  # kg
 
 # Motor boom.  The standoff is a printed strut carrying the motor ahead of the
 # leading edge, so its mass is its length -- and that is the term that was
@@ -1638,6 +1647,9 @@ def mass_items(span, root_chord, tip_chord, root_thickness, tip_thickness,
         "avionics": (AVIONICS_MASS, x_avionics),
         "motors": (MOTOR_MASS, x_motor),
         "booms": (boom_mass(standoff), x_boom),
+        **({"payload_nose": (PAYLOAD_NOSE_MASS, PAYLOAD_NOSE_X),
+            "payload": (PAYLOAD_MASS - PAYLOAD_NOSE_MASS, x_avionics)}
+           if PAYLOAD_MASS else {}),
     }
 
 
@@ -1843,6 +1855,9 @@ def mass_heights(battery_station, servo_chord_frac, servo_span_frac, motor_y, pf
         "avionics": floors["fc"] + 0.5 * FC_HEIGHT,
         "motors": z_motor,
         "booms": z_motor,
+        # the camera on the root chord line, the rest on top of the board
+        **({"payload_nose": jnp.zeros(()),
+            "payload": floors["fc"] + FC_HEIGHT} if PAYLOAD_MASS else {}),
     }
 
 
@@ -3497,6 +3512,16 @@ def cost(p, cl_max=None, deflection_deg=None):
     v_stall = r["v_stall"]
     if LATERAL_CONSTRAINTS:
         v_stall = v_stall / jnp.sqrt(jnp.maximum(lat["cl_max_twist_ratio"], 1e-3))
+    if OBJECTIVE == "range_time":
+        # time to fly a set distance on the battery (airfoil.fpv_cruiser)
+        from airfoil import fpv_cruiser
+        # twist may cost Cl_max but is not credited with adding any: the
+        # ratio's denominator, the untwisted wing's lift at its own first
+        # stall, can fall to ~0 and the ratio blow up (a 254 mm wing read 0 m/s)
+        v_stall = r["v_stall"] / jnp.sqrt(jnp.clip(lat["cl_max_twist_ratio"], 1e-3, 1.0))
+        ceiling = jnp.maximum(0.0, v_stall / MAX_V_STALL - 1.0)
+        terms = fpv_cruiser.speed_terms(_this_module(), p, r)
+        return terms["cost"] + CONSTRAINT_WEIGHT * (penalty + ceiling ** 2 + terms["penalty"])
     if OBJECTIVE == "aero3d":
         # stall speed is only a ceiling now; the airframe's own moments over
         # the flight envelope are what is minimized

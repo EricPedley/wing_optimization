@@ -1,0 +1,74 @@
+# FPV cruiser: 10 km as fast as possible
+
+The tailsitter re-optimized to carry the built wing's avionics plus a 10 g VTX and camera
+and a 5 g GPS over 10 km in the least time. Model, objective and constraints:
+`airfoil/fpv_cruiser.py` (docstring). Powertrain: `sim/powertrain.py`.
+
+## Results
+
+All four designs satisfy every constraint. Times are for 10 km of level cruise at the
+fastest speed where the energy fits and full-throttle thrust at the end-of-flight cell
+voltage still covers drag.
+
+| design file | cell | motor / prop | 10 km | cruise | mass | TWR | span | limit |
+|---|---|---|---|---|---|---|---|---|
+| `lipo680_hq65.json` | 680 mAh 1S LiPo | Specter 1202.5 11000 kV, HQ 65 mm x2 | 11.5 min | 14.4 m/s | 96 g | 2.36 | 363 mm | energy |
+| `18650_hq65.json` | 3000 mAh 18650, 50 g | Specter 1202.5 11000 kV, HQ 65 mm x2 | 9.5 min | 17.6 m/s | 132 g | 1.60 | 347 mm | thrust |
+| `18650_hq51_15k.json` | 3000 mAh 18650 | 1202.5 15000 kV, HQ 51 mm x2 (38 mm pitch) | 6.3 min | 26.6 m/s | 129 g | 2.06 | 284 mm | thrust, at the 12 A cap |
+| `18650_gf2023_12k.json` | 3000 mAh 18650 | 1202.5 12000 kV, Gemfan 2023-3 | 5.9 min | 28.2 m/s | 125 g | 1.96 | 266 mm | thrust, at the 12 A cap |
+
+- **680 mAh**: only feasible with 93% of the cell drawn and no reserve for launch, climb-out and
+  landing (8.4 kJ). With 85% and a 5% reserve (7.3 kJ), every design searched from four
+  starting planforms came out ~10% short: best range ~9.1 km. The FPV avionics alone are
+  ~3.6 W, nearly half the cruise power.
+- **18650 with the same props** carries 4x the energy but the 65 mm x 25.4 mm props run out of
+  thrust near 18 m/s: their pitch speed is the limit, not the cell.
+- **18650 with more pitch** is ~1.6x faster still. The props are thrust-limited at the
+  18650's end-of-flight 3.1 V, with the throttle capped (Betaflight `motor_output_limit`
+  ~95%) so the static full-throttle current on a charged cell stays at the ESC's 12 A
+  per channel. A higher kV with a lower cap was slower (`18650_screen.json`), so the
+  12 A ESC is what stops further gains. At 26.6 m/s the HQ 51 design draws ~28 W and uses
+  ~10.7 kJ of the cell's ~34 kJ: the energy margin is 3x.
+- I'd build the **HQ 51 mm x2 / 15000 kV** one: a 2-blade, P/D 0.75 prop is where the prop
+  model is least extrapolated. The Gemfan 2023-3 (3-blade, P/D 1.12) gains 0.4 min only on
+  the model's word.
+
+## What the numbers rest on
+
+- **Motor and prop**: fitted to HGLRC's bench table for the Specter 1202.5 11000 kV with the HQ
+  T65 (3.7 V: 5.9 A / 118 g full, 1.7 A / 44 g half); the model reproduces 6.2 A / 113 g.
+  Other windings scale R as 1/kV^2 and I0 as kV; other props are the blade-element fit with
+  the same bench correction. **How thrust falls with airspeed is the model's alone**, and every
+  18650 design is thrust-limited, so its speed is the least certain number here. A thrust run
+  at 10-25 m/s (car roof, or a stand in a wind tunnel) settles it. Motor I0 (0.52 A) is the
+  T-Motor M1103-11000's; HGLRC publishes none.
+- **Avionics**: built wing 0.47 A + VTX 0.30 A + camera 0.12 A + GPS 0.08 A, at the cell.
+  Measure it; 0.2 A less is about what the 680 mAh design needed to keep a reserve.
+- **Cells**: the 680 mAh is ASSUMED 18 g, 61 x 18 x 8.5 mm; the 18650 is packaged as an
+  18 mm square box (65 mm long). Weigh and measure, and set `BATTERIES` in `fpv_cruiser.py`.
+- **Payload placement**: 4 g of camera at the nose, the VTX and GPS on the FC. Their volume
+  is not packaged.
+- **Slow flight**: these wings trim level only above ~12.5 m/s (680 mAh, 18650 + HQ 65) or
+  ~14 m/s (18650 + 51 mm): below that the transition from hover is prop-borne. The analytic
+  stall speed is held at 8 m/s.
+- **Relaxed from the acro designs**: no envelope, agility, logged-departure or
+  departure-growth terms; hover pitch/roll authority 17 rad/s^2, not 47. All packaging,
+  linkage, wiring, clearance and thickness constraints stay, as do the cruise closed-loop
+  pole checks, which are also run at the chosen cruise speed.
+- **Motor leads** are still held to the existing 100 mm. The 1202.5's mount pattern and the
+  sim's eeprom tune are the old motor's: the CAD mounts and the PIDs need redoing.
+
+## Reproduce
+
+```sh
+uv run python -m airfoil.fpv_cruiser repair --battery 18650 --prop 51 38.1 2 0.36 --kv 15000 \
+    --warm airfoil/fpv/18650_hq65.json --out a.json
+uv run python -m airfoil.fpv_cruiser es --battery 18650 --prop 51 38.1 2 0.36 --kv 15000 \
+    --warm a.json --out b.json --minutes 8
+uv run python -m airfoil.fpv_cruiser report --battery 18650 --prop 51 38.1 2 0.36 --kv 15000 \
+    --warm airfoil/fpv/18650_hq51_15k.json
+uv run python -m airfoil.fpv_cruiser screen --battery 18650 --warm airfoil/fpv/18650_hq65.json
+```
+
+Each design file's `config` records the options it was made with. Run one optimizer
+process at a time (`XLA_PYTHON_CLIENT_PREALLOCATE=false`).
