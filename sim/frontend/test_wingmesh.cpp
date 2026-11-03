@@ -1,13 +1,15 @@
 // Checks the render transforms against the physics conventions, without a
 // window: positive elevon deflection must move the trailing edge down (toward
 // -dorsal) on both sides, the hinge line must stay fixed, and body-child
-// placement must apply the body pose last.
+// placement must apply the body pose last; FPV cameras must look along the
+// airframe and give the requested diagonal FOV.
 //
 //   cmake --build build && ./build/test_wingmesh ../as_built.json
 
 #include <cstdio>
 #include <cmath>
 #include "wingmesh.h"
+#include "fpvcam.h"
 
 static int failures = 0;
 static void check(bool ok, const char* what) {
@@ -66,6 +68,32 @@ int main(int argc, char** argv) {
                        hover[2].x * p.x + hover[2].y * p.y + hover[2].z * p.z + pos.z};
   check(near(Vector3Transform({0, 0, 0}, elevonTransform(body, p, g.hingeAxR, 15)), expect),
         "body pose is applied after the hinge rotation");
+
+  // FPV lens: the vertical FOV raylib gets must span 147 deg on the diagonal
+  {
+    const float w = 1920, h = 1080;
+    const float ty = tanf(0.5f * fovyFromDiagonal(kFpvDiagFovDeg, w, h) * DEG2RAD);
+    const float diag = 2.0f * atanf(ty * sqrtf(w * w + h * h) / h) * RAD2DEG;
+    check(fabsf(diag - kFpvDiagFovDeg) < 1e-3f, "FPV fovy gives a 147 deg diagonal");
+  }
+  // in the hover pose the nose is world +y and the belly faces world +z
+  const BoundingBox bb{{-0.2f, -0.02f, -0.1f}, {0.2f, 0.03f, 0.08f}};
+  Camera3D c{};
+  fpvCamera(c, body, fpvMount(VIEW_FPV_FWD, bb), 16, 9);
+  check(near(Vector3Normalize(Vector3Subtract(c.target, c.position)), {0, 1, 0}),
+        "forward FPV looks along the nose");
+  check(near(Vector3Normalize(c.up), {0, 0, -1}), "forward FPV: dorsal side is up");
+  check(c.position.y > pos.y + bb.max.z, "forward FPV sits ahead of the nose");
+  fpvCamera(c, body, fpvMount(VIEW_FPV_45, bb), 16, 9);
+  check(near(Vector3Normalize(Vector3Subtract(c.target, c.position)),
+             Vector3Normalize({0, 1, 1})), "45 deg FPV looks between nose and belly");
+  check(near(Vector3Normalize(c.up), Vector3Normalize({0, 1, -1})),
+        "45 deg FPV: up is square to the view, toward the dorsal side");
+  fpvCamera(c, body, fpvMount(VIEW_FPV_DOWN, bb), 16, 9);
+  check(near(Vector3Normalize(Vector3Subtract(c.target, c.position)), {0, 0, 1}),
+        "down FPV looks out of the belly");
+  check(near(Vector3Normalize(c.up), {0, 1, 0}), "down FPV: nose is at the top");
+  check(c.position.z > pos.z - bb.min.y, "down FPV sits below the belly");
 
   printf(failures ? "%d failure(s)\n" : "all passed\n", failures);
   return failures ? 1 : 0;

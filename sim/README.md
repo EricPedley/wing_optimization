@@ -48,7 +48,8 @@ cd sim/frontend
 ```
 
 - Presets (`--preset` and keys): `1` hand launch, `2` hover start, `3` cruise;
-  `R` resets the current preset; `+/-` or wheel zoom; `H` help.
+  `R` resets the current preset; `+/-` or wheel zoom; `V` cycles the view
+  (line of sight, forward FPV, 45° down FPV, downward FPV; 147° diagonal FOV); `H` help.
 - Radio: treated as the receiver. Joystick axis *i* is RC channel *i+1*,
   passed to Betaflight untouched, so the aircraft's own `map`/`aux` config
   decides what each channel does (arming is AUX1 = ch5, 1700-2100). Use the

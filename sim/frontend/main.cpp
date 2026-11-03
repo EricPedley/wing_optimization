@@ -21,6 +21,7 @@
 #include "wingmesh.h"
 #include "input.h"
 #include "loscam.h"
+#include "fpvcam.h"
 #include "skybox.h"
 #include "terrain.h"
 #include "scenery.h"
@@ -252,12 +253,14 @@ int main(int argc, char** argv) {
   InitWindow(0, 0, "wingsim - tailsitter LOS");
   SetTargetFPS(120);
   // the terrain mesh reaches ~1.7 km (diagonal); raylib's default far plane is 1 km
-  rlSetClipPlanes(0.1, 5000.0);
+  constexpr double kFarPlane = 5000.0;
+  rlSetClipPlanes(0.1, kFarPlane);
 
   Camera3D cam{};
   cam.up = {0, 1, 0};
   cam.projection = CAMERA_PERSPECTIVE;
   LosCamera loscam;
+  ViewMode view = VIEW_LOS;
 
   // ---- aircraft model -----------------------------------------------------------
   const Vector3 sun = sunDirection(siteLaunchHeading("../assets/terrain/site.json"));
@@ -331,6 +334,12 @@ int main(int argc, char** argv) {
     if (IsKeyPressed(KEY_THREE)) { preset = P_CRUISE; launch(); }
     if (IsKeyPressed(KEY_R))     launch();
     if (IsKeyPressed(KEY_H))     showHelp = !showHelp;
+    if (IsKeyPressed(KEY_V)) {
+      view = (ViewMode)((view + 1) % VIEW_COUNT);
+      // FPV mounts sit millimetres off the airframe
+      rlSetClipPlanes(view == VIEW_LOS ? 0.1 : kFpvNearPlane, kFarPlane);
+      if (view == VIEW_LOS) loscam.reset(cam, {in.position.x, in.position.y, in.position.z});
+    }
     // next wing model: swaps the airframe physics in place (Betaflight keeps
     // running on the same config) and relaunches.  Disarmed only, so a
     // flight log is always one wing.
@@ -418,7 +427,11 @@ int main(int argc, char** argv) {
           bodyChild(bodyM, props.at[i], MatrixIdentity());
     }
 
-    loscam.update(cam, {in.position.x, in.position.y, in.position.z}, dt);
+    if (view == VIEW_LOS)
+      loscam.update(cam, {in.position.x, in.position.y, in.position.z}, dt);
+    else
+      fpvCamera(cam, bodyM, fpvMount(view, aircraft.bounds),
+                (float)GetScreenWidth(), (float)GetScreenHeight());
 
     auto drawAircraft = [&]() {
       DrawModel(aircraft.body, {0, 0, 0}, 1.0f, WHITE);
@@ -458,7 +471,7 @@ int main(int argc, char** argv) {
     const float dist = Vector3Length(Vector3Subtract(
         {in.position.x, in.position.y, in.position.z}, loscam.pilot));
     float insetFov = 0.0f;
-    if (loscam.modelView(dist, 0.5f * wg.span, insetFov)) {
+    if (view == VIEW_LOS && loscam.modelView(dist, 0.5f * wg.span, insetFov)) {
       const int iw = (int)(GetScreenWidth() * LosCamera::kModelViewSize);
       const int ih = (int)(GetScreenHeight() * LosCamera::kModelViewSize);
       if (pip.texture.width != iw || pip.texture.height != ih) {
@@ -480,9 +493,9 @@ int main(int argc, char** argv) {
     }
 
     DrawFPS(10, 10);
-    DrawText(TextFormat("preset: %s   (1=hand 2=hover 3=cruise, R reset)   wing: %s%s",
+    DrawText(TextFormat("preset: %s   (1=hand 2=hover 3=cruise, R reset)   wing: %s%s   view: %s",
                         presetName[preset], wings[wingIdx].label.c_str(),
-                        wings.size() > 1 ? "  (M to switch)" : ""),
+                        wings.size() > 1 ? "  (M to switch)" : "", viewName[view]),
              10, 34, 16, WHITE);
     if (wingMsgTimer > 0.0f)
       DrawText("disarm to switch wings", 320, 240, 24, ORANGE);
@@ -511,7 +524,7 @@ int main(int argc, char** argv) {
                320, 200, 26, YELLOW);
     if (showHelp) {
       int y = GetScreenHeight() - 90;
-      DrawText("keys: 1/2/3 launch presets  R reset  M wing  H help  +/- zoom  F11 window", 10, y,
+      DrawText("keys: 1/2/3 launch presets  R reset  M wing  V view  H help  +/- zoom  F11 window", 10, y,
                14, WHITE); y += 18;
       DrawText(joy ? "joystick active"
                    : "keyboard: arrows pitch/roll, W/S thr, A/D yaw, SPACE ch5 switch",

@@ -200,6 +200,7 @@ inline Shader loadAircraftShader(Vector3 sun) {
 struct AircraftModels {
   Model body;
   Model elevon[2];   // 0 = left, 1 = right (StateOutput.elevonDeg order)
+  BoundingBox bounds;   // body, sim body frame
 };
 
 inline bool loadAircraft(std::string assetDir, const WingGeom& g, Shader lit,
@@ -226,6 +227,7 @@ inline bool loadAircraft(std::string assetDir, const WingGeom& g, Shader lit,
   out.body.meshes[1] = left;
   out.body.meshMaterial = (int*)MemRealloc(out.body.meshMaterial, 2 * sizeof(int));
   out.body.meshMaterial[1] = 0;
+  out.bounds = GetModelBoundingBox(out.body);   // transform is still identity
 
   out.elevon[0] = LoadModelFromMesh(buildMesh(elevTris, g.cgX, g.cgZ, true,
                                               g.hingePtL, elevTop, elevBottom));

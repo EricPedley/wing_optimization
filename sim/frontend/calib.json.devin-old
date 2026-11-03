@@ -1,0 +1,8 @@
+{
+  "roll": {"axis": 0, "inv": 1.0, "lo": -1.000, "hi": 1.000, "center": 0.000},
+  "pitch": {"axis": 1, "inv": -1.0, "lo": -1.000, "hi": 1.000, "center": 0.000},
+  "throttle": {"axis": 2, "inv": 1.0, "lo": -1.000, "hi": 1.000, "center": 0.000},
+  "yaw": {"axis": 3, "inv": 1.0, "lo": -1.000, "hi": 1.000, "center": 0.000},
+  "arm": {"axis": 5, "inv": 1.0, "lo": -1.000, "hi": 1.000, "center": 0.000},
+  "_note": "axis=SDL axis index, inv=-1 flips"
+}
