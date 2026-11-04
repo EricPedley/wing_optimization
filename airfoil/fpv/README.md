@@ -72,3 +72,21 @@ uv run python -m airfoil.fpv_cruiser screen --battery 18650 --warm airfoil/fpv/1
 
 Each design file's `config` records the options it was made with. Run one optimizer
 process at a time (`XLA_PYTHON_CLIENT_PREALLOCATE=false`).
+
+## Fly it
+
+`lipo680_hq65.json` is in the simulator as `sim/wings/fpv_lipo680.json`, with its own powertrain,
+680 mAh cell, 0.97 A avionics, payload mass and mesh, and a rate-loop tune for its airframe
+(`sim.wing_tune`: roll P185 I80, pitch P200 I70 D15, yaw as the base config;
+`sim/tunes/fpv_lipo680_tune.json`). It hovers at ~+0.12 throttle stick and holds the
+`sim.stall_test` pulls from 18 m/s, with and without a roll kick.
+
+```sh
+cd sim/frontend && ./build/wingsim --wing ../wings/fpv_lipo680.json --eeprom ../wings/fpv_lipo680.bin
+```
+
+Regenerate the config with
+`uv run python -m airfoil.fpv_cruiser sim --battery lipo680 --warm airfoil/fpv/lipo680_hq65.json --name fpv_lipo680`,
+then `uv run --with websocket-client python -m sim.wing_tune sim/wings/fpv_lipo680.json`.
+The tuner's pitch fit in fast flight was poor (R^2 < 0), so the pitch gains rest on the hover
+fit and the flown check: if it porpoises at speed, start pitch lower.

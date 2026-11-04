@@ -330,9 +330,16 @@ def _hand_designs():
     return out
 
 
-# The optimizer's designs and the hand layouts; the as-built wing stays as
-# the fixed reference the selector starts on.
-VARIANTS = {**_pareto_designs(), **_hand_designs()}
+def variants():
+    """The optimizer's designs and the hand layouts, and fins on one of them;
+    the as-built wing stays as the fixed reference the selector starts on.
+    Built on call, not import: the hand layouts each solve for a battery
+    station, and importing this for from_design should not pay for that."""
+    out = {**_pareto_designs(), **_hand_designs()}
+    for n, (lab, f) in FINS.items():
+        out[f"{FIN_BASE}_{n}"] = with_fins(FIN_BASE, lab, f)
+    return out
+
 
 # Vertical fins on a variant already written to sim/wings/, to fly what the aero3d objective says
 # about them (sim/wing_model.py: flat plates, no wing interference, no prop
@@ -369,16 +376,13 @@ def with_fins(base, label, fins):
     return make
 
 
-for _n, (_lab, _f) in FINS.items():
-    VARIANTS[f"{FIN_BASE}_{_n}"] = with_fins(FIN_BASE, _lab, _f)
-
 
 def main(names=None):
     with open(AS_BUILT) as f:
         doc = json.load(f)
     os.makedirs(OUT_DIR, exist_ok=True)
     from sim import wing_mesh
-    for name, make in VARIANTS.items():
+    for name, make in variants().items():
         if names and name not in names:
             continue
         path = os.path.join(OUT_DIR, f"{name}.json")

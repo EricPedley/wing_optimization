@@ -2,6 +2,7 @@
 
     uv run python -m airfoil.fpv_cruiser report --warm airfoil/pod_build.json
     uv run python -m airfoil.fpv_cruiser screen --battery 18650 --warm a.json [--out s.json]
+    uv run python -m airfoil.fpv_cruiser sim --warm a.json --name fpv_x   (sim/wings/fpv_x.json)
     uv run python -m airfoil.fpv_cruiser multistart --out a.json [--starts 256] [--warm b.json ...]
     uv run python -m airfoil.fpv_cruiser repair --warm a.json --out b.json
     uv run python -m airfoil.fpv_cruiser es --warm b.json --out c.json [--minutes 20]
@@ -297,12 +298,48 @@ def screen(x, battery):
     return rows
 
 
+# 65 mm 2-blade, 0.39 g: a rod about its centre, m R^2 / 3 (the as-built's
+# 51 mm 3-blade is 1.15e-7 the same way)
+PROP_INERTIA = 0.00039 * 0.0325 ** 2 / 3.0      # kg m^2
+
+
+def sim_wing(x, name, label):
+    """sim/wings/<name>.json for the configured cruiser: the airframe as
+    sim.wing_variants writes any optimizer design (geometry, mass, CG and
+    inertia with the payload, layout), with this powertrain, cell and
+    avionics in place of the as-built's, and its own simplified mesh."""
+    import os
+    import airfoil.airfoil_model as am
+    from sim import powertrain as pt, wing_mesh, wing_variants as wv
+    with open(wv.AS_BUILT) as f:
+        doc = json.load(f)
+    d = wv.from_design(dict(zip(am.DESIGN_VARS, [float(v) for v in x])), label)(doc)
+    b = BATTERIES[CONFIG["battery"]]
+    sc = pt.sim_config()
+    d["propDiameter"] = pt.PROP_DIAMETER
+    # the powertrain is fitted to its own bench table: no correction on it
+    d["thrustScale"] = 1.0
+    d["motor"] = sc["motor"]
+    d["propeller"] = dict(d["propeller"], bladeCount=2, inertia=PROP_INERTIA, **sc["prop_coeffs"])
+    d["avionicsCurrent"] = pt.AVIONICS_CURRENT
+    d["aero"]["parasiteCdA"] = pt.PARASITE_CDA
+    d["battery"] = dict(d["battery"], capacityCharged=b["mah"], capacity=b["mah"])
+    d["hinge"] = wing_mesh.generate(d, os.path.join(wv.OUT_DIR, name))
+    d["meshDir"] = name
+    path = os.path.join(wv.OUT_DIR, f"{name}.json")
+    with open(path, "w") as f:
+        json.dump(d, f, indent=2)
+        f.write("\n")
+    print(f"wrote {path}")
+
+
 def main():
     from airfoil import optimize_es as oe
     # airfoil_model.cost reads the imported module, not this __main__ copy
     from airfoil import fpv_cruiser as fc
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("mode", choices=("report", "screen", "multistart", "repair", "es"))
+    ap.add_argument("mode", choices=("report", "screen", "sim", "multistart", "repair", "es"))
+    ap.add_argument("--name", help="sim: sim/wings/<name>.json")
     ap.add_argument("--battery", default="lipo680", choices=tuple(BATTERIES))
     ap.add_argument("--prop", type=float, nargs=4, metavar=("D_MM", "PITCH_MM", "BLADES", "MASS_G"),
                     help="default: the bench-fitted HQ 65 mm 2-blade")
@@ -327,6 +364,13 @@ def main():
         return
     fc.configure(args.battery, prop, args.kv)
     oe.write = fc.write                  # report the cruiser's numbers
+    if args.mode == "sim":
+        x = oe.load_designs(args.warm)[0]
+        q = fc.describe(x)
+        fc.sim_wing(x, args.name,
+                    f"FPV cruiser, {args.battery}: 10 km in {q['minutes_10km']:.1f} min "
+                    f"at {q['v_cruise']:.1f} m/s, {q['mass_g']:.0f} g")
+        return
     if args.mode == "report":
         for x in oe.load_designs(args.warm):
             print(json.dumps(fc.describe(x), indent=1))
