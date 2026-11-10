@@ -3,7 +3,7 @@ wing config.
 
     uv run python -m sim.avl_check sim/as_built.json sim/wings/notch_wing.json ...
 
-The strip model (sim/wing_model.py and its JAX and C++ twins) is sweep
+The strip model (sim/wing_jax.py and its C++ twin) is sweep
 theory on independent strips under a planar Prandtl lifting line: it cannot
 see what the wake vortices of a cranked, notched or podded planform do to
 each other.  AVL lays horseshoe vortices over every panel's camber surface
@@ -39,7 +39,7 @@ import tempfile
 
 import numpy as np
 
-from sim import wing_model as wm
+from sim import wing_config as wm, wing_jax
 
 AVL = os.environ.get("AVL", os.path.expanduser("~/tools/avl_dl/avl"))
 V = 12.0

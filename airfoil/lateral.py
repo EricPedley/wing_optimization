@@ -135,7 +135,7 @@ def strip_wing(am, g, r):
     # the strips interpolate each section's thickness ratio linearly, so
     # every section is given its own
     tau = pf.thick / pf.chord
-    return {
+    w = {
         "span": span, "root_chord": rc, "tip_chord": tc, "root_half_width": rhw,
         "le_sweep_deg": le_in,
         "sweep_c4_deg": c4_in, "hinge_sweep_deg": h_in,
@@ -172,6 +172,12 @@ def strip_wing(am, g, r):
         "flap_drag_k": FLAP_DRAG_K,
         "cdmax": jnp.minimum(1.11 + 0.018 * span ** 2 / r["area"], 2.0),
     }
+    if pf.wl is not None:
+        st = am.winglet_stations(pf)
+        w["winglet"] = {"n": am.WINGLET_STRIPS, "u": st["u"], "y": st["y"], "z": st["z"],
+                        "le": st["le"], "chord": st["chord"], "tc": st["tc"], "a1": st["a1"],
+                        "a2": st["a2"], "twist": jnp.radians(st["twist_deg"])}
+    return w
 
 
 def _softmin(x, tau=SOFTMIN_DEG):
@@ -219,6 +225,9 @@ def evaluate(am, g, r):
     s = wing_jax.strips(w)
     semi = 0.5 * g["span"]
     a_star, a_star0 = stall_alphas(w, s)
+    # the stall order is the wing's: a winglet's strips sit out of it
+    a_star = jnp.where(s["wing"], a_star, 1e3)
+    a_star0 = jnp.where(s["wing"], a_star0, 1e3)
     outer = jnp.abs(s["y"]) >= 2.0 / 3.0 * semi
     alpha_stall = _softmin(a_star)
     alpha_outer = _softmin(jnp.where(outer, a_star, 1e3))

@@ -14,3 +14,5 @@ sim/__pycache__/
 sim/assets/terrain/scenery.bin
 sim/logs/
 sim/cad_out/
+# JAX's persistent compilation cache (sim/wing_jax.py)
+.jax_cache/

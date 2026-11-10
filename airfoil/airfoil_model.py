@@ -73,10 +73,34 @@ G = 9.81             # m/s^2
 # thickness here is a constant -- so expect the optimizer to sit on this bound,
 # and read it as "the printer allows this", not "the structure does".
 MAX_SPAN = 0.512             # m, two printer beds, joined at the centreline
-# Still not bench-measured: set so total static thrust is 1.3 x the built
-# 80 g airframe, which is what flying the built wing feels like (was 35 g).
-THRUST_PER_MOTOR = 0.5 * 1.3 * 0.080     # kgf per motor, 52 g
-PROP_DIAMETER = 0.051        # m, 2 inch
+# The props measured on the thrust stand, on the 1002 21000kv motor; use_prop
+# picks one.  "thrust" is full throttle in kgf.  "sim" is the flight sim's prop
+# model for it (sim.wing_variants writes it into the wing's config), where one
+# was fitted; otherwise the sim keeps the as-built 51 mm model and scales it.
+PROPS = {
+    # ~43k rpm and ~50 g at 3.9 V (it was 52 g, set for TWR 1.3 at 80 g,
+    # before it was measured)
+    "51mm_tri": {"diameter": 0.051, "thrust": 0.050},
+    # 60 g at 6 A, the cell sagging from 3.8 V to 3.4 V.  Through the sim's
+    # motor model (kv 22550, 0.313 ohm, 0.94 A) that is 34.3k rpm and
+    # 1.86 mN m: C_T 0.082, C_P 0.025 static.  Their fall with advance ratio
+    # is the as-built prop's, scaled, so the zero-thrust advance ratio is the
+    # same; the inertia is an estimate (0.6 g of blade, a 65 mm rod).
+    "65mm_bi": {"diameter": 0.065, "thrust": 0.060,
+                "sim": {"bladeCount": 2, "maxRpm": 36000.0, "inertia": 2.1e-7,
+                        "ct": {"x": 0.0822, "y": -0.0846, "z": -0.0569},
+                        "cp": {"x": 0.0252, "y": 0.00104, "z": -0.0494}}},
+}
+PROP = "51mm_tri"
+THRUST_PER_MOTOR = PROPS[PROP]["thrust"]     # kgf per motor
+PROP_DIAMETER = PROPS[PROP]["diameter"]      # m
+
+
+def use_prop(name):
+    """Set PROP, PROP_DIAMETER and THRUST_PER_MOTOR to one of PROPS.  Before
+    the cost is traced: they are read as constants."""
+    global PROP, PROP_DIAMETER, THRUST_PER_MOTOR
+    PROP, PROP_DIAMETER, THRUST_PER_MOTOR = name, PROPS[name]["diameter"], PROPS[name]["thrust"]
 
 # --- Mass breakdown -----------------------------------------------------------
 #
@@ -256,6 +280,14 @@ FC_LENGTH = 0.034            # m, along the chord
 FC_HEIGHT = 0.0053           # m, the stack over the cell, grommet to lid
 FC_ARM_SPAN = 0.0407         # m, arm tip to arm tip across the span
 FC_ARM_HEIGHT = 0.004        # m, the grommet at each arm tip
+# The plate the board hangs from (sim/assets/components/fc_plate.stl) reaches
+# past the arms: 23.2 mm out at its widest (a tab on one side), over 5 mm
+# along the chord at the board's station, 5.1 mm tall.  Its pocket keeps a
+# side wall of SKIN_MIN past its clearance (sim.wing_cad: 0.3 + 0.2 mm), or a
+# narrow nose has the pocket open its sides.
+FC_PLATE_HALF_SPAN = 0.0232  # m
+FC_PLATE_EDGE = (0.005, 0.0051)   # m, along the chord, tall
+FC_PLATE_CLEAR = 0.0005      # m
 # The board goes in flipped, turned 90 degrees, so its USB plug hangs down
 # beside the cell, toward the open belly, and takes no height over it.  What
 # stands over the cell is then the arm grommet, the board, and the lid it hangs
@@ -286,6 +318,7 @@ BATTERY_LEAD_HEIGHT = 0.003  # m, above the cell (as built: 3 mm)
 # away from any straight line between the elevon's ends.
 HINGE_COVER = 0.0025 + SKIN_MIN     # m, at the elevon's ends
 HINGE_COVER_SPAN = 0.001            # m, along it
+HORN_ROD_CLEAR = 0.0004 + 0.0005    # m, the rod's radius and room past the elevon's nose
 # Starting station of the board's centre, as a fraction of the root chord:
 # where the model used to place the avionics for the CG and the wire runs.
 FC_STATION_DEFAULT = 0.35
@@ -350,6 +383,68 @@ SERVO_FORCE_MARGIN = 1.5
 # well outside).
 MAX_MOTOR_WIRE = 0.100       # m of wire, FC to motor mount (the longest leads to hand)
 MAX_SERVO_WIRE = 0.0947      # m of wire, FC to servo (longer leads: +20 mm)
+
+# Where the leads leave the board, in its own frame seen from the side its USB
+# plug stands out of (m, the plug's arm along -x): the motor pads on the arm at
+# +y, one on each edge of it, and the battery's on the plug arm's -y edge.  Read
+# off a sketch of the board, not measured.
+FC_MOTOR_PAD = (0.005, 0.014)    # |x| of the pads, y of the arm
+FC_BATTERY_PAD = (-0.012, -0.005)
+# The board goes in flipped, its plug hanging beside the cell on the left (+1)
+# or the right (-1); turning it to put the plug on the other side swings the
+# motor pads from the arm aft of its centre to the one forward of it, and the
+# battery's pad from forward of it to aft.  Right: pod_lead, optimized both
+# ways, came out better in everything but yaw with it there.
+FC_PLUG_SIDE = -1
+# The motor leads, run in their channel: from the pad, behind the leading edge
+# (sim.wing_cad's lead channel, with its walls), and out beside the nacelle to
+# the mount face (motor_lead_route).  None: no limit, they are spliced to
+# whatever length the motors need.  The leads as they come reach 60.84 mm
+# routed, a motor 55 mm out with the board where pod_build has it -- pod_lead
+# was designed to that, and lost roll authority in sideslip by it.
+MOTOR_LEAD = None            # m, routed, or None
+LEAD_LE_WALL = 0.002 + 0.0009            # channel centre behind the leading edge
+LEAD_NACELLE_WALL = 0.0055 + 0.0015 + 0.0009   # and inboard of the motor's axis
+# The battery's leads reach this far from their pad to the bay's end.
+BATTERY_LEAD_REACH = 0.020   # m
+BATTERY_BAY_FWD = 0.00458    # m, the bay past the cell's connector end (as built)
+BATTERY_BAY_AFT = 0.00141    # m, and past its other end
+
+
+def fc_pad(fc_x, pad, side=None):
+    """A pad on the board, in the wing's frame (m aft of the root LE, m to the
+    left): the board flipped and turned so its plug is on ``side``."""
+    s = FC_PLUG_SIDE if side is None else side
+    return fc_x + s * pad[1], -s * pad[0]
+
+
+def motor_lead_route(pf, fc_x, motor_y, standoff, side=None):
+    """The motor leads' run, m: from the pad on the motor's side of the board's
+    motor arm along behind the leading edge -- across to it at the panel's
+    break, along it to just inboard of the nacelle -- and out to the mount
+    face.  The path sim.wing_cad cuts its lead channel along."""
+    semi = 0.5 * pf.span
+    my = jnp.abs(motor_y)
+    px, _ = fc_pad(fc_x, FC_MOTOR_PAD, side)
+    py = FC_MOTOR_PAD[0]
+    y_out = my - LEAD_NACELLE_WALL
+    y_knee = jnp.minimum(jnp.maximum(pf.f[2] * semi + 0.002, 0.030), y_out)
+    behind = lambda y: pf_le_point(pf, jnp.clip(y / semi, 0.0, 1.0))[0] + LEAD_LE_WALL
+    k = jnp.stack([behind(y_knee), y_knee])
+    t = jnp.stack([behind(y_out), y_out])
+    m = jnp.stack([pf_le_point(pf, jnp.clip(my / semi, 0.0, 1.0))[0] + motor_mount_station(standoff), my])
+    seg = lambda a, b: jnp.sqrt(jnp.sum((a - b) ** 2) + 1e-12)
+    return seg(jnp.stack([px, py]), k) + seg(k, t) + seg(t, m)
+
+
+def battery_lead_gap(root_chord, battery_station, fc_x, side=None):
+    """How far the battery's pad is from the nearer end of its bay, m (the
+    leads come off one end or the other: the cell turns end for end)."""
+    px, py = fc_pad(fc_x, FC_BATTERY_PAD, side)
+    fwd = battery_station * root_chord - BATTERY_BAY_FWD
+    aft = battery_station * root_chord + BATTERY_LENGTH + BATTERY_BAY_AFT
+    out = jnp.maximum(jnp.abs(py) - 0.5 * BATTERY_WIDTH, 0.0)
+    return jnp.minimum(jnp.hypot(px - fwd, out), jnp.hypot(px - aft, out))
 
 # Elevon planform.  With a constant hinge *fraction* the hinge line converges on
 # the trailing edge as the chord tapers, so the elevon shrinks outboard -- on
@@ -514,7 +609,7 @@ ELEVON_THROW_DEG = 45.0
 # change of incidence (which would stall a trailing-edge-down section early
 # and *reverse* the elevon's roll there): it raises the section's Cl_max as
 # well as lowering its stall angle.  The strip models (sim/wing_jax.py,
-# wing_model.py, TailsitterPhysics) carry FLAP_CLMAX_KEEP of the flap's lift
+# wing_jax.py, TailsitterPhysics) carry FLAP_CLMAX_KEEP of the flap's lift
 # increment as a shift of the whole lift curve -- Cl_max up by that much,
 # ~0.6 of the flap's low-angle increment for a plain flap (DATCOM's
 # dCl_max / dCl_0 for plain flaps runs ~0.5-0.7) -- and the rest as the
@@ -1028,6 +1123,7 @@ class Planform(NamedTuple):
     a2: Any
     z: Any         # (4,) m, leading edge above the root chord plane
     inc: Any       # (4,) deg, incidence about the quarter chord, nose-up +
+    wl: Any = None      # the winglet's variables (winglet_*), or None: no winglet
 
 
 class Section(NamedTuple):
@@ -1052,7 +1148,8 @@ def make_planform(span, root_chord, tip_chord, root_thickness=0.0,
                   tip_a1=None, tip_a2=None, break_frac=0.5, break_chord=None,
                   break_thickness=None, break_a1=None, break_a2=None,
                   break_le=None, tip_le=None, break_z=0.0, tip_z=0.0,
-                  root_inc=0.0, break_inc=None, tip_inc=0.0, root_width=None):
+                  root_inc=0.0, break_inc=None, tip_inc=0.0, root_width=None,
+                  winglet=None):
     """The planform from root, break and tip sections.
 
     ``break_frac`` places the break along the tapered span (0 at the centre
@@ -1081,7 +1178,8 @@ def make_planform(span, root_chord, tip_chord, root_thickness=0.0,
         a1=st(a1, line(a1, tip_a1, break_a1), tip_a1),
         a2=st(a2, line(a2, tip_a2, break_a2), tip_a2),
         z=st(0.0, break_z, tip_z),
-        inc=st(root_inc, line(root_inc, tip_inc, break_inc), tip_inc))
+        inc=st(root_inc, line(root_inc, tip_inc, break_inc), tip_inc),
+        wl=winglet)
 
 
 def planform_of(g):
@@ -1093,7 +1191,96 @@ def planform_of(g):
         g["break_chord"], g["break_thickness"], g["break_camber_a1"],
         g["break_camber_a2"], g["break_le"], g["tip_le"], g["break_z"],
         g["tip_z"], g["root_incidence_deg"], g["break_incidence_deg"],
-        g["tip_incidence_deg"], g["root_width"])
+        g["tip_incidence_deg"], g["root_width"],
+        {k: g[k] for k in WINGLET_VARS} if WINGLET else None)
+
+
+# --- Winglets ------------------------------------------------------------------
+#
+# The wing carried on past its tip along a curve in the y-z plane: a circular
+# blend of radius winglet_radius turning the outer panel down by
+# winglet_cant_deg (90: square to it, more: leaning back inboard), then a
+# straight fin winglet_height long.  The sections loft on along it: the
+# leading edge swept back at winglet_sweep_deg along the curve, the chord to
+# winglet_chord_frac of the tip's, the thickness ratio to winglet_tc, the
+# camber to winglet_camber (A1, no reflex), and the incidence, turned about
+# the curve, to winglet_toe_deg (toe-out positive: the leading edge outboard
+# on a fin hanging down) -- within the blend, so the straight fin has the one
+# toe all along it rather than twisting on down its length.  The strip model carries it in the same lattice as
+# the wing (sim/wing_jax.py winglet strips), and it is a hollow shell with
+# infill like the rest of the wing.
+#
+# WINGLET switches it on: a design without one has no such strips, and the
+# variables then do nothing.
+WINGLET = False
+WINGLET_VARS = ("winglet_cant_deg", "winglet_radius", "winglet_height", "winglet_chord_frac",
+                "winglet_sweep_deg", "winglet_toe_deg", "winglet_tc", "winglet_camber")
+WINGLET_BLEND_SEGMENTS = 8   # straight pieces the blend's arc is lofted through
+WINGLET_STRIPS = 6           # strip-model strips per winglet
+WINGLET_MIN_THICKNESS = 0.003   # m, at the fin's tip: two walls and a web between
+
+
+def winglet_stations(pf):
+    """The right winglet's stations (u, y, z, le, chord, tc, a1, a2,
+    twist_deg), the tip first: the curve's length from the tip, out from the
+    centreline, the leading edge's height above the root chord plane and
+    distance aft of the root's, m (sim/wing_config.py Params.winglet)."""
+    wl = pf.wl
+    semi = 0.5 * pf.span
+    phi0 = jnp.arctan2(pf.z[3] - pf.z[2], jnp.maximum((pf.f[3] - pf.f[2]) * semi, 1e-9))
+    th = jnp.radians(wl["winglet_cant_deg"])
+    R, h = wl["winglet_radius"], wl["winglet_height"]
+    k = jnp.arange(WINGLET_BLEND_SEGMENTS + 1) / WINGLET_BLEND_SEGMENTS
+    phi = phi0 - th * k
+    cy, cz = semi + R * jnp.sin(phi0), pf.z[3] - R * jnp.cos(phi0)       # the arc's centre
+    yb, zb = cy - R * jnp.sin(phi), cz + R * jnp.cos(phi)
+    # the arc's length, kept off zero so the stations stay apart at no cant
+    lb = jnp.maximum(R * th, 1e-4)
+    u = jnp.concatenate([lb * k, (lb + h)[None]])
+    y = jnp.concatenate([yb, (yb[-1] + h * jnp.cos(phi[-1]))[None]])
+    z = jnp.concatenate([zb, (zb[-1] + h * jnp.sin(phi[-1]))[None]])
+    s = u / u[-1]
+    c0, tc0 = pf.chord[3], pf.thick[3] / jnp.maximum(pf.chord[3], 1e-9)
+    lerp = lambda a, b: a + (b - a) * s
+    return {"u": u, "y": y, "z": z,
+            "le": pf.le[3] + jnp.tan(jnp.radians(wl["winglet_sweep_deg"])) * u,
+            "chord": lerp(c0, wl["winglet_chord_frac"] * c0), "tc": lerp(tc0, wl["winglet_tc"]),
+            "a1": lerp(pf.a1[3], wl["winglet_camber"]), "a2": lerp(pf.a2[3], 0.0),
+            "twist_deg": pf.inc[3] + (wl["winglet_toe_deg"] - pf.inc[3]) * jnp.minimum(u / lb, 1.0)}
+
+
+def winglet_mass(pf, n=24):
+    """One winglet's shell and infill, as the wing's (wing_mass, infill_mass)
+    per unit length of the curve, at n points along it: (dm kg, x m aft of
+    the root LE, y m out, z m up), arrays."""
+    st = winglet_stations(pf)
+    u = (jnp.arange(n) + 0.5) / n * st["u"][-1]
+    i = lambda k: jnp.interp(u, st["u"], st[k])
+    c, tc, le = i("chord"), i("tc"), i("le")
+    du = st["u"][-1] / n
+    shell = 2.0 * (1.0 + 1.5 * tc ** 2) * c * du * skin_areal_density()
+    fill = (INFILL_VOLUME_FRACTION * FILAMENT_DENSITY
+            * jnp.maximum(SECTION_AREA_FACTOR * c * tc * c - 2.0 * WALL_THICKNESS * c, 0.0) * du)
+    dm = shell + fill
+    x = (shell * (le + 0.5 * c) + fill * (le + SECTION_AREA_CENTROID * c)) / jnp.maximum(dm, 1e-12)
+    return dm, x, i("y"), i("z")
+
+
+def winglet_constraints(pf):
+    st = winglet_stations(pf)
+    return {"winglet_thickness": jnp.maximum(
+                0.0, WINGLET_MIN_THICKNESS - st["tc"][-1] * st["chord"][-1]) / 0.001,
+            "winglet_span": jnp.maximum(0.0, jnp.max(st["y"]) - 0.5 * MAX_SPAN) / 0.001}
+
+
+def winglet_items(pf):
+    """Both winglets' mass and its centroid (m aft of the root LE, m above the
+    root chord plane), zero without them."""
+    if pf is None or pf.wl is None:
+        return jnp.zeros(()), jnp.zeros(()), jnp.zeros(())
+    dm, x, _, z = winglet_mass(pf)
+    m = jnp.sum(dm)
+    return 2.0 * m, jnp.sum(dm * x) / m, jnp.sum(dm * z) / m
 
 
 def pf_at(pf, span_fraction):
@@ -1343,7 +1530,8 @@ def total_mass(span, root_chord, tip_chord, root_thickness, tip_thickness,
             + infill_mass(span, root_chord, tip_chord, root_thickness,
                           tip_thickness, pf=pf)
             + FIXED_MASS
-            + boom_mass(standoff))
+            + boom_mass(standoff)
+            + winglet_items(pf)[0])
 
 
 # --- Balance ------------------------------------------------------------------
@@ -1647,6 +1835,7 @@ def mass_items(span, root_chord, tip_chord, root_thickness, tip_thickness,
         "avionics": (AVIONICS_MASS, x_avionics),
         "motors": (MOTOR_MASS, x_motor),
         "booms": (boom_mass(standoff), x_boom),
+        **({"winglets": winglet_items(pf)[:2]} if pf is not None and pf.wl is not None else {}),
         **({"payload_nose": (PAYLOAD_NOSE_MASS, PAYLOAD_NOSE_X),
             "payload": (PAYLOAD_MASS - PAYLOAD_NOSE_MASS, x_avionics)}
            if PAYLOAD_MASS else {}),
@@ -1808,6 +1997,7 @@ def hardware_floors(pf, battery_station, fc_station_frac, servo_chord_frac,
     x_servo = sv.le + servo_chord_frac * sv.chord
     semi = 0.5 * pf.span
     edge = pf_at(pf, jnp.clip(servo_span_frac + 0.5 * SERVO_WIDTH / semi, 0.0, 1.0))
+    inner = pf_at(pf, jnp.clip(servo_span_frac - 0.5 * SERVO_WIDTH / semi, 0.0, 1.0))
     def seat(s):
         u = (x_servo - s.le) / jnp.maximum(s.chord, 1e-9)
         h = 0.5 * SERVO_LENGTH / jnp.maximum(s.chord, 1e-9)
@@ -1815,16 +2005,18 @@ def hardware_floors(pf, battery_station, fc_station_frac, servo_chord_frac,
                                jnp.clip(u + h, 0.0, 1.0), s.a1, s.a2)
         z = section_height(s, u)
         return z + lo, z + hi
-    (f_mid, c_mid), (f_edge, c_edge) = seat(sv), seat(edge)
+    # the section can be shallower at either of its edges: inboard, where a
+    # thick pod fairs into the wing, as well as outboard where it thins
+    (f_mid, c_mid), (f_edge, c_edge), (f_in, c_in) = seat(sv), seat(edge), seat(inner)
     # (it sits a cover panel's thickness up from there)
-    servo_floor = jnp.maximum(f_mid, f_edge) + SERVO_COVER
+    servo_floor = jnp.maximum(jnp.maximum(f_mid, f_edge), f_in) + SERVO_COVER
     roof = SKIN_MIN + POCKET_CLEAR
     return {
         "battery": section_height(root, battery_station + 0.5 * BATTERY_LENGTH / c)
                    + bay["battery_floor"],
         "fc": section_height(root, fc_station_frac) + bay["fc_floor"],
         "servo": servo_floor,
-        "servo_slack": jnp.minimum(c_mid, c_edge) - roof - (servo_floor + SERVO_DEPTH),
+        "servo_slack": jnp.minimum(jnp.minimum(c_mid, c_edge), c_in) - roof - (servo_floor + SERVO_DEPTH),
         "bay": bay,
     }
 
@@ -1855,6 +2047,7 @@ def mass_heights(battery_station, servo_chord_frac, servo_span_frac, motor_y, pf
         "avionics": floors["fc"] + 0.5 * FC_HEIGHT,
         "motors": z_motor,
         "booms": z_motor,
+        **({"winglets": winglet_items(pf)[2]} if pf.wl is not None else {}),
         # the camera on the root chord line, the rest on top of the board
         **({"payload_nose": jnp.zeros(()),
             "payload": floors["fc"] + FC_HEIGHT} if PAYLOAD_MASS else {}),
@@ -1959,6 +2152,26 @@ def static_margin(span, root_chord, tip_chord, root_thickness, tip_thickness,
                       fc_station_frac=fc_station_frac)
     x_ac = aerodynamic_centre_x(span, root_chord, tip_chord, le_sweep_deg, pf=pf)
     return (x_ac - x_cg) / jnp.maximum(mac, 1e-9)
+
+
+def knuckle_half_depth(g, pf, n=17):
+    """The elevon's round nose, m: the straight hinge axis's reach to the
+    farther surface, where that is greatest along the elevon, and the 0.25 mm
+    sim.wing_cad adds (knuckle_radius).  The axis runs straight through the
+    middle of the depth at the elevon's ends (hinge_cover), so between them
+    camber, dihedral and twist carry the section off it."""
+    semi = 0.5 * pf.span
+    y = jnp.linspace(g["elevon_inboard_y"], g["elevon_outboard_y"], n)
+    t = jnp.linspace(0.0, 1.0, n)
+    s = pf_at(pf, jnp.clip(y / semi, 0.0, 1.0))
+    c = jnp.maximum(s.chord, 1e-9)
+    x_end = s.le + g["x_hinge"] * c
+    x = x_end[0] + t * (x_end[-1] - x_end[0])
+    u = jnp.clip((x - s.le) / c, 0.0, 1.0)
+    mid = section_height(s, u) + camber_line(u, s.a1, s.a2) * c
+    half = 0.5 * thickness_at(u, s.thick)
+    z = mid[0] + t * (mid[-1] - mid[0])
+    return jnp.max(half + jnp.abs(z - mid)) + 0.00025
 
 
 def thickness_at(x, max_thickness):
@@ -2208,9 +2421,13 @@ def fc_edge_slack(fc_station_frac, pf):
     centreline it is bay_layout's; it is the arms that reach into the inner
     panel, where a swept leading edge has already stepped aft."""
     ring = FC_ARM_HEIGHT                  # the grommet is as wide as it is tall
-    return _edge_slack(pf, 0.5 * FC_ARM_SPAN,
-                       fc_station(pf.chord[0], fc_station_frac) - 0.5 * ring,
-                       ring, FC_ARM_HEIGHT)
+    x = fc_station(pf.chord[0], fc_station_frac)
+    arms = _edge_slack(pf, 0.5 * FC_ARM_SPAN, x - 0.5 * ring, ring, FC_ARM_HEIGHT)
+    # ...and the plate's edge, with its clearance and a wall past it
+    ln, ht = FC_PLATE_EDGE
+    plate = _edge_slack(pf, FC_PLATE_HALF_SPAN + FC_PLATE_CLEAR + SKIN_MIN, x - 0.5 * ln, ln,
+                        ht + FC_PLATE_CLEAR + SKIN_MIN)
+    return jnp.minimum(arms, plate)
 
 
 def volume_slack(span, root_chord, tip_chord, root_thickness, tip_thickness,
@@ -2444,6 +2661,14 @@ def inertia(span, root_chord, tip_chord, root_thickness, tip_thickness,
         i_z = w_mass * z2 + (MOTOR_MASS + boom_mass(standoff)) * (z_motor - z_bar) ** 2
         i_roll = i_roll + i_z
         i_pitch = i_pitch + i_z
+        # the winglets, element by element: out at the tips, below (or above)
+        # the wing, and aft of the middle of the root chord (about the CG)
+        if pf.wl is not None:
+            dm, x, y, z = winglet_mass(pf)
+            dx, dz = x - 0.5 * pf.chord[0], z - z_bar
+            i_roll = i_roll + 2.0 * jnp.sum(dm * (y ** 2 + dz ** 2))
+            i_pitch = i_pitch + 2.0 * jnp.sum(dm * (dx ** 2 + dz ** 2))
+            i_yaw = i_yaw + 2.0 * jnp.sum(dm * (y ** 2 + dx ** 2))
     return i_roll, i_pitch, i_yaw
 
 
@@ -2504,7 +2729,9 @@ DESIGN_VARS = ["span",
                # wider, it is a fuselage pod -- a long, deep root carried
                # straight out to here, then a few millimetres of inner panel
                # swept past the lift cutoff down to the wing.
-               "root_width"]
+               "root_width",
+               # The blended winglets (winglet_stations), used when WINGLET.
+               *WINGLET_VARS]
 
 
 # Design variables that used to exist, and how an older design vector's
@@ -2942,6 +3169,10 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
         "motor_wire": motor_wire_length(
             span, g["root_chord"], g["le_sweep_deg"], g["motor_y"],
             g["motor_standoff"], pf=pf, fc_station_frac=g["fc_station"]),
+        "motor_lead": motor_lead_route(pf, fc_station(g["root_chord"], g["fc_station"]),
+                                       g["motor_y"], g["motor_standoff"]),
+        "battery_lead": battery_lead_gap(g["root_chord"], g["battery_station"],
+                                         fc_station(g["root_chord"], g["fc_station"])),
         "servo_wire": servo_wire_length(
             span, g["root_chord"], g["tip_chord"], g["root_thickness"],
             g["tip_thickness"], g["le_sweep_deg"], g["servo_span_frac"],
@@ -3164,6 +3395,11 @@ AERO3D_LATERAL_KEEP = ("stall_break", "closed_loop_rate", "closed_loop_damping",
 # Sweeping EFFICIENCY_WEIGHT traces the acro-vs-efficiency Pareto frontier
 # (airfoil/pareto.py).
 SCORE_WEIGHT = 1.0
+# The roll axis of the score again, on its own: how hard the airframe rolls in
+# sideslip against the elevons' roll authority (aero3d "roll").  The worst-axis
+# score lets roll ride with pitch and yaw; flown, rolling in sideslip is what
+# a wing is judged by.
+ROLL_WEIGHT = 1.0
 AGILITY_WEIGHT = 0.01
 # Departure growth: how fast a small kick grows under Betaflight-like loops
 # with the actuators' lags and limits, over the flight, its departures and a
@@ -3198,7 +3434,7 @@ MAX_PANEL_SWEEP_DEG = 45.0
 
 # Profile drag grows with thickness: each strip's cd0 (0.02, quoted for a
 # 10% section) times the section's form factor over a 10% section's
-# (Torenbeek, 1 + 2.7 t/c + 100 (t/c)^4; sim/wing_model.cd0_for) -- 12% more
+# (Torenbeek, 1 + 2.7 t/c + 100 (t/c)^4; sim/wing_jax.cd0_for) -- 12% more
 # at 14%, 69% more at 26%.  Without it a thicker section cost only skin and
 # infill mass, and the optimizer built 31 mm-deep pods to put the battery in
 # the nose.  On in the optimizer and the variants it writes; the as-built
@@ -3423,6 +3659,18 @@ def constraints(p, cl_max=None, deflection_deg=None, _r=None, _lat=None):
         "servo_width": jnp.maximum(0.0, -r["servo_fit_slack"]) / 0.001,
         # The straight hinge has to stay inside the elevon all along it,
         # with room for its pivots.  Per mm.
+        # The winglets: a fin tip thick enough for two walls and a web, and
+        # nowhere past the span the printer allows (a flat one is span).
+        # Per mm.
+        **(winglet_constraints(pf) if WINGLET else {}),
+        # The horn's hole has to stand clear of the elevon's nose, or the rod
+        # runs through it: the nose is one round knuckle the whole elevon long,
+        # its radius the half depth at the hinge where the elevon is thickest
+        # (sim.wing_cad.knuckle_radius), and the rod has its clearance past
+        # it.  A thick section at the hinge wants a longer horn, which costs
+        # throw.  Per mm.
+        "horn_reach": jnp.maximum(0.0, knuckle_half_depth(g, pf) + HORN_ROD_CLEAR
+                                  - 1e-3 * g["flap_y_mm"]) / 0.001,
         "hinge_inside": (jnp.maximum(0.0, HINGE_COVER - r["hinge_cover"][0])
                          + jnp.maximum(0.0, HINGE_COVER_SPAN - r["hinge_cover"][1])) / 0.001,
         # The elevon starts on the wing, not on the pod: outboard of the
@@ -3457,7 +3705,8 @@ def constraints(p, cl_max=None, deflection_deg=None, _r=None, _lat=None):
         # Measured as the actual wire run from the flight controller -- which
         # sits on the battery, not at the origin -- so sweep and the motor boom
         # both count against the harness the way they really do.
-        "motor_reach": _excess(r["motor_wire"], MAX_MOTOR_WIRE),
+        **({} if MOTOR_LEAD is None else {"motor_reach": _excess(r["motor_lead"], MOTOR_LEAD)}),
+        "battery_reach": _excess(r["battery_lead"], BATTERY_LEAD_REACH),
         "servo_reach": _excess(r["servo_wire"], MAX_SERVO_WIRE),
         # The servo must sit within the span of the elevon it drives, or the
         # pushrod would have to run diagonally across the wing to reach a horn
@@ -3530,7 +3779,8 @@ def cost(p, cl_max=None, deflection_deg=None):
         if EFFICIENCY_WEIGHT:
             trim = jnp.maximum(0.0, a3["cruise"]["trim_residual"] - CRUISE_TRIM_TOL) / CRUISE_TRIM_TOL
             penalty = penalty + trim ** 2
-        return (SCORE_WEIGHT * a3["score"] + AGILITY_WEIGHT * a3["agility"]
+        return (SCORE_WEIGHT * a3["score"] + ROLL_WEIGHT * a3["roll"]
+                + AGILITY_WEIGHT * a3["agility"]
                 + DEPARTURE_WEIGHT * a3["departure"]
                 + GROWTH_WEIGHT * a3["growth"]
                 + EFFICIENCY_WEIGHT * a3["cruise"]["power"]
@@ -3728,6 +3978,11 @@ def _baseline():
         "root_incidence_deg": 0.0, "break_incidence_deg": 0.0,
         "tip_incidence_deg": 0.0,
         "root_width": ROOT_SECTION_WIDTH,
+        # a fin hanging straight down, half the tip's chord, untoed: where
+        # a search with WINGLET on starts when its seed had none
+        "winglet_cant_deg": 90.0, "winglet_radius": 0.012, "winglet_height": 0.02,
+        "winglet_chord_frac": 0.6, "winglet_sweep_deg": 30.0, "winglet_toe_deg": 0.0,
+        "winglet_tc": 0.09, "winglet_camber": 0.0,
     }
     assert set(d) == set(DESIGN_VARS)
     return jnp.array([d[k] for k in DESIGN_VARS])

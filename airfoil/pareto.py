@@ -45,7 +45,7 @@ def describe(x):
     return {
         "score": float(a["score"]), "agility": float(a["agility"]),
         "acro": float(a["score"] + am.AGILITY_WEIGHT * a["agility"]),
-        "departure": float(a["departure"]), "growth": float(a["growth"]),
+        "departure": float(a["departure"]), "growth": float(a["growth"]), "roll": float(a["roll"]),
         "t30_ms": [float(v) * 1e3 for v in a["t30_mean"]],
         "cruise_power_w": float(c["power"]), "l_over_d": float(c["l_over_d"]),
         "mass_g": float(r["mass"]) * 1e3, "twr": float(r["twr"]),

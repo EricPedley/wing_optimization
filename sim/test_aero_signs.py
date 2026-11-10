@@ -1,4 +1,4 @@
-"""Sign checks on the strip aerodynamics (sim/wing_model.py, which
+"""Sign checks on the strip aerodynamics (sim/wing_jax.py, which
 test_wing_equiv.py ties to the C++ TailsitterPhysics).
 
 Aero frame: x forward, y right, z down; +roll moment = right wing down,
@@ -8,18 +8,16 @@ Aero frame: x forward, y right, z down; +roll moment = right wing down,
 import numpy as np
 import pytest
 
-from sim import wing_model as wm
+from sim import wing_jax
 
 
 @pytest.fixture(scope="module")
 def model():
-    return wm.load_as_built()
+    return wing_jax.load()
 
 
 def moments(model, u, v, w):
-    p, strips = model
-    return wm.forces_moments(p, strips, np.array([u, v, w], float), np.zeros(3),
-                             0.0, 0.0, (0.0, 0.0))[1]
+    return wing_jax.forces(model, [u, v, w], np.zeros(3), 0.0, 0.0)[1]
 
 
 def test_sideslip_rolls_away_and_weathervanes(model):

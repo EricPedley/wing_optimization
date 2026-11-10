@@ -1,0 +1,198 @@
+{
+  "vehicleType": 1,
+  "mass": 0.07687971812721851,
+  "cgX": 0.07189308271735234,
+  "inertia": {
+    "xx": 0.0005382151601135095,
+    "yy": 4.174020961965139e-05,
+    "zz": 0.0005798406014236851,
+    "xy": 0.0,
+    "xz": 0.0,
+    "yz": 0.0
+  },
+  "span": 0.3905241935483869,
+  "rootChord": 0.13729152756602708,
+  "tipChord": 0.07133516129032251,
+  "rootHalfWidth": 0.008757241310931013,
+  "leSweepDeg": 56.27106423366183,
+  "quarterChordSweepDeg": 48.59884976379435,
+  "hingeSweepDeg": 32.015227528713105,
+  "thicknessRatioRoot": 0.16754637707968387,
+  "thicknessRatioTip": 0.11959710851004972,
+  "camber": {
+    "a1Root": 0.0004354838709677424,
+    "a2Root": -0.05,
+    "a1Tip": -2.551940863487756e-17,
+    "a2Tip": -3.848917712323541e-17
+  },
+  "xHinge": 0.6,
+  "elevonInboardY": 0.030482586727127326,
+  "elevonOutboardY": 0.18526209677419345,
+  "elevonMaxDeg": 49.280256383375004,
+  "hinge": {
+    "pointR": {
+      "x": -0.024065116129422193,
+      "y": 0.030482586727127326,
+      "z": 0.00023517563966745725
+    },
+    "axisR": {
+      "x": -0.07099298632773869,
+      "y": 0.997448440445715,
+      "z": -0.007523599183921172
+    },
+    "pointL": {
+      "x": -0.024065116129422193,
+      "y": -0.030482586727127326,
+      "z": 0.00023517563966745725
+    },
+    "axisL": {
+      "x": 0.07099298632773869,
+      "y": 0.997448440445715,
+      "z": 0.007523599183921172
+    }
+  },
+  "motorY": 0.05638665452653483,
+  "motorXAft": 0.02330320655140617,
+  "motorZ": -0.003597063745018891,
+  "motorSpinDir": {
+    "right": 1,
+    "left": -1
+  },
+  "motorIndex": {
+    "right": 1,
+    "left": 0
+  },
+  "thrustScale": 0.79,
+  "propDiameter": 0.051,
+  "propStoppedCd": 0.15,
+  "aero": {
+    "clMaxBase": 0.8,
+    "clMaxCamberGain": 8.0,
+    "clMaxTcGain": 1.5,
+    "clMaxTcRef": 0.085,
+    "clMaxReGain": 0.12,
+    "clMaxReRef": 40000.0,
+    "clMaxCeiling": 1.35,
+    "flapEffectiveness": 0.65,
+    "flapStallDeg": 30.0,
+    "flapSaturationDeg": 45.0,
+    "slipstreamDevelopment": 0.5,
+    "slipstreamWidthFactor": 1.0,
+    "cd0": 0.02,
+    "cdInduced": 0.0,
+    "cdmaxViterna": 0.0,
+    "numStrips": 33,
+    "flapDragK": 0.9,
+    "parasiteCdA": 0.00037102209238895455,
+    "liftCutoffSweepDeg": 45.0,
+    "cd0FormFactor": 1.0,
+    "cd0TcRef": 0.1,
+    "flapClmaxKeep": 0.6,
+    "flapPostFadeDeg": 15.0
+  },
+  "servo": {
+    "indexL": 0,
+    "indexR": 1,
+    "centerUs": 1500.0,
+    "degPerUs": 0.10951168085194446,
+    "signL": -1.0,
+    "signR": 1.0,
+    "tauSec": 0.02,
+    "rateDps": 600.0,
+    "minUs": 500.0,
+    "maxUs": 2500.0
+  },
+  "fcYawDeg": 180.0,
+  "motor": {
+    "kv": 22550.0,
+    "r": 0.313,
+    "i0": 0.94,
+    "rth": 35.0,
+    "cth": 2.5,
+    "maxT": 180.0
+  },
+  "propeller": {
+    "bladeCount": 3,
+    "maxRpm": 30000.0,
+    "aFactor": 5.2746e-10,
+    "torqueFactor": 0.0065823,
+    "inertia": 1.154e-07,
+    "thrustFactor": {
+      "x": 0.0,
+      "y": -0.009626,
+      "z": 0.4747
+    },
+    "ct": {
+      "x": 0.24378,
+      "y": -0.25088,
+      "z": -0.16881
+    },
+    "cp": {
+      "x": 0.10823,
+      "y": 0.00446,
+      "z": -0.21227
+    }
+  },
+  "battery": {
+    "maxVoltageSag": 0.35,
+    "cellCount": 1,
+    "capacityCharged": 480.0,
+    "capacity": 480.0
+  },
+  "ambientTemp": 25.0,
+  "eepromName": "wing.bin",
+  "avionicsCurrent": 0.47,
+  "label": "short motor leads, 50 g motors, plug left: acro 0.43, 7.90 W (feasible)",
+  "cgZ": 0.003744060685918084,
+  "twistRootDeg": -9.751612903225805,
+  "twistTipDeg": -7.833870967741936,
+  "twistExponent": 1.0,
+  "camberBlendExponent": 1.0,
+  "tipZ": 0.0012774193548387002,
+  "break": {
+    "t": 0.13536523547244378,
+    "chord": 0.10057677419354831,
+    "thicknessRatio": 0.10839095938271683,
+    "a1": -3.7255897152033146e-17,
+    "a2": -2.5031517657259084e-17,
+    "twistDeg": 1.408064516129028,
+    "z": 0.003909677419354836,
+    "leSweepOuterDeg": 9.560770291260903,
+    "quarterChordSweepOuterDeg": 7.0177887090840025,
+    "hingeSweepOuterDeg": 3.4126740885871487
+  },
+  "layout": {
+    "frame": "CAD: m, x forward from the root LE, y left, z up; the right servo and motor (y < 0), the left ones are their mirror",
+    "source": "optimizer (airfoil_model.hardware_layout)",
+    "battery": {
+      "xFwd": -0.03438572017810937,
+      "xAft": -0.09938572017810937,
+      "zFloor": -0.00022342843357246994,
+      "pitchDeg": -9.751612903225805
+    },
+    "fc": {
+      "x": -0.03745184662170893,
+      "zFloor": 0.0017911430757670548,
+      "stacked": 1.0,
+      "pitchDeg": -9.751612903225805,
+      "plugSide": -1
+    },
+    "servo": {
+      "x": -0.0701733689705336,
+      "y": -0.041721368122105466,
+      "zFloor": -0.0005590090428976031,
+      "yawDeg": null,
+      "pitchDeg": 0.9657444860630804
+    },
+    "motor": {
+      "mountX": -0.03342820655140617,
+      "y": -0.05638665452653483,
+      "z": 0.003597063745018891
+    },
+    "horn": {
+      "x": 1.2015311646731065e-05,
+      "y": 0.005937686001828599
+    }
+  },
+  "meshDir": "pod_lead"
+}

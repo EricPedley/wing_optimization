@@ -58,22 +58,18 @@ def main():
     past = 0.5 * wc.HORN["plate"] + wc.ROD_STUB
     tip_s = s_hole - (start - s_hole) / np.linalg.norm(start - s_hole) * wc.ROD_STUB
     pos = wc.rod_positions(d, L, T, 1, n=9)
+    _, Rof = wc.elevon_turn(d, 1)
     # the tab: the elevon's vertices below its surface near the tab's station
     v = elevon.vertices
     s_ = (v - p) @ a
-    tab = v[np.abs(s_ - s_tab) < 0.5 * wc.HORN["plate"] + 0.01]
+    tab = v[np.abs(s_ - s_tab) < 0.5 * wc.HORN["plate"] + wc.HORN["chamfer"] + 0.01]
     print(f"{'stroke':>7} {'elevon':>7} {'rod-body':>9} {'rod-elevon':>10} {'tab-body':>9} {'horn-body':>10} "
           f"{'horn-cover':>10} {'stubs-body':>10} {'stub-cover':>10}")
     worst = np.inf
     for k, (q, h, deg) in enumerate(pos):
         t = float(np.dot(q - start, stroke))
-        # the elevon is the sign of the rotation that takes down to forward
-        turn = trimesh.transformations.rotation_matrix(np.radians(deg), wc.hinge_frame(d, 1)[2] * 0 + a, p)
-        for sign in (1.0, -1.0):
-            R = trimesh.transformations.rotation_matrix(sign * np.radians(deg), a, p)
-            hole0 = p + a * s_h + wc.hinge_frame(d, 1)[2] * L["horn"]["x"] - np.array([0, 0, L["horn"]["y"]])
-            if np.linalg.norm(trimesh.transform_points(hole0[None], R)[0] - h) < 0.05:
-                break
+        # the elevon turned the way the rod puts it (wing_cad.elevon_turn)
+        R = Rof(deg)
         e = elevon.copy().apply_transform(R)
         pts = rod_points(q, h, wc.ROD_R).reshape(-1, 3)
         # the last 1.5 mm is at the tab, where it turns through the hole

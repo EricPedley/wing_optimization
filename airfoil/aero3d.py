@@ -159,6 +159,9 @@ def evaluate(am, w, s, env=None, inertia=None, deflection=None):
         "ratios": ratios,
         "worst": worst,
         "share_over_half": jnp.sum(wts * (worst > 0.5)),
+        # the roll axis alone: the airframe's roll from sideslip (and the
+        # rest of the flight's) against the elevons' roll authority
+        "roll": jnp.sum(wts * (RATIO_CAP * jnp.tanh(ratios[:, 0] / RATIO_CAP)) ** 2),
         "axis_mean": jnp.sum(wts[:, None] * (RATIO_CAP * jnp.tanh(ratios / RATIO_CAP)), axis=0),
     }
 
@@ -219,8 +222,8 @@ def cruise(am, w, s, mass, V=CRUISE_SPEED):
 def score_json(path, env=None):
     """The score for a sim wing config (sim/as_built.json, sim/wings/*.json)."""
     import airfoil.airfoil_model as am
-    from sim import wing_model
-    p = wing_model.Params(json.load(open(path)))
+    from sim import wing_config
+    p = wing_config.load(path)
     w = wing_jax.wing_from_params(p)
     return evaluate(am, w, wing_jax.strips(w, p.num_strips), env)
 

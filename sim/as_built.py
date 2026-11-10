@@ -1,6 +1,6 @@
 """Generate sim/as_built.json: the as-built aircraft description consumed by
 the SimITL tailsitter physics (tools/simitl-wing/wingcfg.h) and by the JAX
-reference model (sim/wing_model.py).
+model (sim/wing_jax.py, sim/wing_config.py).
 
 Sources:
   * airfoil/optimum.json          - optimizer design vector: the airfoil body

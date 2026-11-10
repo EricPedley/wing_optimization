@@ -69,6 +69,11 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--v-stall", type=float, default=None, help="stall speed ceiling, m/s")
     ap.add_argument("--score-weight", type=float, default=None, help="weight of the uncommanded-moment score")
+    ap.add_argument("--roll-weight", type=float, default=None, help="weight of the roll-in-sideslip term")
+    ap.add_argument("--plug-side", type=int, choices=(1, -1), default=None,
+                    help="the board's USB plug beside the cell on the left (1) or right (-1)")
+    ap.add_argument("--prop", default=None, help="airfoil_model.PROPS entry")
+    ap.add_argument("--winglet", action="store_true", help="design with blended winglets")
     ap.add_argument("--minutes", type=float, default=8.0)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--hold", nargs="*", default=[], help="design variables to keep at their start")
@@ -83,6 +88,13 @@ def main():
         am.MAX_V_STALL = args.v_stall       # before the cost is traced
     if args.score_weight is not None:
         am.SCORE_WEIGHT = args.score_weight
+    if args.plug_side is not None:
+        am.FC_PLUG_SIDE = args.plug_side
+    if args.roll_weight is not None:
+        am.ROLL_WEIGHT = args.roll_weight
+    if args.prop is not None:
+        am.use_prop(args.prop)
+    am.WINGLET = args.winglet
     with open(args.warm) as f:
         d = json.load(f)
     lo, hi = (np.asarray(v) for v in ao._bounds_arrays())
@@ -95,8 +107,9 @@ def main():
             pt = {"cost": float(am.cost(jnp.asarray(x))), **pt, **pareto.describe(x)}
         with open(args.out, "w") as f:
             json.dump({"note": f"optimize_coord from {args.warm}, stall ceiling {am.MAX_V_STALL:g} m/s, "
-                               f"score weight {am.SCORE_WEIGHT:g}",
-                       "design_vars": list(am.DESIGN_VARS), "points": [pt]}, f, indent=1)
+                               f"score weight {am.SCORE_WEIGHT:g}, roll weight {am.ROLL_WEIGHT:g}, "
+                               f"plug side {am.FC_PLUG_SIDE}, {am.PROP} prop",
+                       "prop": am.PROP, "winglet": am.WINGLET, "design_vars": list(am.DESIGN_VARS), "points": [pt]}, f, indent=1)
 
     x, cost = descend(lambda X: batch(jnp.asarray(X)), x0, lo, hi, args.minutes, seed=args.seed,
                       log=lambda s: print(s, flush=True), save=write,

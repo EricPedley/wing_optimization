@@ -47,15 +47,14 @@ def _mac(d):
 def neutral_point(d):
     """CG station (m aft of the root LE) where the pitch moment stops
     changing with angle of attack, from the sim's own aerodynamics."""
-    from sim import wing_model as wm
+    from sim import wing_config, wing_jax
 
     def slope(cg):
-        p = wm.Params(dict(d, cgX=cg))
-        s = wm.build_strips(p)
+        m = wing_jax.Model(wing_config.Params(dict(d, cgX=cg)))
 
         def my(a):
             v = 12.0 * np.array([np.cos(np.radians(a)), 0.0, np.sin(np.radians(a))])
-            return wm.forces_moments(p, s, v, np.zeros(3), 0.0, 0.0, (0.0, 0.0))[1][1]
+            return wing_jax.forces(m, v, np.zeros(3), 0.0, 0.0)[1][1]
         return my(4.0) - my(0.0)
     return brentq(slope, 0.0, 0.3)
 
@@ -84,16 +83,28 @@ def sweep(le_deg, static_margin=0.05):
     return make
 
 
-def from_design(design, label):
+def from_design(design, label, prop=None, winglet=False):
     """A wing straight out of the optimizer (``design``: design variable name
     -> value, airfoil_model.DESIGN_VARS or an older list, converted by
     airfoil_model.convert_legacy): geometry, mass, CG and inertia from the
     optimizer's own model, motors on the leading edge at their standoff, the
     hinge line from the planform.  Everything the design does not set (aero
-    constants, motor/prop/battery models, servo mapping) stays as built."""
+    constants, motor/battery models, servo mapping) stays as built; the prop
+    is ``prop`` (airfoil_model.PROPS, the one it was optimized with), or the
+    as-built one, and it has winglets if it was optimized with them."""
     def make(doc):
-        import jax.numpy as jnp
         import airfoil.airfoil_model as am
+        was, was_wl = am.PROP, am.WINGLET
+        am.use_prop(prop or was)
+        am.WINGLET = bool(winglet)
+        try:
+            return _make(doc, am)
+        finally:
+            am.use_prop(was)
+            am.WINGLET = was_wl
+
+    def _make(doc, am):
+        import jax.numpy as jnp
         p = jnp.asarray(am.design_vector(design))
         g, r = am.unpack(p), am.evaluate(p)
         pf = am.planform_of(g)
@@ -157,9 +168,31 @@ def from_design(design, label):
             # where the hardware goes, for sim.wing_cad: the optimizer's own
             # placement, the one its CG and packaging constraints used
             "layout": cad_layout(am.hardware_layout(p)),
+            "propDiameter": am.PROP_DIAMETER,
         })
+        # the winglets (airfoil_model.winglet_stations), as the stations the
+        # sim lofts its strips through: an object of numbered ones, as the
+        # C++ JSON reader has no arrays
+        if pf.wl is not None:
+            st = am.winglet_stations(pf)
+            names = ("u", "y", "z", "le", "chord", "tc", "a1", "a2", "twistDeg")
+            cols = [st[k if k != "twistDeg" else "twist_deg"] for k in names]
+            d["winglet"] = {"numStrips": am.WINGLET_STRIPS, "stations": {
+                str(i): {k: float(c[i]) for k, c in zip(names, cols)} for i in range(len(cols[0]))}}
+        sim = am.PROPS[am.PROP].get("sim")
+        if sim:
+            d["propeller"] = dict(d["propeller"], **sim)
+        else:
+            # the as-built prop model makes ~63 g at full throttle; the
+            # thrust stand measured 50 g (airfoil_model.THRUST_PER_MOTOR)
+            d["thrustScale"] = SIM_THRUST_SCALE
         return d
     return make
+
+
+# Until the sim's prop model is refit to the thrust stand: what scales its
+# 63 g full-throttle thrust to the measured 50 g.
+SIM_THRUST_SCALE = 0.79
 
 
 def cad_layout(h):
@@ -173,7 +206,7 @@ def cad_layout(h):
         "battery": {"xFwd": -h["battery"]["x0"], "xAft": -h["battery"]["x1"],
                     "zFloor": h["battery"]["zFloor"], "pitchDeg": h["battery"]["pitchDeg"]},
         "fc": {"x": -h["fc"]["x"], "zFloor": h["fc"]["zFloor"], "stacked": h["fc"]["stacked"],
-               "pitchDeg": h["fc"]["pitchDeg"]},
+               "pitchDeg": h["fc"]["pitchDeg"], "plugSide": _plug_side()},
         # stroke square to the hinge: wing_cad turns it from the hinge line
         "servo": {"x": -h["servo"]["x"], "y": -h["servo"]["y"],
                   "zFloor": h["servo"]["zFloor"], "yawDeg": None,
@@ -181,6 +214,11 @@ def cad_layout(h):
         "motor": {"mountX": -h["motor"]["mountX"], "y": -h["motor"]["y"], "z": h["motor"]["z"]},
         "horn": h["horn"],
     }
+
+
+def _plug_side():
+    import airfoil.airfoil_model as am
+    return am.FC_PLUG_SIDE
 
 
 def _best_feasible(doc, key):
@@ -211,7 +249,8 @@ def _pareto_designs():
             continue
         label = (f"{what}: acro {pt['acro']:.2f}, {pt['cruise_power_w']:.2f} W, "
                  f"boom {pt['geometry']['motor_standoff_mm']:.0f} mm")
-        out[name] = from_design(dict(zip(doc["design_vars"], pt["x"])), label)
+        out[name] = from_design(dict(zip(doc["design_vars"], pt["x"])), label, doc.get("prop"),
+                                   doc.get("winglet", False))
     # Pinned layouts (airfoil/pinned_layout.py): a given planform with
     # everything else optimized.  Flown to see what the layout does, so they
     # are included feasible or not, with what they violate on the label.
@@ -222,7 +261,15 @@ def _pareto_designs():
                        ("pod_fwd", "pod + straight wing, forward battery"),
                        ("pod_long_s25", "long wing, score weight 0.25"),
                        ("pod_long_noscore", "long wing, no score"),
-                       ("pod_build", "long wing, as built")):
+                       ("pod_build", "long wing, as built"),
+                       ("pod_lead", "short motor leads, 50 g motors, plug right"),
+                       ("pod_slip", "spliced motor leads, roll in sideslip weighted"),
+                       ("pod_slip65", "pod_slip on 65 mm biblades, 60 g"),
+                       ("pod_sweep", "less sweep, tip anhedral, no winglets"),
+                       ("pod_wl", "pod_sweep with blended winglets"),
+                       ("pod_wl15", "15 mm blended winglets, shorter span"),
+                       ("pod_neutral", "roll in sideslip near neutral: forward sweep, winglets"),
+                       ("pod_neutral2", "pod_neutral with a pod wide enough for the FC plate")):
         path = os.path.join(ROOT, "airfoil", f"{name}.json")
         if not os.path.exists(path):
             continue
@@ -231,7 +278,8 @@ def _pareto_designs():
         pt = doc["points"][0]
         bad = ", ".join(sorted(pt["violations"])) or "feasible"
         label = (f"{what}: acro {pt['acro']:.2f}, {pt['cruise_power_w']:.2f} W ({bad})")
-        out[name] = from_design(dict(zip(doc["design_vars"], pt["x"])), label)
+        out[name] = from_design(dict(zip(doc["design_vars"], pt["x"])), label, doc.get("prop"),
+                                   doc.get("winglet", False))
     return out
 
 
@@ -342,7 +390,7 @@ def variants():
 
 
 # Vertical fins on a variant already written to sim/wings/, to fly what the aero3d objective says
-# about them (sim/wing_model.py: flat plates, no wing interference, no prop
+# about them (sim/wing_jax.fin_forces: flat plates, no wing interference, no prop
 # wash; not drawn).  A FIN_CHORD-long plate whose quarter chord sits FIN_CHORD/4
 # behind the root trailing edge; the aspect ratio is the effective one, with
 # the wing surface as its endplate.

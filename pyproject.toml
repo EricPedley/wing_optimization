@@ -7,6 +7,7 @@ requires-python = ">=3.13"
 dependencies = [
     "aerosandbox>=4.2.10",
     "dash>=4.4.1",
+    "filelock>=4.2.9",
     "gtsam==4.3a2",
     "jax[cuda12]>=0.11.0",
     "jaxopt>=0.8.5",

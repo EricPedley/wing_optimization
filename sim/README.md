@@ -19,7 +19,8 @@ raylib/SDL2 line-of-sight front end. Implements `FLIGHT_SIM_PLAN.md`.
   SITL firmware lacks (dynamic notch, bidirectional DShot, battery profiles),
   and one sim override (`motor_pwm_protocol = PWM`: no DShot in the SITL, and
   idle is the same fraction of throttle either way).
-- `wing_model.py` + `test_wing_equiv.py` — Python reference model; the C++
+- `wing_jax.py` + `test_wing_equiv.py` — the aero model in JAX (the design
+  optimizer's; `wing_config.py` reads a config into it); the C++
   `TailsitterPhysics` must match it.
 - `test_control_signs.py` — with Betaflight in the loop: every axis is
   negative feedback, and sticks command the right direction. This is what
@@ -233,8 +234,8 @@ it untwisted): `twistTipDeg` turns each section about its own span axis
 deflected elevon adds profile drag `flapDragK (1 - xHinge) sin^2(delta)`
 (0.9, assumed: ~0.025 at 25% chord and 20 deg); this is what yaws the wing
 adversely to its elevons.  `sim/wing_jax.py` is the same model in JAX for
-the design optimizer (`airfoil/lateral.py`), held to the numpy and C++
-versions by `test_wing_jax.py` / `test_wing_equiv.py`.
+the design optimizer (`airfoil/lateral.py`), held to the C++ by
+`test_wing_equiv.py`.
 
 ## Props: braking and stopped-prop drag
 

@@ -2,7 +2,7 @@
 
     uv run python -m sim.asb_check sim/as_built.json sim/wings/notch_wing.json ...
 
-The strip model (sim/wing_model.py, and its JAX and C++ twins) is sweep
+The strip model (sim/wing_jax.py, and its C++ twin) is sweep
 theory on independent strips with a planar Prandtl lifting line on top.  It
 cannot see what the wake vortices of a cranked, swept, notched or podded
 planform do to each other.  This flies the same wing -- the same sections,
@@ -27,7 +27,7 @@ import sys
 
 import numpy as np
 
-from sim import wing_model as wm
+from sim import wing_config as wm, wing_jax
 
 V = 12.0
 ALPHAS = np.arange(-4.0, 12.1, 2.0)
@@ -88,12 +88,12 @@ def airplane(p):
                         b_ref=p.span)
 
 
-def _ours(p, strips, alpha, beta):
+def _ours(model, alpha, beta):
     """(lift, drag, side, roll, pitch, yaw) from the strip model, in wind
     axes for the forces and AeroSandbox's geometry axes for the moments."""
     a, b = np.radians(alpha), np.radians(beta)
     vel = V * np.array([np.cos(b) * np.cos(a), np.sin(b), np.cos(b) * np.sin(a)])
-    F, M = wm.forces_moments(p, strips, vel, np.zeros(3), 0.0, 0.0, (0.0, 0.0))
+    F, M = wing_jax.forces(model, vel, np.zeros(3), 0.0, 0.0)
     drag = -F @ vel / V
     lift = F @ np.array([np.sin(a), 0.0, -np.cos(a)])
     # aero body (x fwd, y right, z down) -> geometry (x aft, y right, z up):
@@ -161,12 +161,12 @@ def check(path):
     with open(path) as f:
         doc = json.load(f)
     p = wm.Params(doc)
-    strips = wm.build_strips(p)
+    model = wing_jax.Model(p)
     ap = airplane(p)
     mac = ap.c_ref
     out = {}
     for name in ("strip", "VLM", "LL"):
-        fn = ((lambda a, b: _ours(p, strips, a, b)) if name == "strip"
+        fn = ((lambda a, b: _ours(model, a, b)) if name == "strip"
               else (lambda a, b, n=name: _theirs(ap, n, a, b)))
         rows = {"alpha": [fn(a, 0.0) for a in ALPHAS],
                 "beta": [fn(4.0, 0.0), fn(4.0, BETA)]}

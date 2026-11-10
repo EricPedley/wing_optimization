@@ -2,7 +2,7 @@
 
 Builds a grid of aerospace-frame states (AoA +/-180 deg, sideslip, body
 rates, elevon deflections, motor thrust), runs the C++ model via
-`simitl-wing forces`, and compares against sim/wing_model.py.
+`simitl-wing forces`, and compares against sim/wing_jax.py.
 
 Run:
     PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run python -m pytest sim/test_wing_equiv.py -q
@@ -17,7 +17,7 @@ import sys
 import numpy as np
 import pytest
 
-from sim import wing_model
+from sim import wing_config, wing_jax
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOL = os.path.join(ROOT, "SimITL", "build", "linux", "tools",
@@ -87,7 +87,7 @@ def run_cpp(grid, out_csv, wing=AS_BUILT):
 
 
 def compare(grid, wing=AS_BUILT):
-    p, strips = wing_model.load_as_built(wing)
+    model = wing_jax.load(wing)
     # a private file, not sim/forces_cpp.csv: the twisted and as-built
     # comparisons run concurrently under pytest -n
     import tempfile
@@ -98,9 +98,8 @@ def compare(grid, wing=AS_BUILT):
     worst = (0.0, None)
     for row_in, row_out in zip(grid, data):
         u, v, w, pr, q, rr, dl, dr, tl, tr = row_in
-        F, M = wing_model.forces_moments(
-            p, strips, np.array([u, v, w]), np.array([pr, q, rr]),
-            dl, dr, (tr, tl))          # python takes (right, left)
+        F, M = wing_jax.forces(model, [u, v, w], [pr, q, rr],
+                               dl, dr, (tr, tl))          # python takes (right, left)
         Fc, Mc = row_out[10:13], row_out[13:16]
         ef = np.linalg.norm(F - Fc)
         em = np.linalg.norm(M - Mc)
@@ -133,12 +132,12 @@ def test_cpp_python_equivalence_twisted(tmp_path):
 def test_twist_lowers_tip_incidence(tmp_path):
     """Washout unloads the tips: same alpha, less lift, less tip-borne roll
     from sideslip, and a nose-up pitch change (the tips are aft of the CG)."""
-    p0, s0 = wing_model.load_as_built(AS_BUILT)
-    p1, s1 = wing_model.load_as_built(twisted_wing(tmp_path))
+    m0 = wing_jax.load(AS_BUILT)
+    m1 = wing_jax.load(twisted_wing(tmp_path))
     a = np.radians(5.0)
     v = 12.0 * np.array([np.cos(a), 0.0, np.sin(a)])
-    F0, M0 = wing_model.forces_moments(p0, s0, v, np.zeros(3), 0, 0, (0, 0))
-    F1, M1 = wing_model.forces_moments(p1, s1, v, np.zeros(3), 0, 0, (0, 0))
+    F0, M0 = wing_jax.forces(m0, v, np.zeros(3), 0, 0, (0, 0))
+    F1, M1 = wing_jax.forces(m1, v, np.zeros(3), 0, 0, (0, 0))
     assert -F1[2] < -F0[2], "washout should cut lift at a given alpha"
     assert M1[1] > M0[1], "unloading the aft tips should pitch the nose up"
 
@@ -214,15 +213,66 @@ def test_cpp_python_equivalence_cutoff(tmp_path):
 
 def finned_wing(tmp_path):
     """The as-built wing with a dorsal and a ventral fin of different size,
-    aft of the CG (sim/wing_variants.py's fin variants)."""
+    aft of the CG (sim/wing_variants.py's fin variants), and a pair of
+    ventral tip fins, not quite mirrored so a dropped y would show."""
     import json
     with open(AS_BUILT) as f:
         doc = json.load(f)
     doc["fins"] = {"top": {"x": -0.07, "z": -0.02, "area": 16e-4, "aspect": 1.0},
-                   "bottom": {"x": -0.06, "z": 0.01, "area": 6e-4, "aspect": 0.5}}
+                   "bottom": {"x": -0.06, "z": 0.01, "area": 6e-4, "aspect": 0.5},
+                   "tip_right": {"x": -0.09, "y": 0.12, "z": 0.012, "area": 5e-4, "aspect": 0.8},
+                   "tip_left": {"x": -0.085, "y": -0.12, "z": 0.012, "area": 4e-4, "aspect": 0.8}}
     path = tmp_path / "finned.json"
     path.write_text(json.dumps(doc))
     return str(path)
+
+
+def winglet_wing(tmp_path, cant_deg=100.0, toe_deg=-3.0):
+    """The as-built wing with a blended winglet: a 12 mm radius arc turning
+    the tip down by cant_deg (past vertical: the fin leans inboard), then a
+    25 mm fin, tapering, swept, toed and cambered."""
+    import json
+    with open(AS_BUILT) as f:
+        doc = json.load(f)
+    semi = 0.5 * doc["span"]
+    tip_le = np.tan(np.radians(doc.get("break", {}).get("leSweepOuterDeg", doc["leSweepDeg"]))) \
+        * (semi - doc["rootHalfWidth"])
+    c0, tc0 = doc["tipChord"], doc["thicknessRatioTip"]
+    R, th, h = 0.012, np.radians(cant_deg), 0.025
+    st, k = [], 4
+    for j in range(k + 1):
+        a = th * j / k
+        st.append((R * a, semi + R * np.sin(a), doc.get("tipZ", 0.0) - R * (1 - np.cos(a))))
+    u_b, y_b, z_b = st[-1]
+    st.append((u_b + h, y_b + h * np.cos(th), z_b - h * np.sin(th)))
+    L = st[-1][0]
+    doc["winglet"] = {"numStrips": 7, "stations": {
+        str(i): {"u": u, "y": y, "z": z, "le": tip_le + np.tan(np.radians(30.0)) * u,
+                 "chord": c0 + (0.55 * c0 - c0) * u / L, "tc": tc0 + (0.09 - tc0) * u / L,
+                 "a1": doc["camber"]["a1Tip"] * (1 - u / L) + 0.02 * u / L,
+                 "a2": doc["camber"]["a2Tip"] * (1 - u / L),
+                 "twistDeg": doc.get("twistTipDeg", 0.0) * (1 - u / L) + toe_deg * u / L}
+        for i, (u, y, z) in enumerate(st)}}
+    path = tmp_path / "winglet.json"
+    path.write_text(json.dumps(doc))
+    return str(path)
+
+
+def test_cpp_python_equivalence_winglet(tmp_path):
+    check(compare(make_grid(), winglet_wing(tmp_path)))
+
+
+def test_downward_winglet_rolls_into_sideslip(tmp_path):
+    """Sliding right (v > 0) with the fin hanging below the wing: its side
+    force is below the CG and rolls the wing right, against the swept wing's
+    roll away from the slide; and it adds lift-curve area as a span
+    extension would not take away (the lattice carries it)."""
+    m0, m1 = wing_jax.load(AS_BUILT), wing_jax.load(winglet_wing(tmp_path, cant_deg=90.0, toe_deg=0.0))
+    v = 10.0 * np.array([np.cos(0.08), np.sin(np.radians(10.0)), np.sin(0.08)])
+    _, M0 = wing_jax.forces(m0, v, np.zeros(3), 0, 0)
+    _, M1 = wing_jax.forces(m1, v, np.zeros(3), 0, 0)
+    assert M0[0] < 0.0 and M1[0] > M0[0], (M0[0], M1[0])
+    assert M1[2] > M0[2], (M0[2], M1[2])
 
 
 def test_cpp_python_equivalence_fins(tmp_path):
@@ -231,15 +281,37 @@ def test_cpp_python_equivalence_fins(tmp_path):
 
 def test_fin_weathervanes(tmp_path):
     """Sliding right (v > 0), a fin aft of the CG is pushed left, which yaws
-    the nose right, into the wind; above the CG it also rolls left."""
-    p0, s0 = wing_model.load_as_built(AS_BUILT)
-    p1, s1 = wing_model.load_as_built(finned_wing(tmp_path))
+    the nose right, into the wind; above the CG it also rolls left (the
+    16 cm2 dorsal fin outweighs the 15 cm2 below)."""
+    m0 = wing_jax.load(AS_BUILT)
+    m1 = wing_jax.load(finned_wing(tmp_path))
     v = 10.0 * np.array([np.cos(0.08), np.sin(np.radians(10.0)), np.sin(0.08)])
-    F0, M0 = wing_model.forces_moments(p0, s0, v, np.zeros(3), 0, 0, (0, 0))
-    F1, M1 = wing_model.forces_moments(p1, s1, v, np.zeros(3), 0, 0, (0, 0))
+    F0, M0 = wing_jax.forces(m0, v, np.zeros(3), 0, 0, (0, 0))
+    F1, M1 = wing_jax.forces(m1, v, np.zeros(3), 0, 0, (0, 0))
     assert F1[1] < F0[1] - 1e-3, (F0[1], F1[1])
     assert M1[2] > M0[2] + 1e-4, (M0[2], M1[2])
     assert M1[0] < M0[0], (M0[0], M1[0])
+
+
+def test_ventral_tip_fins_roll_into_sideslip(tmp_path):
+    """Sliding right (v > 0), fins below the CG are pushed left, which rolls
+    the wing right: against the swept wing's own roll away from the slide,
+    which is what downward tip fins are for (airfoil_model.tip_fin)."""
+    import json
+    with open(AS_BUILT) as f:
+        doc = json.load(f)
+    semi = 0.5 * doc["span"]
+    doc["fins"] = {s_: {"x": -0.02, "y": sg * semi, "z": 0.012, "area": 8e-4, "aspect": 0.8}
+                   for s_, sg in (("r", 1.0), ("l", -1.0))}
+    path = tmp_path / "tipfins.json"
+    path.write_text(json.dumps(doc))
+    m0 = wing_jax.load(AS_BUILT)
+    m1 = wing_jax.load(str(path))
+    v = 10.0 * np.array([np.cos(0.08), np.sin(np.radians(10.0)), np.sin(0.08)])
+    _, M0 = wing_jax.forces(m0, v, np.zeros(3), 0, 0, (0, 0))
+    _, M1 = wing_jax.forces(m1, v, np.zeros(3), 0, 0, (0, 0))
+    assert M0[0] < 0.0 and M1[0] > M0[0] + 1e-4, (M0[0], M1[0])
+    assert M1[2] > M0[2], (M0[2], M1[2])
 
 
 def test_dihedral_rolls_away_from_sideslip(tmp_path):
@@ -249,16 +321,16 @@ def test_dihedral_rolls_away_from_sideslip(tmp_path):
     import json
     with open(AS_BUILT) as f:
         doc = json.load(f)
-    p0, s0 = wing_model.load_as_built(AS_BUILT)
+    m0 = wing_jax.load(AS_BUILT)
     semi_t = 0.5 * doc["span"] - doc["rootHalfWidth"]
     doc["break"] = {"t": 0.5, "z": 0.5 * semi_t * np.tan(np.radians(8.0))}
     doc["tipZ"] = semi_t * np.tan(np.radians(8.0))
     path = tmp_path / "dihedral.json"
     path.write_text(json.dumps(doc))
-    p1, s1 = wing_model.load_as_built(str(path))
+    m1 = wing_jax.load(str(path))
     v = 10.0 * np.array([np.cos(0.08), np.sin(np.radians(10.0)), np.sin(0.08)])
-    _, M0 = wing_model.forces_moments(p0, s0, v, np.zeros(3), 0, 0, (0, 0))
-    _, M1 = wing_model.forces_moments(p1, s1, v, np.zeros(3), 0, 0, (0, 0))
+    _, M0 = wing_jax.forces(m0, v, np.zeros(3), 0, 0, (0, 0))
+    _, M1 = wing_jax.forces(m1, v, np.zeros(3), 0, 0, (0, 0))
     assert M1[0] < M0[0] - 1e-4, (M0[0], M1[0])
 
 
@@ -270,12 +342,12 @@ def test_default_break_is_the_straight_wing(tmp_path):
     doc["break"] = {"t": 0.4}
     path = tmp_path / "on_line.json"
     path.write_text(json.dumps(doc))
-    p0, s0 = wing_model.load_as_built(AS_BUILT)
-    p1, s1 = wing_model.load_as_built(str(path))
+    m0 = wing_jax.load(AS_BUILT)
+    m1 = wing_jax.load(str(path))
     v = 12.0 * np.array([np.cos(0.1), 0.05, np.sin(0.1)])
     for el in ((0, 0), (10, -10)):
-        F0, M0 = wing_model.forces_moments(p0, s0, v, np.array([0.5, 0.2, 0.1]), *el, (1, 0.5))
-        F1, M1 = wing_model.forces_moments(p1, s1, v, np.array([0.5, 0.2, 0.1]), *el, (1, 0.5))
+        F0, M0 = wing_jax.forces(m0, v, np.array([0.5, 0.2, 0.1]), *el, (1, 0.5))
+        F1, M1 = wing_jax.forces(m1, v, np.array([0.5, 0.2, 0.1]), *el, (1, 0.5))
         assert np.allclose(F0, F1, atol=1e-12) and np.allclose(M0, M1, atol=1e-12)
 
 
@@ -334,14 +406,15 @@ def test_form_factor_charges_thickness(tmp_path):
     path = thick_section_wing(tmp_path)
     with open(path) as f:
         doc = json.load(f)
-    on = wing_model.Params(doc)
+    on = wing_jax.Model(wing_config.Params(doc))
     doc["aero"]["cd0FormFactor"] = 0.0
-    off = wing_model.Params(doc)
+    off = wing_jax.Model(wing_config.Params(doc))
     state = (np.array([10.0, 0.0, 0.3]), np.zeros(3), 0.0, 0.0, (0.0, 0.0))
-    d_on = -wing_model.forces_moments(on, wing_model.build_strips(on), *state)[0][0]
-    d_off = -wing_model.forces_moments(off, wing_model.build_strips(off), *state)[0][0]
+    d_on = -wing_jax.forces(on, *state)[0][0]
+    d_off = -wing_jax.forces(off, *state)[0][0]
     assert d_on > 1.05 * d_off
     ref = 1.0 + 2.7 * 0.10 + 100.0 * 0.10 ** 4
-    assert wing_model.cd0_for(on, 0.10) == pytest.approx(on.cd0)
-    assert wing_model.cd0_for(on, 0.20) == pytest.approx(
-        on.cd0 * (1.0 + 2.7 * 0.2 + 100 * 0.2 ** 4) / ref)
+    cd0 = on.params.cd0
+    assert float(wing_jax.cd0_for(on.w, 0.10)) == pytest.approx(cd0)
+    assert float(wing_jax.cd0_for(on.w, 0.20)) == pytest.approx(
+        cd0 * (1.0 + 2.7 * 0.2 + 100 * 0.2 ** 4) / ref)

@@ -10,7 +10,7 @@ mapping, which the CLI dump does not record:
   right / nose down / nose right.  A *pair* of compensating errors (sensor and
   actuator both flipped) is stable, so only this catches it.
 
-Moments come from sim/wing_model.py (aero frame: x fwd, y right, z down, so
+Moments come from sim/wing_jax.py (aero frame: x fwd, y right, z down, so
 +M = roll right, nose up, nose right) applied to the elevon deflections and
 motor outputs the SITL reports.  Thrust is taken as proportional to motor
 output, which is enough for a sign.
@@ -25,7 +25,7 @@ import subprocess
 import numpy as np
 import pytest
 
-from sim import wing_model as wm
+from sim import wing_jax
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOL_DIR = os.path.join(ROOT, "SimITL", "build", "linux", "tools", "simitl-wing")
@@ -72,16 +72,14 @@ def _run_tool(extra, dur):
 
 @pytest.fixture(scope="module")
 def model():
-    return wm.load_as_built(AS_BUILT)
+    return wing_jax.load(AS_BUILT)
 
 
 def moment(model, row):
-    p, strips = model
     # motor output columns are per side, {right, left}
     thrust = tuple(0.4 * max(float(row[c]), 0.0) for c in (COL_M0, COL_M1))
-    return wm.forces_moments(
-        p, strips, np.zeros(3), np.zeros(3),
-        float(row[COL_EL]), float(row[COL_ER]), thrust)[1]
+    return wing_jax.forces(model, np.zeros(3), np.zeros(3),
+                           float(row[COL_EL]), float(row[COL_ER]), thrust)[1]
 
 
 @pytest.mark.parametrize("axis", [0, 1, 2], ids=AXIS)

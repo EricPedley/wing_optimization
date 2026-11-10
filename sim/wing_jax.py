@@ -1,22 +1,39 @@
-"""JAX port of the strip + vortex-lattice aero model (sim/wing_model.py).
+"""The strip + vortex-lattice aero model, in JAX.
 
-Same equations, vectorized over the strips and differentiable, so the design
-optimizer (airfoil/airfoil_model.py) can evaluate a candidate wing with the
-aerodynamics the simulator flies it with -- sideslip, stall progression and
-elevon authority included.  test_wing_jax.py holds it to the numpy reference
-(and so, through test_wing_equiv.py, to the C++ TailsitterPhysics).
+The simulator flies the same equations in C++ (TailsitterPhysics,
+SimITL/src/sim/tailsitter.cpp); this one is vectorized and differentiable, so
+the design optimizer (airfoil/airfoil_model.py) evaluates a candidate wing
+with the aerodynamics it will be flown with -- sideslip, stall progression and
+elevon authority included.  test_wing_equiv.py holds the two to each other.
 
-A wing is a dict of scalars (`wing_from_params` builds one from the numpy
-Params, `airfoil_model.strip_wing` from optimizer variables); `strips` turns
-it into per-strip arrays.  Everything is in the aero frame (x forward, y
-right, z down), moments about the CG.
+A wing is a dict of scalars (`wing_from_params` builds one from a config's
+Params, sim/wing_config.py; `airfoil_model.strip_wing` from optimizer
+variables); `strips` turns it into per-strip arrays.  Everything is in the
+aero frame (x forward, y right, z down), moments about the CG.  `load` and
+`forces` are for one wing and one state at a time, as numpy.
 """
+
+import os
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
 jax.config.update("jax_enable_x64", True)
+
+# Compiled programs are kept on disk between runs (everything that imports
+# this, which is the optimizer and every tool on it): compiling the design
+# cost takes ~40 s, loading it ~1 s.  The key is the program itself, so a
+# change to the model or to a constant traced into it compiles afresh and an
+# unchanged one never does.  Least recently used entries go past the size
+# cap.  JAX_COMPILATION_CACHE_DIR moves it; set it empty to turn it off.
+_CACHE = os.environ.get("JAX_COMPILATION_CACHE_DIR",
+                        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                     ".jax_cache"))
+if _CACHE:
+    jax.config.update("jax_compilation_cache_dir", _CACHE)
+    jax.config.update("jax_persistent_cache_min_compile_time_secs", 1.0)
+    jax.config.update("jax_compilation_cache_max_size", 4 * 1024 ** 3)
 
 # The vortex lattice's influence matrix depends only on the planform, so it is
 # built and factored once per wing (strips) and every flight state costs only
@@ -54,14 +71,14 @@ WING_KEYS = (
     "flap_stall_deg", "flap_sat_deg", "flap_clmax_keep", "flap_post_fade_deg",
     "slipstream_dev", "slipstream_width",
     "cd0", "flap_drag_k", "cdmax", "cd0_form_factor", "cd0_tc_ref",
-    # the break section between root and tip (wing_model.Params fills in the
+    # the break section between root and tip (wing_config.Params fills in the
     # straight line when a config has none)
     "break_t", "break_chord", "tc_break", "a1_break", "a2_break",
     "le_sweep_outer_deg", "sweep_c4_outer_deg", "hinge_sweep_outer_deg",
     # incidence at the root and the break (the tip's is twist_tip_deg), on
     # the same t^n scale as the camber, and the leading-edge heights of the
     # break and tip sections above the root chord plane (m, up), and the
-    # CG's (wing_model.Params defaults: untwisted root, a flat wing, CG on
+    # CG's (wing_config.Params defaults: untwisted root, a flat wing, CG on
     # the root plane)
     "twist_root_deg", "twist_break_deg", "z_break", "z_tip", "cgZ",
     # quarter-chord sweep past which a panel stops lifting (see LIFT_FADE_DEG)
@@ -73,8 +90,8 @@ WING_KEYS = (
 # A panel swept past lift_cutoff_sweep_deg is outside what sweep theory (and
 # this model) describes, so instead of being forbidden it is made not to
 # lift: section lift, circulation and moment fade linearly to zero across
-# +-LIFT_FADE_DEG of the cutoff, while its drag stays.  wing_model.py and
-# TailsitterPhysics use the same ramp.
+# +-LIFT_FADE_DEG of the cutoff, while its drag stays.  TailsitterPhysics
+# uses the same ramp.
 LIFT_FADE_DEG = 5.0
 
 
@@ -86,7 +103,12 @@ def lift_scale(lam_rad, cutoff_deg):
 
 def wing_from_params(p):
     """The numpy model's Params as a JAX wing dict."""
-    return {k: float(getattr(p, k)) for k in WING_KEYS}
+    w = {k: float(getattr(p, k)) for k in WING_KEYS}
+    if p.fins:
+        w["fins"] = jnp.asarray(p.fins, float)
+    if p.winglet is not None:
+        w["winglet"] = {k: (v if k == "n" else jnp.asarray(v, float)) for k, v in p.winglet.items()}
+    return w
 
 
 def span_cover(ay, dy, lo, hi):
@@ -100,7 +122,7 @@ def span_cover(ay, dy, lo, hi):
 
 
 def strips(w, n=33):
-    """Per-strip arrays, same layout as wing_model.build_strips."""
+    """Per-strip arrays, same layout as TailsitterPhysics::buildStrips."""
     n = max(3, n | 1)
     semi = 0.5 * w["span"]
     f0 = jnp.clip(w["root_half_width"] / semi, 0.0, 1.0)
@@ -180,8 +202,64 @@ def strips(w, n=33):
     s["lift"] = jnp.where(tapered, s["lift"], c_frac)
     s["xLift"] = jnp.where(tapered, s["leX"] + 0.25 * s["chord"], c_x)
     s["camber_max"] = camber_max(s["a1"], s["a2"])
+    side = jnp.where(s["right"], 1.0, -1.0)
+    s["s_hat"], s["z_down"], s["c_flat"] = _frames(s["lam"], s["gam"], side)
+    s["ds"] = s["dy"] / jnp.cos(s["gam"])
+    tl, tg = jnp.tan(s["lam"]), jnp.tan(s["gam"])
+    s["k_len"] = jnp.sqrt(1.0 + tl * tl + tg * tg) * jnp.cos(s["gam"])
+    s["wing"] = jnp.ones(n, bool)
+    wl = w.get("winglet")
+    if wl is not None:
+        wr, wl_ = winglet_strips(w, 1.0), winglet_strips(w, -1.0)
+        s = {k: jnp.concatenate([v, wr[k], wl_[k]]) for k, v in s.items()}
+        # where each winglet strip sits on its curve, for the lattice
+        s.update({k: jnp.concatenate([wr[k], wl_[k]]) for k in ("u0", "u1", "uc")})
     s.update(_lattice(w, s, loft))
     return s
+
+
+def winglet_loft(wl, u):
+    """(chord, le, y, z, tc, a1, a2, twist) of the right winglet at u, linear
+    between its stations (wing_config.Params.winglet)."""
+    return tuple(jnp.interp(u, wl["u"], wl[k])
+                 for k in ("chord", "le", "y", "z", "tc", "a1", "a2", "twist"))
+
+
+def winglet_point(w, u, side, xi):
+    """Aero points about the CG xi along the winglet's chord at u (broadcast
+    over u's and xi's leading axes: u (m,), xi (k,) -> (m, k, 3))."""
+    c, le, y, z = winglet_loft(w["winglet"], u)[:4]
+    u_ = lambda a: a[:, None] + 0.0 * xi[None, :]
+    return jnp.stack([w["cgX"] - (le[:, None] + xi[None, :] * c[:, None]),
+                      u_(side * y), u_(w["cgZ"] - z)], -1)
+
+
+def winglet_strips(w, side):
+    """One winglet's strips, inboard to outboard:
+    frames from the curve, so a fin at 90 deg needs no tangent of it."""
+    wl = w["winglet"]
+    m, L = wl["n"], wl["u"][-1]
+    k = jnp.arange(m)
+    u0, u1 = L * k / m, L * (k + 1) / m
+    uc = 0.5 * (u0 + u1)
+    c, le, y, z, tc, a1, a2, tw = winglet_loft(wl, uc)
+    q = jnp.array([0.25])
+    d = (winglet_point(w, u1, side, q) - winglet_point(w, u0, side, q))[:, 0]
+    nd = jnp.linalg.norm(d, axis=-1)
+    s_hat = d / nd[:, None]
+    hyz = jnp.sqrt(s_hat[:, 1] ** 2 + s_hat[:, 2] ** 2)
+    z_down = side * jnp.stack([jnp.zeros(m), -s_hat[:, 2], s_hat[:, 1]], -1) / hyz[:, None]
+    ds = jnp.sqrt(d[:, 1] ** 2 + d[:, 2] ** 2)
+    lam = jnp.arctan2(-s_hat[:, 0], hyz)
+    full = lambda v: jnp.full(m, v)
+    return dict(
+        y=side * y, dy=jnp.abs(d[:, 1]), t=full(1.0), chord=c, tc=tc, leX=le, a1=a1, a2=a2,
+        twist=tw, twist0=full(w["twist_root_deg"] * DEG2RAD), zUp=z,
+        gam=jnp.arctan2(-d[:, 2], jnp.abs(d[:, 1])), lam=lam, lam_h=lam,
+        flap=full(0.0), right=full(side > 0), lift=lift_scale(lam, w["lift_cutoff_sweep_deg"]),
+        xLift=le + 0.25 * c, camber_max=camber_max(a1, a2),
+        s_hat=s_hat, z_down=z_down, c_flat=side * jnp.cross(s_hat, z_down), ds=ds, k_len=nd / ds,
+        wing=full(False), u0=u0, u1=u1, uc=uc)
 
 
 def _frames(lam, gam, side):
@@ -238,6 +316,8 @@ def _lattice(w, s, loft):
     """
     y, dy = s["y"], s["dy"]
     n = y.shape[0]
+    nw = s["u0"].shape[0] // 2 if "u0" in s else 0
+    nm = n - 2 * nw
     _, xi_b, xi_c, flap_panel = chord_stations(w["x_hinge"])
 
     def pts(yy, xi):
@@ -246,22 +326,29 @@ def _lattice(w, s, loft):
             w["cgX"] - (le[:, None] + xi[None, :] * c[:, None]),
             yy[:, None] + 0.0 * xi[None, :],
             w["cgZ"] - z[:, None] + 0.0 * xi[None, :]), -1)        # (n, N_CHORD, 3)
-    A = pts(y - 0.5 * dy, xi_b).reshape(-1, 3)
-    B = pts(y + 0.5 * dy, xi_b).reshape(-1, 3)
-    # where each horseshoe's trailing legs leave the wing (its edges' TE)
     one = jnp.ones(N_CHORD)
-    TEa = pts(y - 0.5 * dy, one).reshape(-1, 3)
-    TEb = pts(y + 0.5 * dy, one).reshape(-1, 3)
-    P = pts(y, xi_c).reshape(-1, 3)
+    ym, dym = y[:nm], dy[:nm]
+    # edges a and b of each strip's bound legs (+y on both halves), and
+    # where its trailing legs leave the wing (the edges' TE)
+    edge = {"A": pts(ym - 0.5 * dym, xi_b), "B": pts(ym + 0.5 * dym, xi_b),
+            "TEa": pts(ym - 0.5 * dym, one), "TEb": pts(ym + 0.5 * dym, one), "P": pts(ym, xi_c)}
+    if nw:
+        # (u0, u1, uc are the winglet strips' alone: right, then left)
+        for sl, side in ((slice(0, nw), 1.0), (slice(nw, 2 * nw), -1.0)):
+            u0, u1, uc = s["u0"][sl], s["u1"][sl], s["uc"][sl]
+            ua, ub = (u0, u1) if side > 0 else (u1, u0)
+            add = {"A": winglet_point(w, ua, side, xi_b), "B": winglet_point(w, ub, side, xi_b),
+                   "TEa": winglet_point(w, ua, side, one), "TEb": winglet_point(w, ub, side, one),
+                   "P": winglet_point(w, uc, side, xi_c)}
+            edge = {k: jnp.concatenate([edge[k], add[k]]) for k in edge}
+    A, B, TEa, TEb, P = (edge[k].reshape(-1, 3) for k in ("A", "B", "TEa", "TEb", "P"))
     far = jnp.array([-WAKE_LENGTH, 0.0, 0.0])
     # horseshoe: in from far downstream to A, along the bound leg A -> B
     # (+y on both halves, so positive circulation is lift), back out from B
     Pi = P[:, None, :]
     v = (_segment(Pi, (A + far)[None], A[None]) + _segment(Pi, A[None], B[None])
          + _segment(Pi, B[None], (B + far)[None]))                 # (N, N, 3)
-    side = jnp.where(y > 0.0, 1.0, -1.0)
-    _, z_down, _ = _frames(s["lam"], s["gam"], side)
-    n0 = jnp.repeat(z_down, N_CHORD, axis=0)                       # (N, 3)
+    n0 = jnp.repeat(s["z_down"], N_CHORD, axis=0)                  # (N, 3)
     aic = jnp.sum(v * n0[:, None, :], -1)
     # its explicit inverse: 165 x 165, so every per-state solve is a plain
     # matrix product -- the GPU's best case, and the batched LU solve's
@@ -322,14 +409,15 @@ def cl_max(w, s, re):
 
 
 def cd0_for(w, tc):
-    """A strip's attached-flow profile drag (wing_model.cd0_for)."""
+    """A strip's attached-flow profile drag: cd0, quoted at cd0_tc_ref, grown
+    with the section's thickness when cd0_form_factor is on."""
     ff = lambda t: 1.0 + 2.7 * t + 100.0 * t ** 4
     return w["cd0"] * (1.0 + w["cd0_form_factor"] * (ff(tc) / ff(w["cd0_tc_ref"]) - 1.0))
 
 
 def flap_fade(w, a_curve, a_s):
     """The share of the flap's Cl_max shift a section keeps: 1 to its stall,
-    0 flap_post_fade_deg past it (wing_model.flap_fade)."""
+    0 flap_post_fade_deg past it."""
     return jnp.clip(1.0 - (jnp.abs(a_curve) - a_s) / (w["flap_post_fade_deg"] * DEG2RAD), 0.0, 1.0)
 
 
@@ -369,16 +457,16 @@ def _frame(w, s, vel, omega, thrust_rl):
     v = vel[None, :] + jnp.cross(omega[None, :], r)
 
     ay = jnp.abs(y)
-    in_wash = span_cover(ay, s["dy"], w["motor_y"] - half_wash, w["motor_y"] + half_wash)
+    in_wash = jnp.where(s["wing"], span_cover(ay, jnp.maximum(s["dy"], 1e-9), w["motor_y"] - half_wash,
+                                              w["motor_y"] + half_wash), 0.0)    # none on a winglet
     thrust = jnp.where(s["right"], thrust_rl[0], thrust_rl[1])
     wash = induced_velocity(thrust, v[:, 0], disk_area)
     v = v.at[:, 0].add(in_wash * w["slipstream_dev"] * 2.0 * wash)
 
     lam = s["lam"]
-    side = jnp.where(s["right"], 1.0, -1.0)
     # the section frame (see _frames): dihedral tilts the normal outboard,
     # which is what makes sideslip load the two halves unequally in roll
-    s_hat, z_down, c_flat = _frames(lam, s["gam"], side)
+    s_hat, z_down, c_flat = s["s_hat"], s["z_down"], s["c_flat"]
     ct, stw = jnp.cos(s["twist"])[:, None], jnp.sin(s["twist"])[:, None]
     c_hat = c_flat * ct - z_down * stw
     n_hat = c_flat * stw + z_down * ct
@@ -422,8 +510,7 @@ def flow(w, s, vel, omega, elevons, thrust_rl):
     a_s = clmax / (2.0 * jnp.pi)
     # circulation -> 2D effective angle: Kutta-Joukowski on the swept,
     # raised bound leg (length dy*k) against the section's force on its area
-    tl, tg = jnp.tan(lam), jnp.tan(s["gam"])
-    k_len = jnp.sqrt(1.0 + tl * tl + tg * tg) * jnp.cos(s["gam"])
+    k_len = s["k_len"]
     gam_to_alpha = k_len / (jnp.pi * vfl * chord)
     lift = s["lift"]
     H = s["vlm_H"]
@@ -516,15 +603,38 @@ def flow(w, s, vel, omega, elevons, thrust_rl):
 
 
 def forces_moments(w, s, vel, omega, elevons, thrust_rl=(0.0, 0.0)):
-    """Aero force and moment about the CG (wing_model.forces_moments).  With
+    """Aero force and moment about the CG (TailsitterPhysics::computeForces).  With
     ``elevons`` (k, 2), k conditions sharing one lifting-line solve (see
     flow); F and M are then (k, 3)."""
     vel, omega = jnp.asarray(vel, float), jnp.asarray(omega, float)
     elevons, thrust_rl = jnp.asarray(elevons, float), jnp.asarray(thrust_rl, float)
     q = flow(w, s, vel, omega, elevons, thrust_rl)
     if elevons.ndim == 2:
-        return jax.vmap(lambda q: _forces(w, s, q, thrust_rl))(q)
-    return _forces(w, s, q, thrust_rl)
+        F, M = jax.vmap(lambda q: _forces(w, s, q, thrust_rl))(q)
+    else:
+        F, M = _forces(w, s, q, thrust_rl)
+    if w.get("fins") is not None:
+        Ff, Mf = fin_forces(w, vel, omega)
+        F, M = F + Ff, M + Mf
+    return F, M
+
+
+def fin_forces(w, vel, omega):
+    """Vertical fins / winglets, w["fins"] rows of (x fwd of the CG, y right
+    of it, z below it, area, aspect h^2/S): flat plates in the body x-z plane,
+    an attached lift slope plus cross-flow drag on the side flow and skin
+    friction on both faces; no wing interference, no prop wash
+    (TailsitterPhysics)."""
+    fins = w["fins"]
+    r, S, ar = fins[:, :3], fins[:, 3], fins[:, 4]
+    v = vel[None, :] + jnp.cross(omega[None, :], r)
+    a = 2.0 * jnp.pi * ar / (2.0 + jnp.sqrt(ar * ar + 4.0))
+    b = jnp.arctan2(v[:, 1], jnp.abs(v[:, 0]) + 1e-6)
+    cn = a * jnp.sin(b) * jnp.cos(b) + 1.2 * jnp.sin(b) * jnp.abs(jnp.sin(b))
+    f = jnp.stack([-0.5 * RHO * jnp.abs(v[:, 0]) * v[:, 0] * 2.0 * w["cd0"] * S,
+                   -0.5 * RHO * (v[:, 0] ** 2 + v[:, 1] ** 2) * S * cn,
+                   jnp.zeros_like(S)], 1)
+    return jnp.sum(f, 0), jnp.sum(jnp.cross(r, f), 0)
 
 
 def _forces(w, s, q, thrust_rl):
@@ -537,7 +647,7 @@ def _forces(w, s, q, thrust_rl):
     cd = cd + q["flap_cd"]
     cm = jnp.where(q["rev"], 0.0, 0.25 * jnp.pi * (s["a2"] - s["a1"]) + q["flap_m"]) * s["lift"]
     qd = 0.5 * RHO * q["v2"]
-    dA = chord * dy / jnp.cos(s["gam"])          # along the panel
+    dA = chord * s["ds"]                          # along the panel
     sa, ca = jnp.sin(a_flow)[:, None], jnp.cos(a_flow)[:, None]
     xs = jnp.where(q["rev"], -1.0, 1.0)[:, None]
     f_dir = q["c_hat"] * (sa * xs) + q["n_hat"] * (-ca)
@@ -577,3 +687,28 @@ def wind(V, alpha_deg, beta_deg):
     """Body-frame air velocity for airspeed, angle of attack and sideslip."""
     a, b = alpha_deg * DEG2RAD, beta_deg * DEG2RAD
     return V * jnp.stack([jnp.cos(b) * jnp.cos(a), jnp.sin(b), jnp.cos(b) * jnp.sin(a)])
+
+
+class Model:
+    """One wing, its strips, and its forces at one state jitted: `load`."""
+
+    def __init__(self, params):
+        self.params = params
+        self.w = wing_from_params(params)
+        self.s = strips(self.w, params.num_strips)
+        w, s = self.w, self.s
+        self._f = jax.jit(lambda v, o, e, t: forces_moments(w, s, v, o, e, t))
+
+
+def load(path=None):
+    """The Model of a config file (sim/as_built.json by default)."""
+    from sim import wing_config
+    return Model(wing_config.load(path or wing_config.AS_BUILT))
+
+
+def forces(model, vel, omega, elevon_l_deg, elevon_r_deg, thrust_rl=(0.0, 0.0)):
+    """(F, M) as numpy, aero frame about the CG, for a body velocity and rate,
+    the left and right elevons in degrees and the {right, left} thrust (N)."""
+    F, M = model._f(jnp.asarray(vel, float), jnp.asarray(omega, float),
+                    jnp.array([elevon_l_deg, elevon_r_deg], float), jnp.asarray(thrust_rl, float))
+    return np.asarray(F), np.asarray(M)

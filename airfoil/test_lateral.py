@@ -1,6 +1,6 @@
 """airfoil.lateral: the departure constraints on the built design, and what
 twist does to them.  The aerodynamics is sim/wing_jax.py, which
-sim/test_wing_jax.py ties to the simulator's model."""
+sim/test_wing_equiv.py ties to the simulator's model."""
 
 import json
 from pathlib import Path
@@ -289,3 +289,48 @@ def test_pole_margin_is_the_dominant_root_with_its_gradient():
         h = 1e-6 / np.max(np.abs(u / c.clip(1e-9)))
         fd = (float(f(jnp.asarray(c + h * u))) - float(f(jnp.asarray(c - h * u)))) / (2 * h)
         assert g @ u == pytest.approx(fd, rel=1e-3, abs=1e-6)
+
+
+@pytest.fixture
+def winglet_on():
+    am.WINGLET = True
+    yield
+    am.WINGLET = False
+
+
+def test_winglet_starts_on_the_tip_and_weighs(built, winglet_on):
+    """The winglet's first station is the wing's tip section; it is a hollow
+    shell like the wing (a few grams, not tens), counted in the mass and the
+    roll inertia; and the strip model carries it."""
+    g = am.unpack(built)
+    pf = am.planform_of(g)
+    st = am.winglet_stations(pf)
+    assert float(st["y"][0]) == pytest.approx(0.5 * float(g["span"]))
+    assert float(st["z"][0]) == pytest.approx(float(pf.z[3]))
+    assert float(st["chord"][0]) == pytest.approx(float(pf.chord[3]))
+    assert float(st["twist_deg"][0]) == pytest.approx(float(pf.inc[3]))
+    m_w = float(am.winglet_items(pf)[0])
+    assert 0.5e-3 < m_w < 10e-3
+    r_on = am.evaluate(built)
+    am.WINGLET = False
+    r_off = am.evaluate(built)
+    assert float(r_on["mass"] - r_off["mass"]) == pytest.approx(m_w, rel=1e-6)
+    assert float(r_on["i_roll"]) > float(r_off["i_roll"])
+    am.WINGLET = True
+    s = lateral.wing_jax.strips(lateral.strip_wing(am, g, r_on))
+    assert int(jnp.sum(~s["wing"])) == 2 * am.WINGLET_STRIPS
+
+
+def test_downward_winglet_opposes_roll_from_sideslip(built, winglet_on):
+    """A winglet hanging down rolls the wing into the slide, against the
+    swept wing's roll away from it; turned up (cant past 180 is not in the
+    box, so a flat one stands in) it does less."""
+    def roll(cant):
+        p = with_vars(built, winglet_cant_deg=cant, winglet_height=0.03)
+        g, r = am.unpack(p), am.evaluate(p)
+        w = lateral.strip_wing(am, g, r)
+        s = lateral.wing_jax.strips(w)
+        F, M = lateral.wing_jax.forces_moments(w, s, lateral.wing_jax.wind(10.0, 3.0, 10.0),
+                                               jnp.zeros(3), jnp.zeros(2))
+        return float(M[0])
+    assert roll(90.0) > roll(0.0)

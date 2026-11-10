@@ -18,8 +18,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def _score_doc(doc):
     """The aero3d score for a wing config dict (not a file)."""
     import json as _json
-    from sim import wing_model, wing_jax
-    p = wing_model.Params(_json.loads(_json.dumps(doc)))
+    from sim import wing_config, wing_jax
+    p = wing_config.Params(_json.loads(_json.dumps(doc)))
     w = wing_jax.wing_from_params(p)
     return aero3d.evaluate(am, w, wing_jax.strips(w, p.num_strips))
 
@@ -120,9 +120,9 @@ def test_yaw_authority_does_not_depend_on_the_throttle():
     small only where the yaw moment happened to vanish: a notch the optimizer
     found."""
     import json
-    from sim import wing_model
+    from sim import wing_config
     with open(os.path.join(os.path.dirname(__file__), "..", "sim", "as_built.json")) as f:
-        w = wing_jax.wing_from_params(wing_model.Params(json.load(f)))
+        w = wing_jax.wing_from_params(wing_config.Params(json.load(f)))
     s = wing_jax.strips(w)
     t_max = am.THRUST_PER_MOTOR * aero3d.G
     env = {"airspeed": np.full(3, 12.0), "alpha": np.full(3, 8.0), "beta": np.full(3, 10.0),

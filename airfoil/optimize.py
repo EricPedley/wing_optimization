@@ -153,6 +153,16 @@ BOUNDS = {
     "tip_incidence_deg": (-15.0, 15.0),
     # The centre strip: the hardware bay at its floor, up to a fuselage pod.
     "root_width": (am.ROOT_SECTION_WIDTH, 0.12),
+    # Winglets (am.winglet_stations), when am.WINGLET: from a straight
+    # extension of the tip to past vertical, any blend from tight to wide.
+    "winglet_cant_deg": (0.0, 120.0),
+    "winglet_radius": (0.003, 0.04),
+    "winglet_height": (0.003, 0.06),
+    "winglet_chord_frac": (0.2, 1.2),
+    "winglet_sweep_deg": (-20.0, 60.0),
+    "winglet_toe_deg": (-15.0, 15.0),
+    "winglet_tc": (0.06, 0.16),
+    "winglet_camber": (-0.06, 0.06),
 }
 
 
