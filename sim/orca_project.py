@@ -16,8 +16,11 @@ from the STLs sim.wing_cad wrote to sim/cad_out/<name>/, written beside them as
               layer by layer (closer together than one at a time allows).
   orientation every airframe part stands span-vertical, its sections in the
               bed's plane: the centre piece on a joint face, the wing panels on
-              their tips (winglet down, joint face up), the elevons inboard end
-              up (the pivot cone up), with plenty of tree support (SUPPORT).
+              their joint face (winglet up; the hinge's outboard pivot is a
+              recess in the panel, opening down), the elevons on their inboard
+              end, the servo's side (square to the hinge, so the hinge axis
+              vertical; the outboard pivot cone up), with plenty of tree
+              support (SUPPORT).
               The small parts lie on their biggest flat face.
   infill      the honeycomb the mass model assumes runs through each section's
               thickness (airfoil_model.INFILL_VOLUME_FRACTION: webs the local
@@ -85,19 +88,20 @@ def _frame(x_to, y_to):
 
 
 # span-vertical, chord along X, thickness along Y: the CAD frame's left (+y)
-# up, which puts the right wing's tip and the right elevon's outboard end
-# down; or its right up, for the left side's
+# up, which puts the right wing's joint face up and its tip down; or its right
+# up, which puts the right wing's joint face down
 LEFT_UP = _frame((1, 0, 0), (0, 0, 1))
 RIGHT_UP = _frame((1, 0, 0), (0, 0, -1))
+INBOARD_DOWN = "inboard down"     # an elevon: its inboard end face, square to the hinge, on the bed
 
-# part: (plate, rotation (or None to lay it on its biggest face), its
-# infill, whether a winglet fin gets its own)
+# part: (plate, rotation (or None to lay it on its biggest face, or
+# INBOARD_DOWN), its infill, whether a winglet fin gets its own)
 PARTS = {
     "fuselage": (1, LEFT_UP, LATERAL, False),
-    "elevon_right": (2, LEFT_UP, LATERAL, False),
-    "elevon_left": (2, RIGHT_UP, LATERAL, False),
-    "wing_right": (3, LEFT_UP, LATERAL, True),
-    "wing_left": (3, RIGHT_UP, LATERAL, True),
+    "elevon_right": (2, INBOARD_DOWN, LATERAL, False),
+    "elevon_left": (2, INBOARD_DOWN, LATERAL, False),
+    "wing_right": (3, RIGHT_UP, LATERAL, True),
+    "wing_left": (3, LEFT_UP, LATERAL, True),
     "servo_cover_right": (4, None, HARDWARE, False), "servo_cover_left": (4, None, HARDWARE, False),
     "fc_plate": (4, None, HARDWARE, False), "battery_clip": (4, None, HARDWARE, False),
     "motor_mount_right": (4, None, HARDWARE, False), "motor_mount_left": (4, None, HARDWARE, False),
@@ -270,6 +274,17 @@ def _rz(deg):
     return np.array([[c, -s_, 0], [s_, c, 0], [0, 0, 1]])
 
 
+def inboard_down(d, side):
+    """An elevon on its inboard end face (the servo's side): the face is
+    square to the hinge axis, so the axis goes vertical, outboard up, and the
+    chord (square to the axis in plan, forward) along X."""
+    from sim.wing_cad import hinge_frame
+    _, a, aft, *_ = hinge_frame(d, side)
+    R = _to_down(-a)
+    c = R @ -aft
+    return _rz(-np.degrees(np.arctan2(c[1], c[0]))) @ R
+
+
 def fin_thickness(d, side):
     """The winglet fin's thickness direction, CAD frame: square to its
     curve in the y-z plane (wing_mesh.winglet_station's "up")."""
@@ -315,6 +330,8 @@ def parts(d, cad_dir):
         side = 1 if name.endswith("right") else -1
         if hardware:
             R = _flat_face_down(tris)
+        elif isinstance(R, str):
+            R = inboard_down(d, side)
         part = tris @ R.T
         lo, hi = part.reshape(-1, 3).min(0), part.reshape(-1, 3).max(0)
         if plate in BY_OBJECT and hi[0] - lo[0] > hi[1] - lo[1]:

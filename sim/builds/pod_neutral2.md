@@ -35,9 +35,11 @@ All sizes fit the 256 mm bed.
 | `motor_mount_left.stl`, `motor_mount_right.stl` | 7 x 11 x 11 | |
 
 The wing panels print standing on their joint face: the hinge's outboard pivot is a cone on
-the panel, pointing inboard, up off the bed. The elevon has the cone at its inboard end (into
-a socket in the centre piece) and the socket at its outboard end: print it with the inboard
-end up. The winglet's blend is a ruled loft through sections 2 mm apart, faceted at that
+the elevon's outboard end, pointing outboard into a recess in the panel, whose opening faces
+down. The elevon also has a cone at its inboard end, into a socket in the centre piece, so in
+this linkage build it has cones at both ends. The 3MF stands it on its inboard end, which suits
+the direct-drive elevon (`pod_direct`, a flat face there pressed over the servo horn) but
+leaves this one on its cone tip. The winglet's blend is a ruled loft through sections 2 mm apart, faceted at that
 pitch.
 
 These are solid CAD volumes. The mass budget assumes a 0.4 mm shell at 860 kg/m3 as
@@ -53,8 +55,8 @@ presets (the LW-PLA process, filaments as in your last wing project, textured PE
 | Plate | Parts | Orientation | Infill |
 |---|---|---|---|
 | 1 | centre piece | span vertical, on a joint face | lateral honeycomb through the thickness |
-| 2 | elevons | span vertical, inboard end up (the pivot cone up) | lateral honeycomb through the thickness |
-| 3 | wing panels | span vertical, on the tip (winglet down), joint face up | lateral honeycomb through the wing's thickness, the winglet fin a modifier to plain honeycomb (6 deg off its thickness) |
+| 2 | elevons | on the inboard end face (servo side), hinge axis vertical, outboard pivot cone up | lateral honeycomb through the thickness |
+| 3 | wing panels | span vertical, on the joint face (winglet up) | lateral honeycomb through the wing's thickness, the winglet fin a modifier to plain honeycomb (6 deg off its thickness) |
 | 4 (by layer) | servo covers, FC plate, battery clip, motor mounts | each on its biggest flat face | PETG on extruder 4, gyroid 25%, 3 walls |
 
 The airframe parts carry plenty of tree support: from the part as well as the plate,

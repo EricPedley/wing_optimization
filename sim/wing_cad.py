@@ -46,9 +46,10 @@ Features, after the Onshape "Flying Wing" part studio:
   hinge            the elevon split off along the physics' hinge line: its
                    nose an arc about the hinge axis covering the whole depth
                    (5.25 mm as built), in a socket 0.43 mm clear; it turns on
-                   two conical pivots on the axis -- the inboard one on the
-                   body into the elevon, the outboard one on the elevon into
-                   the wing panel
+                   two conical pivots on the axis, both on the elevon: the
+                   inboard one into the centre piece, the outboard one into
+                   the wing panel (so the panel, standing on its joint face,
+                   has only a recess facing down, not a cone)
   horn             a 2 mm tab under the elevon where the rod meets it, its hole
                    along the hinge at the linkage's horn point and its root
                    raked aft of the hole; the wing is notched round the tab's
@@ -363,24 +364,25 @@ def _cone(bd, base, axis, r0, r1, h):
 
 
 def pivots(d, side):
-    """The hinge's two conical pivots on the axis, both pointing inboard: (on
-    the elevon, recess in the centre piece) at the inboard end, (on the wing
-    panel, recess in the elevon) at the outboard end.  Each reaches across the
-    end gap and PIVOT[2] into the other part.  (As built it was the other way
-    round at the inboard end: a cone standing inside the centre piece's
-    socket, which does not print; the panel prints standing on its joint
-    face, so its cone stands up off it.)"""
+    """The hinge's two conical pivots on the axis, both standing off the
+    elevon's ends: inboard into a recess in the centre piece, outboard into
+    one in the wing panel.  Each reaches across the end gap and PIVOT[2] into
+    the other part.  (The outboard one used to stand on the panel, pointing
+    inboard; on the elevon it lets the panel print standing on its joint face
+    -- the recess's opening facing down -- and the elevon on its inboard end,
+    the cone pointing up.  The panel still slides on along y: the hinge is
+    off y by less than the cone's half angle.)"""
     bd = _bd()
     p, a, _, e0, e1 = hinge_frame(d, side)
     r0, r1, h = PIVOT
     c = PIVOT_CLEAR
     base_in = p + a * e0                                # the elevon's inboard end face
-    base_out = p + a * (e1 + SPAN_GAP)                  # the panel's end face
+    base_out = p + a * e1                               # its outboard end face
     return {
         "elevon_add": _cone(bd, base_in, -a, r0, r1, SPAN_GAP + h),
         "body_cut": _cone(bd, base_in, -a, r0 + c, r1 + c, SPAN_GAP + h + c),
-        "body_add": _cone(bd, base_out, -a, r0, r1, SPAN_GAP + h),
-        "elevon_cut": _cone(bd, base_out, -a, r0 + c, r1 + c, SPAN_GAP + h + c),
+        "elevon_add_out": _cone(bd, base_out, a, r0, r1, SPAN_GAP + h),
+        "body_cut_out": _cone(bd, base_out, a, r0 + c, r1 + c, SPAN_GAP + h + c),
     }
 
 
@@ -1333,8 +1335,8 @@ def build(d, L=None, R=None):
             # inboard bearing, no cone there; the outboard cone as ever
             dp = dd_parts(d, L, T, side)
             el, socket = elevon_tools(d, side, R, s_in=dp["elevon_from"])
-            parts[name] = (wing & el) - dp["horn"] - pv["elevon_cut"]
-            body = body - socket + pv["body_add"]
+            parts[name] = (wing & el) - dp["horn"] + pv["elevon_add_out"]
+            body = body - socket - pv["body_cut_out"]
             continue
         el, socket = elevon_tools(d, side, R)
         *_, s_tab, _ = linkage(d, L, T, side)
@@ -1343,8 +1345,8 @@ def build(d, L=None, R=None):
         body_ = wing & el
         for c_ in elevon_relief(d, L, T, side):
             body_ = body_ - c_
-        parts[name] = body_ + pv["elevon_add"] + hrn - pv["elevon_cut"]
-        body = body - socket + pv["body_add"] - pv["body_cut"]
+        parts[name] = body_ + pv["elevon_add"] + hrn + pv["elevon_add_out"]
+        body = body - socket - pv["body_cut"] - pv["body_cut_out"]
         s_run = linkage(d, L, T, side)[1]
         for n_ in horn_notch(d, side, s_tab, L["horn"]["x"], L["horn"]["y"], d["elevonMaxDeg"],
                              -np.sign(s_run - s_tab) * (ROD_STUB + ROD_R + 0.2)):
