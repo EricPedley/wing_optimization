@@ -620,8 +620,7 @@ def dd_parts(d, L, T, side):
     # slides on along the axis) to the horn's outer face
     Th = np.diag([1.0, sgn, 1.0, 1.0]) @ T["servo_horn"]
     hv = comp.read_stl(os.path.join(comp.DIR, "servo_horn.stl")).reshape(-1, 3) * 1e3
-    xz = hv[:, [0, 2]]
-    xz = xz[ConvexHull(xz).vertices]
+    xz = _horn_outline(hv)
     o = _servo_point(Th, (0.0, 0.0, 0.0))
     ex, ey = _servo_point(Th, (1.0, 0.0, 0.0)) - o, _servo_point(Th, (0.0, 1.0, 0.0)) - o
     y0, y1 = -1.0, float(hv[:, 1].max())
@@ -631,6 +630,27 @@ def dd_parts(d, L, T, side):
     horn = _prism(bd, plane, [(u, sz * v) for u, v in xz], y1 - y0, grow=HORN_PRESS)
     return {"pocket": pocket, "cover": cover, "horn": horn,
             "elevon_from": e0 - _dd_output_mm() + DD_FACE_GAP}
+
+
+def _horn_outline(hv, n=48):
+    """The servo horn's outline square to the output (servo x, z; mm) from
+    its mesh hv: the disc round the axis and the round-ended arm down to its
+    tip, waist and all.  Not their hull, whose tangents bridge the waist and
+    leave the arm's flanks loose in the pocket, so the elevon slips on it."""
+    from sim import components as comp
+    cx, cz = comp.HORN_AXIS
+    r = comp.HORN_DISC_R
+    arm = hv[hv[:, 2] < cz - r]                        # below the disc
+    x0, x1 = float(arm[:, 0].min()), float(arm[:, 0].max())
+    w = 0.5 * (x1 - x0)
+    ax_ = 0.5 * (x0 + x1)
+    tip = float(hv[:, 2].min()) + w                    # the arm's end's centre
+    # where the arm's flanks meet the disc, then round the disc's top
+    q0 = np.arctan2(-np.sqrt(r * r - (x1 - cx) ** 2), x1 - cx)
+    q1 = np.arctan2(-np.sqrt(r * r - (x0 - cx) ** 2), x0 - cx) + 2 * np.pi
+    pts = [(cx + r * np.cos(q), cz + r * np.sin(q)) for q in np.linspace(q0, q1, n)]
+    pts += [(ax_ + w * np.cos(q), tip + w * np.sin(q)) for q in np.linspace(np.pi, 2 * np.pi, n // 2)]
+    return np.array(pts)
 
 
 def _dd_output_mm():
