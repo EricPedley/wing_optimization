@@ -83,7 +83,7 @@ def sweep(le_deg, static_margin=0.05):
     return make
 
 
-def from_design(design, label, prop=None, winglet=False):
+def from_design(design, label, prop=None, winglet=False, direct_drive=False):
     """A wing straight out of the optimizer (``design``: design variable name
     -> value, airfoil_model.DESIGN_VARS or an older list, converted by
     airfoil_model.convert_legacy): geometry, mass, CG and inertia from the
@@ -91,17 +91,23 @@ def from_design(design, label, prop=None, winglet=False):
     hinge line from the planform.  Everything the design does not set (aero
     constants, motor/battery models, servo mapping) stays as built; the prop
     is ``prop`` (airfoil_model.PROPS, the one it was optimized with), or the
-    as-built one, and it has winglets if it was optimized with them."""
+    as-built one, and it has winglets if it was optimized with them, and its
+    servos on the hinge (airfoil_model.DIRECT_DRIVE) if it was designed so."""
     def make(doc):
         import airfoil.airfoil_model as am
-        was, was_wl = am.PROP, am.WINGLET
+        was, was_wl, was_dd = am.PROP, am.WINGLET, am.DIRECT_DRIVE
         am.use_prop(prop or was)
         am.WINGLET = bool(winglet)
+        am.DIRECT_DRIVE = bool(direct_drive)
         try:
-            return _make(doc, am)
+            d = _make(doc, am)
+            if direct_drive:
+                d["layout"]["servo"]["directDrive"] = True
+            return d
         finally:
             am.use_prop(was)
             am.WINGLET = was_wl
+            am.DIRECT_DRIVE = was_dd
 
     def _make(doc, am):
         import jax.numpy as jnp
@@ -269,7 +275,8 @@ def _pareto_designs():
                        ("pod_wl", "pod_sweep with blended winglets"),
                        ("pod_wl15", "15 mm blended winglets, shorter span"),
                        ("pod_neutral", "roll in sideslip near neutral: forward sweep, winglets"),
-                       ("pod_neutral2", "pod_neutral with a pod wide enough for the FC plate")):
+                       ("pod_neutral2", "pod_neutral with a pod wide enough for the FC plate"),
+                       ("pod_direct", "pod_neutral2 with the servos on the hinge, no linkage")):
         path = os.path.join(ROOT, "airfoil", f"{name}.json")
         if not os.path.exists(path):
             continue
@@ -279,7 +286,7 @@ def _pareto_designs():
         bad = ", ".join(sorted(pt["violations"])) or "feasible"
         label = (f"{what}: acro {pt['acro']:.2f}, {pt['cruise_power_w']:.2f} W ({bad})")
         out[name] = from_design(dict(zip(doc["design_vars"], pt["x"])), label, doc.get("prop"),
-                                   doc.get("winglet", False))
+                                   doc.get("winglet", False), doc.get("direct_drive", False))
     return out
 
 

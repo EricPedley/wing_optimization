@@ -31,7 +31,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 STRUCTURE = ("fuselage", "wing_left", "wing_right", "elevon_left", "elevon_right")
 PRINTED = ("fc_plate", "battery_clip", "motor_mount_left", "motor_mount_right",
-           "servo_cover_left", "servo_cover_right")
+           "servo_cover_left", "servo_cover_right", "joint_key_left", "joint_key_right")
 PARTS = {
     "battery": ("reference/battery.stl", "#E0A030"),
     "fc": ("reference/fc.stl", "#2E9E5B"),
@@ -124,13 +124,13 @@ def cut(m, axis, at, title, name, sdir, lim, cg=None):
         draw(ax, S[n], fc=PRINTED_COLOR, ec="#335", lw=0.6, zorder=2)
     seen = []
     for n, (_, col) in PARTS.items():
-        if S[n] is not None:
+        if S.get(n) is not None:
             draw(ax, S[n], fc=col, ec="#222", lw=0.7, alpha=0.9, zorder=3)
             seen.append(n.split("_")[0])
     # interference: a component in the structure or a printed part, or a
     # printed part in the structure it mounts to
     hits = []
-    bodies = [n for n in PARTS if S[n] is not None] + [n for n in PRINTED if S[n] is not None]
+    bodies = [n for n in PARTS if S.get(n) is not None] + [n for n in PRINTED if S.get(n) is not None]
     for n in bodies:
         for k in STRUCTURE + PRINTED:
             if k == n or S[k] is None or (n in PRINTED and k in PRINTED):

@@ -276,7 +276,9 @@ SERVO_BOXES = {
 }
 SERVO_HALF_DEPTH = 4.1
 SERVO_STROKE = 9.0                        # linkage: servo_travel_mm
-SERVO_WIRE_EXIT = (4.7, -21.8)            # the gearbox end, where the leads leave
+# where the lead leaves, x and y in the servo's frame: the body's end face (not
+# the gearbox stub), at the corner on the output's side, as on the servo itself
+SERVO_WIRE_EXIT = (-7.0, -18.0)
 # The horn, in the servo's frame: the disc on the slider, and the arm along
 # -z with two 0.8 mm holes, whose axes run along y through its plate.
 HORN_AXIS = (-4.0, 0.0)                   # x, z of the disc on the slider

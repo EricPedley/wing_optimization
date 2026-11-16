@@ -357,6 +357,24 @@ SERVO_MAX_FORCE = 0.5 * 9.81 * 0.01 / (0.0045 / np.sin(np.radians(45.0)))   # N
 # rather than pretending the prediction is tight.
 SERVO_FORCE_MARGIN = 1.5
 
+# Direct drive: no linkage.  The servo's output turns about an axis along its
+# 21.8 mm side, on the output (+y) face at HORN_AXIS -- 4 mm from one end of
+# its 16 mm length, at mid-depth (sim.components) -- so it lies flat in the
+# wing as in its linkage pocket, turned 180 deg about that axis, with the
+# axis on the hinge line and its output face at the elevon's inboard end.
+# The body is then DD_BODY_FWD ahead of the hinge and DD_BODY_AFT behind it,
+# and the elevon is driven through the horn disc on the output (DD_OUTPUT).
+# The throw is the servo's own (+-45 deg, as the linkage was built to give),
+# and SERVO_MAX_FORCE's arm turns its force back into the rated torque.
+# The design variables that place the servo and shape the linkage are then
+# unused: the servo's station follows from the hinge and the elevon.
+DIRECT_DRIVE = False
+DD_BODY_FWD = 0.01194        # m, body ahead of the output axis
+DD_BODY_AFT = 0.00405        # m, behind it
+DD_OUTPUT = 0.0005 + 0.00385 # m, output face to the elevon's end: gap, slider and horn disc
+DD_THROW_DEG = 45.0
+DD_ARM = 0.0045 / np.sin(np.radians(45.0))   # m, SERVO_MAX_FORCE's arm
+
 # Wiring reach.  Both are hard limits set by the harness that already exists,
 # not by aerodynamics, and both bind against things the optimizer wants: it
 # pushes the motors outboard for yaw authority and the servos outboard to sit
@@ -2260,6 +2278,61 @@ def hinge_cover(g, pf, n=17):
     return jnp.minimum(cover[0], cover[-1]), jnp.min(cover)
 
 
+def hinge_line_at(g, pf, y):
+    """The straight hinge axis (hinge_cover's) at span station ``y``, m: (x
+    aft of the root LE, height above the root chord plane).  Off the elevon's
+    ends it is the same line carried on."""
+    semi = 0.5 * pf.span
+    ends = jnp.stack([g["elevon_inboard_y"], g["elevon_outboard_y"]])
+    s = pf_at(pf, jnp.clip(ends / semi, 0.0, 1.0))
+    x = s.le + g["x_hinge"] * s.chord
+    z = section_height(s, g["x_hinge"]) + camber_line(g["x_hinge"], s.a1, s.a2) * s.chord
+    t = (y - ends[0]) / jnp.maximum(ends[1] - ends[0], 1e-9)
+    return x[0] + t * (x[1] - x[0]), z[0] + t * (z[1] - z[0])
+
+
+def direct_drive_station(g, pf):
+    """The direct-drive servo body's centre: (span station, x aft of the root
+    LE), m.  Its output face DD_OUTPUT inboard of the elevon, the body
+    SERVO_WIDTH (gearbox included) inboard of that, along the hinge."""
+    y = g["elevon_inboard_y"] - DD_OUTPUT - 0.5 * SERVO_WIDTH
+    xh, _ = hinge_line_at(g, pf, y)
+    return y, xh - 0.5 * (DD_BODY_FWD - DD_BODY_AFT)
+
+
+def direct_drive_slack(g, pf, ny=5, nx=7):
+    """How far the direct-drive servo's box clears the skins, m: the least
+    of (upper surface - top - roof) and (bottom - lower surface - cover) over
+    its footprint.  The box is centred on the hinge axis in depth, runs
+    DD_BODY_FWD ahead of it and DD_BODY_AFT behind, across SERVO_WIDTH inboard
+    of the output face, and is turned about the axis to the chord line of the
+    section at its middle (like the linkage servo's pocket, which pitches with
+    its section).  Its pocket opens to the belly behind a cover, as that one's
+    does."""
+    semi = 0.5 * pf.span
+    y1 = g["elevon_inboard_y"] - DD_OUTPUT
+    ys = jnp.linspace(y1 - SERVO_WIDTH, y1, ny)
+    yc, _ = direct_drive_station(g, pf)
+    slope = -jnp.tan(jnp.radians(pf_at(pf, jnp.clip(yc / semi, 0.0, 1.0)).inc))
+    d = jnp.linspace(-DD_BODY_FWD, DD_BODY_AFT, nx)
+    xh, zh = hinge_line_at(g, pf, ys)
+    x = xh[:, None] + d[None, :]
+    zc = zh[:, None] + slope * d[None, :]
+    s = pf_at(pf, jnp.clip(ys / semi, 0.0, 1.0))
+    c = jnp.maximum(s.chord, 1e-9)[:, None]
+    u = (x - s.le[:, None]) / c
+    uc = jnp.clip(u, 0.0, 1.0)
+    sec = Section(*(v[:, None] for v in s))
+    mid = section_height(sec, uc) + camber_line(uc, sec.a1, sec.a2) * c
+    half = 0.5 * thickness_at(uc, sec.thick)
+    # off the section's chord (ahead of the LE or past the TE) there is no wing
+    half = jnp.where((u < 0.0) | (u > 1.0), -1.0, half)
+    hd = 0.5 * SERVO_DEPTH
+    top = (mid + half) - (zc + hd) - (SKIN_MIN + POCKET_CLEAR)
+    bottom = (zc - hd) - (mid - half) - SERVO_COVER
+    return jnp.minimum(jnp.min(top), jnp.min(bottom))
+
+
 def elevon_chord_at(chord, x_hinge, mac):
     """Elevon chord at a station whose local chord is ``chord``, in m.
 
@@ -2455,6 +2528,8 @@ def volume_slack(span, root_chord, tip_chord, root_thickness, tip_thickness,
     _, mac = planform(span, root_chord, tip_chord, pf=pf)
     x_hinge_local = hinge_fraction_at(chord, x_hinge, mac)
     servo = servo_slack(chord, thickness, servo_chord_frac, x_hinge_local, a1, a2)
+    if DIRECT_DRIVE:        # astride the hinge, not ahead of it: direct_drive_slack
+        servo = jnp.inf
 
     # The servo must sit outboard of the battery, which occupies the centre
     # section out to half its own width and its side wall.
@@ -2862,6 +2937,15 @@ def unpack(p):
         # together rather than one number doing both jobs.
         "servo_rod_y": v["servo_height"] + v["servo_rod_dy"],
     })
+    if DIRECT_DRIVE:
+        # the servo is where the hinge and the elevon put it, not where
+        # servo_span_frac and servo_chord_frac say
+        y, x = direct_drive_station(g, pf)
+        f = jnp.clip(y / semi, 0.0, 1.0)
+        s = pf_at(pf, f)
+        g.update({"servo_span_frac": f,
+                  "servo_chord_frac": (x - s.le) / jnp.maximum(s.chord, 1e-9),
+                  "servo_y": y, "servo_chord": s.chord, "servo_thickness": s.thick})
     return g
 
 
@@ -3002,9 +3086,14 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
         g["servo_chord"], g["servo_chord_frac"],
         hinge_fraction_at(g["servo_chord"], g["x_hinge"], mac))
 
-    lk = linkage_coupling.linkage_metrics(
-        pushrod, g["servo_rod_y"], g["servo_travel_mm"],
-        g["flap_x_mm"], g["flap_y_mm"])
+    if DIRECT_DRIVE:
+        z = jnp.zeros(())
+        lk = {"advantage": DD_ARM + z, "delta_max_deg": DD_THROW_DEG + z, "violation": z,
+              "valid_fraction": 1.0 + z, "deadness": z, "rod_length": z}
+    else:
+        lk = linkage_coupling.linkage_metrics(
+            pushrod, g["servo_rod_y"], g["servo_travel_mm"],
+            g["flap_x_mm"], g["flap_y_mm"])
     advantage = lk["advantage"]
 
     # Deflection and incidence the elevon already carries before any control
@@ -3595,7 +3684,7 @@ def constraints(p, cl_max=None, deflection_deg=None, _r=None, _lat=None):
             "washout": _shortfall(r["washout"], MIN_WASHOUT),
         }
 
-    return {
+    out = {
         **lateral_terms,
         # Hover pitch and roll authority are not checked at an assumed
         # deflection any more.  The floors are inverted for the deflection they
@@ -3734,6 +3823,15 @@ def constraints(p, cl_max=None, deflection_deg=None, _r=None, _lat=None):
         "min_thickness_ratio": _shortfall(r["min_tc"], MIN_THICKNESS_RATIO),
         "max_thickness_ratio": _excess(r["max_tc"], MAX_THICKNESS_RATIO),
     }
+    if DIRECT_DRIVE:
+        # No rod and no horn, and the servo is inboard of its elevon, not
+        # within it: those checks go, and the box astride the hinge has to
+        # fit between the skins instead.  Per mm.
+        for k in ("servo_rail_depth", "horn_reach", "servo_width",
+                  "servo_inboard_of_elevon", "servo_outboard_of_elevon"):
+            out.pop(k)
+        out["direct_drive_fit"] = jnp.maximum(0.0, -direct_drive_slack(g, pf)) / 0.001
+    return out
 
 
 def cost(p, cl_max=None, deflection_deg=None):

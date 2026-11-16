@@ -52,10 +52,15 @@ presets (the LW-PLA process, filaments as in your last wing project, textured PE
 
 | Plate | Parts | Orientation | Infill |
 |---|---|---|---|
-| 1 | centre piece | on its trailing edge, nose up, span along Y | lateral honeycomb through the thickness |
-| 2 | elevons | on their leading edge, span along Y | lateral honeycomb through the thickness |
-| 3 | wing panels | on the winglet, the fin's outer face on the bed (a strip: it is an airfoil), span 2 deg off vertical | lateral honeycomb through the wing's thickness (2 deg off), the winglet fin a modifier to plain honeycomb, vertical prisms through its thickness (8 deg off: the fin's cant) |
+| 1 | centre piece | span vertical, on a joint face | lateral honeycomb through the thickness |
+| 2 | elevons | span vertical, inboard end up (the pivot cone up) | lateral honeycomb through the thickness |
+| 3 | wing panels | span vertical, on the tip (winglet down), joint face up | lateral honeycomb through the wing's thickness, the winglet fin a modifier to plain honeycomb (6 deg off its thickness) |
 | 4 (by layer) | servo covers, FC plate, battery clip, motor mounts | each on its biggest flat face | PETG on extruder 4, gyroid 25%, 3 walls |
+
+The airframe parts carry plenty of tree support: from the part as well as the plate,
+under anything overhanging more than 50 deg from vertical (the process's own 5 deg left
+the standing parts' overhangs bare). Sliced, that is about 172 m of support line under the
+centre piece, 14 to 15 m under each elevon and 10 m under each wing panel.
 
 Plates 1 to 3 (the LW-PLA) print one part at a time, left to right: the gantry's rod runs
 along Y and the toolheads park on the right, so each part is finished before they come

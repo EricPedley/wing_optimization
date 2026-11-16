@@ -14,12 +14,11 @@ from the STLs sim.wing_cad wrote to sim/cad_out/<name>/, written beside them as
               (extruder_clearance_radius and the brim), and the object list,
               which sets the order, runs left to right.  The hardware prints
               layer by layer (closer together than one at a time allows).
-  orientation the centre piece stands on its trailing edge, nose up, the span
-              along X; each wing panel on its winglet, the fin's outer face
-              flat on the bed and the span near vertical (the fin's cant off
-              square), chord along X; the elevons on their leading edge, the
-              knuckle, span along X.  The small
-              parts lie on their biggest flat face.
+  orientation every airframe part stands span-vertical, its sections in the
+              bed's plane: the centre piece on a joint face, the wing panels on
+              their tips (winglet down, joint face up), the elevons inboard end
+              up (the pivot cone up), with plenty of tree support (SUPPORT).
+              The small parts lie on their biggest flat face.
   infill      the honeycomb the mass model assumes runs through each section's
               thickness (airfoil_model.INFILL_VOLUME_FRACTION: webs the local
               depth): the lateral honeycomb, whose prisms lie flat, along its
@@ -28,7 +27,7 @@ from the STLs sim.wing_cad wrote to sim/cad_out/<name>/, written beside them as
               volume's direction is set from its own thickness, as the part
               lies: the wing's, and a winglet fin's (a modifier over the fin)
               which is near the span.  Where a section's thickness stands
-              nearer vertical than flat (a winglet fin lying on the bed), the
+              nearer vertical than flat (a winglet fin lying at the foot), the
               plain honeycomb's vertical prisms follow it better and it gets
               those instead; the report gives how far the prisms are off the
               thickness either way.  "Align infill
@@ -68,7 +67,13 @@ SPACING = 14.0              # between parts on a plate: brim ears (10 mm) and ro
 
 # Per-object settings; the lateral honeycomb's infill direction is set per
 # volume from its thickness (parts)
-LATERAL = {"sparse_infill_pattern": "lateral-honeycomb", "align_infill_direction_to_model": "1"}
+# ...and the airframe's support: tree, from the part as well as the plate,
+# under anything overhanging more than 50 deg from vertical (the process's 5
+# left the standing parts' overhangs bare)
+SUPPORT = {"enable_support": "1", "support_type": "tree(auto)", "support_threshold_angle": "50",
+           "support_on_build_plate_only": "0"}
+LATERAL = {"sparse_infill_pattern": "lateral-honeycomb", "align_infill_direction_to_model": "1",
+           **SUPPORT}
 HARDWARE = {"sparse_infill_pattern": "gyroid", "sparse_infill_density": "25%", "wall_loops": "3"}
 
 
@@ -79,21 +84,24 @@ def _frame(x_to, y_to):
     return np.array([ex, ey, np.cross(ex, ey)]).T
 
 
-TRAILING_EDGE_DOWN = _frame((0, 0, 1), (1, 0, 0))     # nose up, span along X, thickness along Y
-LEADING_EDGE_DOWN = _frame((0, 0, -1), (1, 0, 0))     # nose down, span along X, thickness along Y
-ON_WINGLET = "on winglet"                             # a panel: the fin's outer face on the bed
+# span-vertical, chord along X, thickness along Y: the CAD frame's left (+y)
+# up, which puts the right wing's tip and the right elevon's outboard end
+# down; or its right up, for the left side's
+LEFT_UP = _frame((1, 0, 0), (0, 0, 1))
+RIGHT_UP = _frame((1, 0, 0), (0, 0, -1))
 
-# part: (plate, rotation (or ON_WINGLET, or None to lay it on its
-# biggest face), its infill, whether a winglet fin gets its own)
+# part: (plate, rotation (or None to lay it on its biggest face), its
+# infill, whether a winglet fin gets its own)
 PARTS = {
-    "fuselage": (1, TRAILING_EDGE_DOWN, LATERAL, False),
-    "elevon_right": (2, LEADING_EDGE_DOWN, LATERAL, False),
-    "elevon_left": (2, LEADING_EDGE_DOWN, LATERAL, False),
-    "wing_right": (3, ON_WINGLET, LATERAL, True),
-    "wing_left": (3, ON_WINGLET, LATERAL, True),
+    "fuselage": (1, LEFT_UP, LATERAL, False),
+    "elevon_right": (2, LEFT_UP, LATERAL, False),
+    "elevon_left": (2, RIGHT_UP, LATERAL, False),
+    "wing_right": (3, LEFT_UP, LATERAL, True),
+    "wing_left": (3, RIGHT_UP, LATERAL, True),
     "servo_cover_right": (4, None, HARDWARE, False), "servo_cover_left": (4, None, HARDWARE, False),
     "fc_plate": (4, None, HARDWARE, False), "battery_clip": (4, None, HARDWARE, False),
     "motor_mount_right": (4, None, HARDWARE, False), "motor_mount_left": (4, None, HARDWARE, False),
+    "joint_key_right": (4, None, HARDWARE, False), "joint_key_left": (4, None, HARDWARE, False),
 }
 PLATE_NAMES = {1: "centre piece", 2: "elevons", 3: "wing panels", 4: "hardware (PETG)"}
 # one part at a time, left to right (the LW-PLA); the rest layer by layer
@@ -262,29 +270,6 @@ def _rz(deg):
     return np.array([[c, -s_, 0], [s_, c, 0], [0, 0, 1]])
 
 
-def on_winglet(tris, d, side):
-    """A wing panel lying on its winglet (CAD frame in): the fin's outer face
-    flat on the bed -- the convex hull's face nearest the fin's outward
-    normal, with the most of the part in it -- and the chord along X."""
-    from scipy.spatial import ConvexHull
-    n0 = fin_thickness(d, side)
-    v = tris.reshape(-1, 3)
-    if np.dot(n0, [0.0, -side, 0.0]) < 0:                # outboard: the right wing is -y
-        n0 = -n0
-    a = 0.5 * np.linalg.norm(np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]), axis=1)
-    best, score = n0, 0.0
-    for eq in np.unique(np.round(ConvexHull(v).equations, 3), axis=0):
-        n, off = eq[:3] / np.linalg.norm(eq[:3]), eq[3]
-        if np.dot(n, n0) < np.cos(np.radians(15.0)):
-            continue
-        s_ = float(a[np.abs(tris @ n + off).max(axis=1) < 0.05].sum())
-        if s_ > score:
-            best, score = n, s_
-    R = _to_down(best)
-    c = R @ np.array([1.0, 0.0, 0.0])                     # the chord, forward
-    return _rz(-np.degrees(np.arctan2(c[1], c[0]))) @ R
-
-
 def fin_thickness(d, side):
     """The winglet fin's thickness direction, CAD frame: square to its
     curve in the y-z plane (wing_mesh.winglet_station's "up")."""
@@ -330,8 +315,6 @@ def parts(d, cad_dir):
         side = 1 if name.endswith("right") else -1
         if hardware:
             R = _flat_face_down(tris)
-        elif isinstance(R, str):
-            R = on_winglet(tris, d, side)
         part = tris @ R.T
         lo, hi = part.reshape(-1, 3).min(0), part.reshape(-1, 3).max(0)
         if plate in BY_OBJECT and hi[0] - lo[0] > hi[1] - lo[1]:
@@ -353,7 +336,7 @@ def parts(d, cad_dir):
                 # inside the part's own box: a modifier reaching past it (below
                 # the bed, say) has OrcaSlicer call the part off the plate
                 b = np.clip(b @ R.T, lo, hi)
-                vols.append(("modifier_part", b, dict(infill, **s_)))
+                vols.append(("modifier_part", b, {**s_}))
         # centred on its own box, as OrcaSlicer keeps its objects (the
         # instance carries it up to the bed)
         shift = -0.5 * (lo + hi)
