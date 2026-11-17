@@ -78,6 +78,13 @@ SUPPORT = {"enable_support": "1", "support_type": "tree(auto)", "support_thresho
 LATERAL = {"sparse_infill_pattern": "lateral-honeycomb", "align_infill_direction_to_model": "1",
            **SUPPORT}
 HARDWARE = {"sparse_infill_pattern": "gyroid", "sparse_infill_density": "25%", "wall_loops": "3"}
+# A part printed in spiral vase mode (--vase): what OrcaSlicer's own vase-mode
+# dialog sets on each object (PartPlate::set_vase_mode_related_object_config),
+# and the gap closing off, or the slicer closes the slits the structure is
+# modelled as (sim.vase)
+VASE_OBJECT = {"wall_loops": "1", "top_shell_layers": "0", "sparse_infill_density": "0%",
+               "enable_support": "0", "enforce_support_layers": "0", "detect_thin_wall": "0",
+               "timelapse_type": "0", "overhang_reverse": "0", "slice_closing_radius": "0"}
 
 
 def _frame(x_to, y_to):
@@ -317,10 +324,15 @@ def lateral_direction(R, thickness):
     return (a - 90.0) % 180.0, float(np.degrees(np.arcsin(min(1.0, abs(t[2])))))
 
 
-def parts(d, cad_dir):
+def parts(d, cad_dir, vase_parts=(), settings=None):
     """[{name, plate, volumes: [(subtype, triangles, settings)], settings,
-    extruder}], each turned to how it prints and centred on its own box."""
+    extruder}], each turned to how it prints and centred on its own box.
+    Each of ``vase_parts`` is worked by sim.vase into the layer stack spiral
+    vase mode prints, on a plate of its own (spiral mode prints one object
+    at a time, and an elevon standing is taller than the gantry's rod
+    clears)."""
     out = []
+    n_vase = 0
     for name, (plate, R, infill, has_fin) in PARTS.items():
         path = os.path.join(cad_dir, f"{name}.stl")
         if not os.path.exists(path):
@@ -339,10 +351,14 @@ def parts(d, cad_dir):
             R = _rz(90.0) @ R
             part = tris @ R.T
             lo, hi = part.reshape(-1, 3).min(0), part.reshape(-1, 3).max(0)
-        settings, tilt = dict(infill), {}
+        if name in vase_parts:
+            out.append(_vase_item(name, part, plate + 0.1 * (n_vase + 1), settings or {}))
+            n_vase += 1
+            continue
+        settings_, tilt = dict(infill), {}
         if not hardware:
             s_, tl = honeycomb_for(R, np.array([0.0, 0.0, 1.0]))
-            settings.update(s_)
+            settings_.update(s_)
             tilt["wing"] = (s_, tl)
         vols = [("normal_part", part, {})]
         if has_fin:
@@ -359,9 +375,31 @@ def parts(d, cad_dir):
         shift = -0.5 * (lo + hi)
         vols = [(t, tr + shift, s) for t, tr, s in vols]
         out.append({"name": name, "plate": plate, "volumes": vols, "size": hi - lo,
-                    "settings": settings, "tilt": tilt,
+                    "settings": settings_, "tilt": tilt,
                     "extruder": HARDWARE_EXTRUDER if hardware else AIRFRAME_EXTRUDER})
     return out
+
+
+def _first(v, default):
+    v = v[0] if isinstance(v, list) else v
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def _vase_item(name, part, plate, settings):
+    """One part as sim.vase's layer stack, cut at the process's own layers."""
+    from sim import vase
+    lw = _first(settings.get("outer_wall_line_width"), 0.42)
+    b, regions, rep = vase.prepare(part, line_w=lw, layer_h=_first(settings.get("layer_height"), 0.2),
+                                   first_h=_first(settings.get("initial_layer_print_height"), 0.2),
+                                   bottom_layers=int(_first(settings.get("bottom_shell_layers"), 2)))
+    tris = vase.stack_mesh(b, regions)
+    lo, hi = tris.reshape(-1, 3).min(0), tris.reshape(-1, 3).max(0)
+    return {"name": name, "plate": plate, "plate_name": f"{name} (spiral vase)", "spiral": True,
+            "volumes": [("normal_part", tris - 0.5 * (lo + hi), {})], "size": hi - lo,
+            "settings": dict(VASE_OBJECT), "tilt": {}, "vase": rep, "extruder": AIRFRAME_EXTRUDER}
 
 
 def arrange(items):
@@ -445,7 +483,8 @@ def write(path, items, settings, name, orca_version="2.4.2"):
     placed = {}
     for k, pl in enumerate(plates):
         on = [i for i, it in enumerate(items) if it["plate"] == pl]
-        xy = (arrange_row if pl in BY_OBJECT else arrange)([items[i] for i in on], *((gap,) if pl in BY_OBJECT else ()))
+        one = pl in BY_OBJECT or any(items[i].get("spiral") for i in on)
+        xy = (arrange_row if one else arrange)([items[i] for i in on], *((gap,) if one else ()))
         ox, oy = (k % cols) * stride[0], -(k // cols) * stride[1]
         for j, i in enumerate(on):
             placed[i] = (ox + xy[j][0], oy + xy[j][1])
@@ -512,8 +551,13 @@ def write(path, items, settings, name, orca_version="2.4.2"):
                        f'      <metadata key="instance_id" value="0"/>\n'
                        f'      <metadata key="identify_id" value="{100 + i}"/>\n    </model_instance>\n'
                        for i, it in enumerate(items) if it["plate"] == pl)
-        seq = '    <metadata key="print_sequence" value="{}"/>\n'.format("by object" if pl in BY_OBJECT else "by layer")
-        label = PLATE_NAMES.get(pl, "")
+        on = [it for it in items if it["plate"] == pl]
+        spiral = any(it.get("spiral") for it in on)
+        seq = '    <metadata key="print_sequence" value="{}"/>\n'.format(
+            "by object" if pl in BY_OBJECT or spiral else "by layer")
+        if spiral:
+            seq += '    <metadata key="spiral_mode" value="true"/>\n'
+        label = PLATE_NAMES.get(pl) or next((it.get("plate_name") for it in on if it.get("plate_name")), "")
         cfg.append(f'  <plate>\n    <metadata key="plater_id" value="{k + 1}"/>\n'
                    f'    <metadata key="plater_name" value="{label}"/>\n'
                    f'    <metadata key="locked" value="false"/>\n{seq}{inst}  </plate>\n')
@@ -528,14 +572,27 @@ def main():
     ap.add_argument("wing", help="the sim config the CAD was made from, sim/wings/<name>.json")
     ap.add_argument("--out", default=None)
     ap.add_argument("--datadir", default=ORCA, help="OrcaSlicer's configuration directory")
+    ap.add_argument("--vase", default="", help="parts to print in spiral vase mode, comma separated "
+                                               "(sim.vase), e.g. elevon_right,elevon_left")
     args = ap.parse_args()
     name = os.path.splitext(os.path.basename(args.wing))[0]
     d = json.load(open(args.wing))
     cad = os.path.join(ROOT, "sim", "cad_out", name)
-    items = parts(d, cad)
+    settings = project_settings(datadir=args.datadir)
+    vase_parts = [v for v in args.vase.split(",") if v]
+    unknown = set(vase_parts) - set(PARTS)
+    if unknown:
+        raise SystemExit(f"--vase: no such part {', '.join(sorted(unknown))}")
+    items = parts(d, cad, vase_parts, settings)
     out = args.out or os.path.join(cad, f"{name}.3mf")
-    write(out, items, project_settings(datadir=args.datadir), name, _orca_version(args.datadir))
+    write(out, items, settings, name, _orca_version(args.datadir))
     for it in items:
+        if it.get("vase"):
+            from sim import vase
+            sx, sy, sz = it["size"]
+            print(f"plate {it['plate']:.1f}  {it['name']:18s} {sx:6.1f} x {sy:6.1f} x {sz:6.1f} mm  "
+                  f"spiral vase: {vase.summary(it['vase'])}")
+            continue
         sx, sy, sz = it["size"]
         tl = "".join(f"  {k}: {s_['sparse_infill_pattern']}"
                      + (f" at {float(s_['infill_direction']):.0f} deg" if "infill_direction" in s_ else "")
