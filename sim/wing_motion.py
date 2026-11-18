@@ -9,6 +9,12 @@ about its hinge to the angle the rod gives, and the servo horn slid along the
 stroke.  Printed is the least room, mm: negative is a collision.  The elevon's
 horn against the wing is what the notch is for, the rod against the wing and the
 elevon what the groove is for.
+
+A direct-drive wing (wing_cad.direct_drive) has no rod: its elevon, pressed on
+to the servo's horn, turns about the hinge through the config's throw, and the
+room is between it and the centre piece, the wing panel and the servo, both
+ways (each one's vertices against the other), so an edge through a face is
+caught as well as a corner.
 """
 
 import json
@@ -40,6 +46,29 @@ def rod_points(a, b, r, n=60):
     return (a + np.outer(np.linspace(0.0, 1.0, n), b - a))[:, None, :] + r * ring[None, :, :]
 
 
+def direct_drive(d, others, elevon, n=13):
+    """The elevon turned about the hinge through its throw against the
+    centre piece, the wing panel and the servo (``others``)."""
+    _, Rof = wc.elevon_turn(d, 1)
+    names = ("centre", "panel", "servo")
+    print(f"{'elevon':>7} " + " ".join(f"{k:>8}" for k in names))
+    worst = np.inf
+    degs = np.linspace(-d["elevonMaxDeg"], d["elevonMaxDeg"], n)
+    # only what the elevon sweeps near is tested: signed distance over the
+    # centre piece's every vertex at every angle takes most of an hour
+    swept = np.vstack([trimesh.transform_points(elevon.bounds, Rof(g)) for g in degs])
+    lo, hi = swept.min(0) - 5.0, swept.max(0) + 5.0
+    near = lambda v: v[np.all((v > lo) & (v < hi), axis=1)]
+    pts = [near(o.vertices) for o in others]
+    for deg in degs:
+        e = elevon.copy().apply_transform(Rof(deg))
+        r = [min(room(o, near(e.vertices)), room(e, q) if len(q) else np.inf)
+             for o, q in zip(others, pts)]
+        worst = min(worst, *r)
+        print(f"{deg:7.1f} " + " ".join(f"{v:8.2f}" for v in r), flush=True)
+    print(f"least room {worst:.2f} mm: " + ("clear" if worst > 0 else "COLLISION"))
+
+
 def main():
     src = sys.argv[1]
     name = os.path.splitext(os.path.basename(src))[0]
@@ -51,6 +80,8 @@ def main():
     load = lambda n: trimesh.load(os.path.join(out, n))
     body = [load("fuselage.stl"), load("wing_right.stl")]
     elevon = load("elevon_right.stl")
+    if wc.direct_drive(L):
+        return direct_drive(d, body + [load("reference/servo_right.stl")], elevon)
     cover = load("servo_cover_right.stl")
     horn_s = load("reference/servo_horn_right.stl")
     p, a, *_ = wc.hinge_frame(d, 1)

@@ -61,6 +61,19 @@ MACHINE = "Flashforge Creator 5 Pro 0.4 nozzle - Copy"
 PROCESS = "0.20mm LWPLA Standard @FF C5 - Copy"
 FILAMENTS = ["Polymaker LW PLA @FF C5P", "Bambu Support For PLA @System",
              "Flashforge PETG Pro @FF C5P - Copy", "Flashforge PETG Pro @FF C5P"]
+# The airframe's process and filament (extruder 1) by the config's "material"
+# (airfoil_model.MATERIALS).  The ABS process is the LW-PLA one renamed: the
+# single wall, the two top and bottom layers and the 40 mm/s the mass model
+# and the CAD assume; the filament is PolyLite ABS on Flashforge's ABS (the
+# chamber at 60 C, the exhaust fan) with Polymaker's datasheet temperatures.
+AIRFRAME = {"lwpla": (PROCESS, FILAMENTS[0]),
+            "abs": ("0.20mm ABS Airframe @FF C5", "Polymaker PolyLite ABS @FF C5P")}
+
+
+def presets(material):
+    """(process, filaments) for an airframe printed in ``material``."""
+    process, airframe = AIRFRAME[material or "lwpla"]
+    return process, [airframe] + FILAMENTS[1:]
 AIRFRAME_EXTRUDER, HARDWARE_EXTRUDER = 1, 4
 BED_TYPE = "Textured PEI Plate"     # PETG will not go on the default cool plate
 
@@ -145,6 +158,11 @@ META = {"type", "instantiation", "setting_id", "renamed_from", "description", "i
         "print_host", "printhost_apikey", "filament_id", "bed_type", "wall_infill_order"}
 
 
+# What a filament that does not set these has, OrcaSlicer's defaults, rather
+# than another filament's: the ABS heats the chamber, the PETG and PLA do not.
+UNSET = {"activate_chamber_temp_control": ["0"], "chamber_temperature": ["0"]}
+
+
 def project_settings(machine=MACHINE, process=PROCESS, filaments=FILAMENTS, datadir=ORCA):
     """The project's settings: the printer's and the process's, and each
     filament's per-filament lists side by side, as OrcaSlicer saves them."""
@@ -154,7 +172,7 @@ def project_settings(machine=MACHINE, process=PROCESS, filaments=FILAMENTS, data
     for k in sorted(set().union(*fs) - META):
         vals = []
         for f in fs:
-            v = f.get(k, next(g[k] for g in fs if k in g))
+            v = f.get(k, UNSET.get(k) or next(g[k] for g in fs if k in g))
             vals += v if isinstance(v, list) else [v]
         out[k] = vals
     # a project keeps its own filament colours, one per filament (a preset
@@ -534,7 +552,9 @@ def main():
     cad = os.path.join(ROOT, "sim", "cad_out", name)
     items = parts(d, cad)
     out = args.out or os.path.join(cad, f"{name}.3mf")
-    write(out, items, project_settings(datadir=args.datadir), name, _orca_version(args.datadir))
+    process, filaments = presets(d.get("material"))
+    write(out, items, project_settings(process=process, filaments=filaments, datadir=args.datadir),
+          name, _orca_version(args.datadir))
     for it in items:
         sx, sy, sz = it["size"]
         tl = "".join(f"  {k}: {s_['sparse_infill_pattern']}"
@@ -543,6 +563,7 @@ def main():
                      for k, (s_, t_) in it["tilt"].items())
         print(f"plate {it['plate']}  {it['name']:18s} {sx:6.1f} x {sy:6.1f} x {sz:6.1f} mm  "
               f"{tl if tl else it['settings'].get('sparse_infill_pattern')}")
+    print(f"{process}, {filaments[0]} on extruder {AIRFRAME_EXTRUDER}")
     print(f"wrote {os.path.relpath(out, ROOT)}")
 
 

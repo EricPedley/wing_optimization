@@ -537,6 +537,23 @@ MAX_THICKNESS_STATION = 0.30
 WALL_THICKNESS = 0.4e-3      # m
 FILAMENT_DENSITY = 860.0     # kg/m^3, as printed
 
+# Filaments a design may be printed in, as-printed density, kg/m^3; use_material
+# picks one.  ABS does not foam: Polymaker PolyLite ABS is 1.04 g/cm^3 (TDS
+# V5.6, ISO 1183), and the slicer-to-scale ratio the LW-PLA figure carries
+# (44/46, above) is the model's, not the filament's, so it carries over.
+MATERIALS = {
+    "lwpla": 860.0,
+    "abs": 1040.0 * 44.0 / 46.0,
+}
+MATERIAL = "lwpla"
+
+
+def use_material(name):
+    """Set MATERIAL and FILAMENT_DENSITY to one of MATERIALS.  Before the cost
+    is traced: the density is read as a constant."""
+    global MATERIAL, FILAMENT_DENSITY
+    MATERIAL, FILAMENT_DENSITY = name, MATERIALS[name]
+
 # The skin model is a perimeter-factor estimate of a single wall, and the slicer
 # also lays solid infill against the shell -- top and bottom layers, around
 # holes, wherever a region is too thin for the honeycomb.  Neither has a model

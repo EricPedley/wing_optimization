@@ -59,7 +59,10 @@ BOUNDS = {
     "tip_chord": (0.035, am.MAX_CHORD),
     "root_thickness": (0.010, 0.040),
     "tip_thickness": (0.003, 0.020),
-    "x_hinge": (0.60, 0.90),
+    # Elevons up to 55% of the chord: pod_abs sat on the old 0.60 floor.  What
+    # limits a hinge further forward is the servo clearance and the section
+    # depth at it, which are constraints.
+    "x_hinge": (0.45, 0.90),
     "elevon_inboard_frac": (0.10, 0.70),
     # Motor and servo spanwise positions are capped by how far the existing
     # wiring reaches.  That limit is in metres, and with span a design variable
@@ -160,9 +163,9 @@ BOUNDS = {
     "winglet_height": (0.003, 0.06),
     "winglet_chord_frac": (0.2, 1.2),
     "winglet_sweep_deg": (-20.0, 60.0),
-    "winglet_toe_deg": (-15.0, 15.0),
-    "winglet_tc": (0.06, 0.16),
-    "winglet_camber": (-0.06, 0.06),
+    "winglet_toe_deg": (-30.0, 30.0),
+    "winglet_tc": (0.06, 0.20),
+    "winglet_camber": (-0.05, 0.15),
 }
 
 

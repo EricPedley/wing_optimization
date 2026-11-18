@@ -274,11 +274,53 @@ def wing_solid(d):
     # curve, ~2 mm apart and ruled between them: a smooth loft through them
     # bulges past the sections (25% over in volume) and will not fuse
     from sim import wing_mesh
-    if wing_mesh.winglet_stations(d) is not None:
-        ws = [_section_wire(d, semi)] + [_section_wire(d, None, u)
-                                         for u in wing_mesh.winglet_us(d)]
-        right = right + bd.Solid.make_loft(ws, ruled=True)
-    return right + right.mirror(bd.Plane.XZ)
+    if wing_mesh.winglet_stations(d) is None:
+        return _mirrored(bd, right)
+    return _with_winglets(bd, d, right, semi)
+
+
+def _mirrored(bd, right):
+    out = right + right.mirror(bd.Plane.XZ)
+    # a fuse OCC cannot do comes back as one of its operands, silently
+    if len(out.solids()) != 1:
+        raise RuntimeError(f"wing solid fused into {len(out.solids())} solids, {out.volume / 1e3:.1f} cm3")
+    return out
+
+
+def _with_winglets(bd, d, right, semi):
+    """Both halves with their winglets fused on, mirrored.  OCC will not
+    always fuse the ruled loft through every station: a short blend
+    (pod_abs's turns 15 deg in 0.9 mm) puts them a tenth of a millimetre
+    apart, and the fuse comes back as the winglet alone.  So fewer stations
+    are tried in turn, the blend's last: those at least WINGLET_MIN_GAP
+    apart, then only those past the blend, then the fin's end.  The first
+    that makes one solid at least the bare wing's volume (both measured the
+    same way: OCC's volume of these lofts is off by several percent) is
+    kept."""
+    from sim import wing_mesh
+    us = list(wing_mesh.winglet_us(d))
+    blend = float(wing_mesh.winglet_stations(d)["u"][-2])     # the blend's end
+    tries = (us, _spaced(us), [u for u in us if u > blend + WINGLET_MIN_GAP] or us[-1:], us[-1:])
+    tip = _section_wire(d, semi)
+    bare = _mirrored(bd, right).volume
+    for t in tries:
+        half = right + bd.Solid.make_loft([tip] + [_section_wire(d, None, u) for u in t], ruled=True)
+        out = half + half.mirror(bd.Plane.XZ)
+        if len(out.solids()) == 1 and out.volume >= bare:
+            return out
+    raise RuntimeError("the winglet will not fuse on to the wing")
+
+
+WINGLET_MIN_GAP = 0.0005    # m along the curve between ruled sections
+
+
+def _spaced(us, gap=WINGLET_MIN_GAP):
+    """The winglet's stations at least ``gap`` apart, the last kept."""
+    out = []
+    for u in us[:-1]:
+        if u - (out[-1] if out else 0.0) >= gap and us[-1] - u >= gap:
+            out.append(u)
+    return out + [us[-1]]
 
 
 def _aero_to_cad_mm(v, cgX, cgZ=0.0):
@@ -1534,12 +1576,40 @@ def fit_report(d, L=None):
     return rep
 
 
+def _stl_closed(path):
+    """Whether a binary STL is closed: every edge shared by exactly two
+    triangles."""
+    with open(path, "rb") as f:
+        f.seek(80)
+        n = int(np.frombuffer(f.read(4), np.uint32)[0])
+        rec = np.frombuffer(f.read(50 * n), dtype=np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")]))
+    _, idx = np.unique(np.round(rec["v"].reshape(-1, 3), 5), axis=0, return_inverse=True)
+    tri = idx.reshape(-1, 3)
+    edges = np.sort(np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]]), axis=1)
+    _, count = np.unique(edges, axis=0, return_counts=True)
+    return bool(np.all(count == 2))
+
+
+STL_FINE_TOLERANCE = 1e-4      # mm
+
+
+def export_closed_stl(bd, solid, path):
+    """The STL at build123d's tolerance, or finer where that leaves it open:
+    pod_abs's winglet ends, a 15 mm chord at 20%, tessellate with a gap at
+    the default and close at STL_FINE_TOLERANCE (twice the triangles)."""
+    bd.export_stl(solid, path)
+    if not _stl_closed(path):
+        bd.export_stl(solid, path, tolerance=STL_FINE_TOLERANCE)
+        if not _stl_closed(path):
+            print(f"warning: {os.path.basename(path)} is not closed even at {STL_FINE_TOLERANCE} mm")
+
+
 def export(parts, out_dir, hardware=None, fit=None, L=None, d=None):
     bd = _bd()
     from sim import components as comp
     os.makedirs(out_dir, exist_ok=True)
     for name, solid in parts.items():
-        bd.export_stl(solid, os.path.join(out_dir, f"{name}.stl"))
+        export_closed_stl(bd, solid, os.path.join(out_dir, f"{name}.stl"))
     bd.export_step(bd.Compound(children=list(parts.values())),
                    os.path.join(out_dir, "airframe.step"))
     ref = os.path.join(out_dir, "reference")
