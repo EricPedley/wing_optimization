@@ -56,16 +56,22 @@ writes `sim/cad_out/pod_abs/pod_abs.3mf`. The airframe is on two new presets, in
   The part fan off but for 20% on short layers and 30% on overhangs (the datasheet says off;
   the standing parts' thin tips need a little), off for the first 3 layers. Retraction 1 mm at
   30 mm/s.
-- **`0.20mm ABS Airframe @FF C5`** (process): the LW-PLA process renamed: the single wall,
-  two top and bottom layers, 2% lateral honeycomb and 40 mm/s the mass model and the CAD assume.
-  Slow is right for ABS too: layer bonding on one wall.
+- **`0.20mm ABS Airframe @FF C5`** (process): the LW-PLA process's structure (the single
+  wall, two top and bottom layers and 2% lateral honeycomb the mass model assumes, brim ears,
+  one part at a time) at Flashforge's `0.20mm Standard @FF C5` speeds and accelerations
+  (walls 200 to 300 mm/s, 5000 to 10000 mm/s2). Flashforge has no ABS process for the C5: its
+  material limits are in the filament, and the 12 mm3/s cap holds the centre piece's walls near
+  140 mm/s. The elevons and panels print slower anyway, at 17 to 34 mm/s, on the 8 s minimum
+  layer time. The LW-PLA's 40 mm/s was for its foaming. If the single wall comes out weak or
+  rough at speed, the old 40 mm/s version is kept in
+  `sim/cad_out/pod_abs_opt/abs_process_40mms.json`.
 
 | Plate | Parts | Time | Orientation |
 |---|---|---|---|
-| 1 | centre piece | 10 h 40 | span vertical, on a joint face |
-| 2 | elevons | 2 h 15 | on the inboard end face (servo side), hinge vertical, outboard pivot cone up |
-| 3 | wing panels | 1 h 27 | span vertical, on the joint face (winglet up) |
-| 4 (by layer) | servo covers, FC plate, battery clip, motor mounts, joint keys | 45 min | PETG on extruder 4, gyroid 25%, 3 walls |
+| 1 | centre piece | 5 h 18 | span vertical, on a joint face |
+| 2 | elevons | 2 h 09 | on the inboard end face (servo side), hinge vertical, outboard pivot cone up |
+| 3 | wing panels | 1 h 16 | span vertical, on the joint face (winglet up) |
+| 4 (by layer) | servo covers, FC plate, battery clip, motor mounts, joint keys | 25 min | PETG on extruder 4, gyroid 25%, 3 walls |
 
 All four plates slice in your OrcaSlicer build's CLI with no warnings (with
 `machine_start_gcode` stubbed: that build does not know `{print_time_day}`). Plates 1 to 3

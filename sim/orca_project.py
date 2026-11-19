@@ -62,10 +62,13 @@ PROCESS = "0.20mm LWPLA Standard @FF C5 - Copy"
 FILAMENTS = ["Polymaker LW PLA @FF C5P", "Bambu Support For PLA @System",
              "Flashforge PETG Pro @FF C5P - Copy", "Flashforge PETG Pro @FF C5P"]
 # The airframe's process and filament (extruder 1) by the config's "material"
-# (airfoil_model.MATERIALS).  The ABS process is the LW-PLA one renamed: the
-# single wall, the two top and bottom layers and the 40 mm/s the mass model
-# and the CAD assume; the filament is PolyLite ABS on Flashforge's ABS (the
-# chamber at 60 C, the exhaust fan) with Polymaker's datasheet temperatures.
+# (airfoil_model.MATERIALS).  The ABS process is the LW-PLA one's structure
+# (the single wall, two top and bottom layers and 2% honeycomb the mass model
+# assumes) at Flashforge's own 0.20mm Standard speeds and accelerations: the
+# LW-PLA's 40 mm/s is for its foaming, and the filament's 12 mm3/s caps the
+# ABS's walls near 140 mm/s.  The filament is PolyLite ABS on Flashforge's
+# ABS (the chamber at 60 C, the exhaust fan) with Polymaker's datasheet
+# temperatures.
 AIRFRAME = {"lwpla": (PROCESS, FILAMENTS[0]),
             "abs": ("0.20mm ABS Airframe @FF C5", "Polymaker PolyLite ABS @FF C5P")}
 
