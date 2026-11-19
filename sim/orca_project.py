@@ -14,6 +14,9 @@ from the STLs sim.wing_cad wrote to sim/cad_out/<name>/, written beside them as
               (extruder_clearance_radius and the brim), and the object list,
               which sets the order, runs left to right.  The hardware prints
               layer by layer (closer together than one at a time allows).
+              An ABS airframe (the config's "material") is all on plate 1,
+              layer by layer, both brims and 10 mm apart, and the hardware on
+              plate 2 (PLATING).
   orientation every airframe part stands span-vertical, its sections in the
               bed's plane: the centre piece on a joint face, the wing panels on
               their joint face (winglet up; the hinge's outboard pivot is a
@@ -83,6 +86,7 @@ BED_TYPE = "Textured PEI Plate"     # PETG will not go on the default cool plate
 BED = (256.0, 256.0)
 PLATE_GAP = 1.0 / 5.0       # OrcaSlicer's LOGICAL_PART_PLATE_GAP: plates sit a fifth apart
 SPACING = 14.0              # between parts on a plate: brim ears (10 mm) and room
+AIRFRAME_GAP = 10.0         # beyond both brims, between airframe parts printed layer by layer
 
 # Per-object settings; the lateral honeycomb's infill direction is set per
 # volume from its thickness (parts)
@@ -126,6 +130,14 @@ PARTS = {
 PLATE_NAMES = {1: "centre piece", 2: "elevons", 3: "wing panels", 4: "hardware (PETG)"}
 # one part at a time, left to right (the LW-PLA); the rest layer by layer
 BY_OBJECT = {1, 2, 3}
+# How each material's airframe is plated: (PARTS' plate -> its plate, the
+# plates printed one part at a time, the plates' names).  The LW-PLA prints
+# one part at a time on three plates, as above.  The ABS prints the whole
+# airframe on one plate layer by layer: each layer gets the time the other
+# parts take to cool, and nothing has to clear the toolheads.  The PETG
+# hardware stays on its own plate, off the ABS's 100 C bed and heated chamber.
+PLATING = {"lwpla": ({}, BY_OBJECT, PLATE_NAMES),
+           "abs": ({1: 1, 2: 1, 3: 1, 4: 2}, set(), {1: "airframe (ABS)", 2: "hardware (PETG)"})}
 
 
 # --- presets -------------------------------------------------------------------
@@ -338,11 +350,14 @@ def lateral_direction(R, thickness):
     return (a - 90.0) % 180.0, float(np.degrees(np.arcsin(min(1.0, abs(t[2])))))
 
 
-def parts(d, cad_dir):
+def parts(d, cad_dir, plating=PLATING["lwpla"]):
     """[{name, plate, volumes: [(subtype, triangles, settings)], settings,
-    extruder}], each turned to how it prints and centred on its own box."""
+    extruder}], each turned to how it prints and centred on its own box, on
+    its plate by ``plating`` (a PLATING entry)."""
     out = []
+    renumber, by_object, _ = plating
     for name, (plate, R, infill, has_fin) in PARTS.items():
+        plate = renumber.get(plate, plate)
         path = os.path.join(cad_dir, f"{name}.stl")
         if not os.path.exists(path):
             continue
@@ -355,7 +370,7 @@ def parts(d, cad_dir):
             R = inboard_down(d, side)
         part = tris @ R.T
         lo, hi = part.reshape(-1, 3).min(0), part.reshape(-1, 3).max(0)
-        if plate in BY_OBJECT and hi[0] - lo[0] > hi[1] - lo[1]:
+        if plate in by_object and hi[0] - lo[0] > hi[1] - lo[1]:
             # narrow side along X: the one-at-a-time row runs along X
             R = _rz(90.0) @ R
             part = tris @ R.T
@@ -385,17 +400,17 @@ def parts(d, cad_dir):
     return out
 
 
-def arrange(items):
+def arrange(items, spacing=SPACING):
     """Positions on one plate (bed mm): shelves along x, longest first,
-    the whole block centred on the bed."""
+    ``spacing`` apart, the whole block centred on the bed."""
     order = sorted(range(len(items)), key=lambda i: -items[i]["size"][0])
     pos, x, y, row_h, rows = {}, 0.0, 0.0, 0.0, []
     for i in order:
         w, h = items[i]["size"][:2]
         if x > 0 and x + w > BED[0]:
-            x, y, row_h = 0.0, y + row_h + SPACING, 0.0
+            x, y, row_h = 0.0, y + row_h + spacing, 0.0
         pos[i] = (x + 0.5 * w, y + 0.5 * h)
-        x += w + SPACING
+        x += w + spacing
         row_h = max(row_h, h)
     xs = [pos[i][0] + s * 0.5 * items[i]["size"][0] for i in pos for s in (-1, 1)]
     ys = [pos[i][1] + s * 0.5 * items[i]["size"][1] for i in pos for s in (-1, 1)]
@@ -455,7 +470,8 @@ def _orca_version(datadir=ORCA):
         return "2.4.2"
 
 
-def write(path, items, settings, name, orca_version="2.4.2"):
+def write(path, items, settings, name, orca_version="2.4.2", plating=PLATING["lwpla"]):
+    _, by_object, names = plating
     plates = sorted({it["plate"] for it in items})
     cols = _columns(len(plates))
     stride = (BED[0] * (1 + PLATE_GAP), BED[1] * (1 + PLATE_GAP))
@@ -466,7 +482,16 @@ def write(path, items, settings, name, orca_version="2.4.2"):
     placed = {}
     for k, pl in enumerate(plates):
         on = [i for i, it in enumerate(items) if it["plate"] == pl]
-        xy = (arrange_row if pl in BY_OBJECT else arrange)([items[i] for i in on], *((gap,) if pl in BY_OBJECT else ()))
+        on_ = [items[i] for i in on]
+        if pl in by_object:
+            xy = arrange_row(on_, gap)
+        elif all(it["extruder"] == AIRFRAME_EXTRUDER for it in on_):
+            # the airframe layer by layer: both parts' brims and their tree
+            # support's spread between them, or OrcaSlicer finds their paths
+            # in conflict and will not slice
+            xy = arrange(on_, 2.0 * brim + AIRFRAME_GAP)
+        else:
+            xy = arrange(on_)
         ox, oy = (k % cols) * stride[0], -(k // cols) * stride[1]
         for j, i in enumerate(on):
             placed[i] = (ox + xy[j][0], oy + xy[j][1])
@@ -533,8 +558,8 @@ def write(path, items, settings, name, orca_version="2.4.2"):
                        f'      <metadata key="instance_id" value="0"/>\n'
                        f'      <metadata key="identify_id" value="{100 + i}"/>\n    </model_instance>\n'
                        for i, it in enumerate(items) if it["plate"] == pl)
-        seq = '    <metadata key="print_sequence" value="{}"/>\n'.format("by object" if pl in BY_OBJECT else "by layer")
-        label = PLATE_NAMES.get(pl, "")
+        seq = '    <metadata key="print_sequence" value="{}"/>\n'.format("by object" if pl in by_object else "by layer")
+        label = names.get(pl, "")
         cfg.append(f'  <plate>\n    <metadata key="plater_id" value="{k + 1}"/>\n'
                    f'    <metadata key="plater_name" value="{label}"/>\n'
                    f'    <metadata key="locked" value="false"/>\n{seq}{inst}  </plate>\n')
@@ -553,11 +578,12 @@ def main():
     name = os.path.splitext(os.path.basename(args.wing))[0]
     d = json.load(open(args.wing))
     cad = os.path.join(ROOT, "sim", "cad_out", name)
-    items = parts(d, cad)
+    plating = PLATING[d.get("material") or "lwpla"]
+    items = parts(d, cad, plating)
     out = args.out or os.path.join(cad, f"{name}.3mf")
     process, filaments = presets(d.get("material"))
     write(out, items, project_settings(process=process, filaments=filaments, datadir=args.datadir),
-          name, _orca_version(args.datadir))
+          name, _orca_version(args.datadir), plating)
     for it in items:
         sx, sy, sz = it["size"]
         tl = "".join(f"  {k}: {s_['sparse_infill_pattern']}"

@@ -34,12 +34,12 @@ All fit the 256 mm bed. Sizes are as the parts stand on the plate.
 
 | Part | Size, mm | Material | Sliced, g |
 |---|---|---|---|
-| `fuselage.stl` (centre piece, out to the joints 110.6 mm each side) | 39 x 175 x 221 | ABS | 29.2, plus 50.3 of tree support |
+| `fuselage.stl` (centre piece, out to the joints 110.6 mm each side) | 39 x 175 x 221 | ABS | 29.2 |
 | `elevon_left.stl`, `elevon_right.stl` | 16 x 50 x 88 | ABS | 7.5 the pair |
-| `wing_left.stl`, `wing_right.stl` (outer panel and winglet) | 14 x 70 x 42 | ABS | 4.8 the pair, plus 2.5 of support |
+| `wing_left.stl`, `wing_right.stl` (outer panel and winglet) | 14 x 70 x 42 | ABS | 4.8 the pair |
 | `servo_cover_*`, `fc_plate`, `battery_clip`, `motor_mount_*`, `joint_key_*` | | PETG | 7.0 |
 
-The printed ABS airframe slices to 41.4 g at the spool's 1.04 g/cm3, so about 39.6 g after the
+Their tree support is another 58 g of ABS. The printed ABS airframe slices to 41.4 g at the spool's 1.04 g/cm3, so about 39.6 g after the
 slicer-to-scale ratio the LW-PLA build measured (44/46). The model carries 40.5 g, so it errs
 about a gram heavy. Weigh the parts: 1.30 is the design floor, and every gram over is below it.
 
@@ -57,25 +57,30 @@ writes `sim/cad_out/pod_abs/pod_abs.3mf`. The airframe is on two new presets, in
   the standing parts' thin tips need a little), off for the first 3 layers. Retraction 1 mm at
   30 mm/s.
 - **`0.20mm ABS Airframe @FF C5`** (process): the LW-PLA process's structure (the single
-  wall, two top and bottom layers and 2% lateral honeycomb the mass model assumes, brim ears,
-  one part at a time) at Flashforge's `0.20mm Standard @FF C5` speeds and accelerations
+  wall, two top and bottom layers and 2% lateral honeycomb the mass model assumes, brim ears)
+  printed layer by layer, at Flashforge's `0.20mm Standard @FF C5` speeds and accelerations
   (walls 200 to 300 mm/s, 5000 to 10000 mm/s2). Flashforge has no ABS process for the C5: its
-  material limits are in the filament, and the 12 mm3/s cap holds the centre piece's walls near
-  140 mm/s. The elevons and panels print slower anyway, at 17 to 34 mm/s, on the 8 s minimum
-  layer time. The LW-PLA's 40 mm/s was for its foaming. If the single wall comes out weak or
+  material limits are in the filament, and its 12 mm3/s cap holds the walls near 140 mm/s.
+  That 12 is Orca's generic ABS figure for a standard direct-drive hotend (its PolyLite ABS
+  and Generic ABS presets both carry it), not a measurement on this printer: Polymaker quotes
+  50 to 200 mm/s, about 17 mm3/s at this line. Orca's max volumetric speed calibration on
+  the first spool would say what this hotend really does. The LW-PLA's 40 mm/s was for its
+  foaming. If the single wall comes out weak or
   rough at speed, the old 40 mm/s version is kept in
   `sim/cad_out/pod_abs_opt/abs_process_40mms.json`.
 
 | Plate | Parts | Time | Orientation |
 |---|---|---|---|
-| 1 | centre piece | 5 h 18 | span vertical, on a joint face |
-| 2 | elevons | 2 h 09 | on the inboard end face (servo side), hinge vertical, outboard pivot cone up |
-| 3 | wing panels | 1 h 16 | span vertical, on the joint face (winglet up) |
-| 4 (by layer) | servo covers, FC plate, battery clip, motor mounts, joint keys | 25 min | PETG on extruder 4, gyroid 25%, 3 walls |
+| 1 (by layer) | centre piece, elevons, wing panels | 6 h 40 | centre piece span vertical on a joint face; elevons on their inboard end face (servo side), hinge vertical, outboard pivot cone up; wing panels span vertical on the joint face (winglet up) |
+| 2 (by layer) | servo covers, FC plate, battery clip, motor mounts, joint keys | 25 min | PETG on extruder 4, gyroid 25%, 3 walls |
 
-All four plates slice in your OrcaSlicer build's CLI with no warnings (with
-`machine_start_gcode` stubbed: that build does not know `{print_time_day}`). Plates 1 to 3
-heat the chamber to 60 C and wait for it (`M191`). Plate 4's PETG leaves it off.
+Layer by layer the elevons and panels no longer wait out the minimum layer time on their own,
+and nothing has to clear the toolheads: 6 h 40 for the airframe, against 8 h 43 on three
+plates one part at a time. The parts stand both brims and 10 mm apart: at 14 mm OrcaSlicer
+finds their paths in conflict and will not slice. Their tree support comes to 58 g. Both
+plates slice in your OrcaSlicer build's CLI with no warnings (with `machine_start_gcode`
+stubbed: that build does not know `{print_time_day}`). Plate 1 heats the chamber to 60 C and
+waits for it (`M191`); plate 2's PETG leaves it off.
 
 For the ABS:
 
@@ -86,7 +91,7 @@ For the ABS:
   print: the servo pocket in the centre piece, the elevon's pocket over the servo horn, and the
   joint keys in their slots. If they are tight, set XY hole compensation rather than editing the
   CAD.
-- Tree support comes off ABS less cleanly than off LW-PLA. 50 g of it is under the centre
+- Tree support comes off ABS less cleanly than off LW-PLA. Most of it is under the centre
   piece: go gently round the leading edge and the motor lead channel.
 - Ventilate: ABS fumes.
 
