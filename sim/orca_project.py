@@ -14,9 +14,9 @@ from the STLs sim.wing_cad wrote to sim/cad_out/<name>/, written beside them as
               (extruder_clearance_radius and the brim), and the object list,
               which sets the order, runs left to right.  The hardware prints
               layer by layer (closer together than one at a time allows).
-              An ABS airframe (the config's "material") is all on plate 1,
-              layer by layer, both brims and 10 mm apart, and the hardware on
-              plate 2 (PLATING).
+              An ABS airframe (the config's "material") is all on plate 1 with
+              its hardware, in ABS too, layer by layer, both brims and 10 mm
+              apart (PLATING).
   orientation every airframe part stands span-vertical, its sections in the
               bed's plane: the centre piece on a joint face, the wing panels on
               their joint face (winglet up; the hinge's outboard pivot is a
@@ -131,13 +131,13 @@ PLATE_NAMES = {1: "centre piece", 2: "elevons", 3: "wing panels", 4: "hardware (
 # one part at a time, left to right (the LW-PLA); the rest layer by layer
 BY_OBJECT = {1, 2, 3}
 # How each material's airframe is plated: (PARTS' plate -> its plate, the
-# plates printed one part at a time, the plates' names).  The LW-PLA prints
-# one part at a time on three plates, as above.  The ABS prints the whole
-# airframe on one plate layer by layer: each layer gets the time the other
-# parts take to cool, and nothing has to clear the toolheads.  The PETG
-# hardware stays on its own plate, off the ABS's 100 C bed and heated chamber.
-PLATING = {"lwpla": ({}, BY_OBJECT, PLATE_NAMES),
-           "abs": ({1: 1, 2: 1, 3: 1, 4: 2}, set(), {1: "airframe (ABS)", 2: "hardware (PETG)"})}
+# plates printed one part at a time, the plates' names, the hardware's
+# extruder).  The LW-PLA prints one part at a time on three plates, as above,
+# and the hardware in PETG.  The ABS prints everything, the hardware in ABS
+# too, on one plate layer by layer: each layer gets the time the other parts
+# take to cool, and nothing has to clear the toolheads.
+PLATING = {"lwpla": ({}, BY_OBJECT, PLATE_NAMES, HARDWARE_EXTRUDER),
+           "abs": ({1: 1, 2: 1, 3: 1, 4: 1}, set(), {1: "airframe and hardware (ABS)"}, AIRFRAME_EXTRUDER)}
 
 
 # --- presets -------------------------------------------------------------------
@@ -355,7 +355,7 @@ def parts(d, cad_dir, plating=PLATING["lwpla"]):
     extruder}], each turned to how it prints and centred on its own box, on
     its plate by ``plating`` (a PLATING entry)."""
     out = []
-    renumber, by_object, _ = plating
+    renumber, by_object, _, hw_extruder = plating
     for name, (plate, R, infill, has_fin) in PARTS.items():
         plate = renumber.get(plate, plate)
         path = os.path.join(cad_dir, f"{name}.stl")
@@ -396,7 +396,7 @@ def parts(d, cad_dir, plating=PLATING["lwpla"]):
         vols = [(t, tr + shift, s) for t, tr, s in vols]
         out.append({"name": name, "plate": plate, "volumes": vols, "size": hi - lo,
                     "settings": settings, "tilt": tilt,
-                    "extruder": HARDWARE_EXTRUDER if hardware else AIRFRAME_EXTRUDER})
+                    "extruder": hw_extruder if hardware else AIRFRAME_EXTRUDER})
     return out
 
 
@@ -471,7 +471,7 @@ def _orca_version(datadir=ORCA):
 
 
 def write(path, items, settings, name, orca_version="2.4.2", plating=PLATING["lwpla"]):
-    _, by_object, names = plating
+    _, by_object, names, _ = plating
     plates = sorted({it["plate"] for it in items})
     cols = _columns(len(plates))
     stride = (BED[0] * (1 + PLATE_GAP), BED[1] * (1 + PLATE_GAP))
@@ -486,7 +486,7 @@ def write(path, items, settings, name, orca_version="2.4.2", plating=PLATING["lw
         if pl in by_object:
             xy = arrange_row(on_, gap)
         elif all(it["extruder"] == AIRFRAME_EXTRUDER for it in on_):
-            # the airframe layer by layer: both parts' brims and their tree
+            # one material layer by layer: both parts' brims and their tree
             # support's spread between them, or OrcaSlicer finds their paths
             # in conflict and will not slice
             xy = arrange(on_, 2.0 * brim + AIRFRAME_GAP)

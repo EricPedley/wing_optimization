@@ -37,7 +37,7 @@ All fit the 256 mm bed. Sizes are as the parts stand on the plate.
 | `fuselage.stl` (centre piece, out to the joints 110.6 mm each side) | 39 x 175 x 221 | ABS | 29.2 |
 | `elevon_left.stl`, `elevon_right.stl` | 16 x 50 x 88 | ABS | 7.5 the pair |
 | `wing_left.stl`, `wing_right.stl` (outer panel and winglet) | 14 x 70 x 42 | ABS | 4.8 the pair |
-| `servo_cover_*`, `fc_plate`, `battery_clip`, `motor_mount_*`, `joint_key_*` | | PETG | 7.0 |
+| `servo_cover_*`, `fc_plate`, `battery_clip`, `motor_mount_*`, `joint_key_*` | | ABS | 5.2 |
 
 Their tree support is another 58 g of ABS. The printed ABS airframe slices to 41.4 g at the spool's 1.04 g/cm3, so about 39.6 g after the
 slicer-to-scale ratio the LW-PLA build measured (44/46). The model carries 40.5 g, so it errs
@@ -71,16 +71,16 @@ writes `sim/cad_out/pod_abs/pod_abs.3mf`. The airframe is on two new presets, in
 
 | Plate | Parts | Time | Orientation |
 |---|---|---|---|
-| 1 (by layer) | centre piece, elevons, wing panels | 6 h 40 | centre piece span vertical on a joint face; elevons on their inboard end face (servo side), hinge vertical, outboard pivot cone up; wing panels span vertical on the joint face (winglet up) |
-| 2 (by layer) | servo covers, FC plate, battery clip, motor mounts, joint keys | 25 min | PETG on extruder 4, gyroid 25%, 3 walls |
+| 1 (by layer) | everything: centre piece, elevons, wing panels, servo covers, FC plate, battery clip, motor mounts, joint keys | 7 h 05 | centre piece span vertical on a joint face; elevons on their inboard end face (servo side), hinge vertical, outboard pivot cone up; wing panels span vertical on the joint face (winglet up); the hardware on its biggest flat face, gyroid 25%, 3 walls |
 
-Layer by layer the elevons and panels no longer wait out the minimum layer time on their own,
-and nothing has to clear the toolheads: 6 h 40 for the airframe, against 8 h 43 on three
-plates one part at a time. The parts stand both brims and 10 mm apart: at 14 mm OrcaSlicer
-finds their paths in conflict and will not slice. Their tree support comes to 58 g. Both
-plates slice in your OrcaSlicer build's CLI with no warnings (with `machine_start_gcode`
-stubbed: that build does not know `{print_time_day}`). Plate 1 heats the chamber to 60 C and
-waits for it (`M191`); plate 2's PETG leaves it off.
+One plate, one filament, extruder 1. Layer by layer the elevons and panels no longer wait out
+the minimum layer time on their own, and nothing has to clear the toolheads: 7 h 05 for the
+whole aircraft, against 8 h 43 for the airframe on three plates one part at a time and the
+PETG hardware on a fourth. The hardware is ABS too (PETG on the LW-PLA builds), 1.8 g
+lighter. The parts stand both brims and 10 mm apart: at 14 mm OrcaSlicer finds their paths in
+conflict and will not slice. The tree support comes to 59 g. It slices in your OrcaSlicer
+build's CLI with no warnings (with `machine_start_gcode` stubbed: that build does not know
+`{print_time_day}`), heating the chamber to 60 C and waiting for it (`M191`).
 
 For the ABS:
 
@@ -117,7 +117,7 @@ Stations are aft of the nose.
 | FC | centre 30.1 mm, on the cell, plug on the right of the cell; 3.8 mm of skin over it |
 | Servos (4.5 g each) | on the hinge, 115.7 mm aft, 38.7 mm off the centreline, press fit, the elevon pressed over the horn |
 | Motors (3.5 g each with prop) | 105.1 mm off the centreline, on the centre piece just inboard of the joint; the prop disk 17.5 mm ahead of the leading edge, the bell 10.0 mm clear of the wing |
-| Wing joint | 110.6 mm off the centreline, a PETG key in a slot across the flush faces |
+| Wing joint | 110.6 mm off the centreline, a printed key in a slot across the flush faces |
 
 ## Balance
 
