@@ -249,13 +249,14 @@ form gives no force at rpm 0, a stopped prop also gets flat-plate drag
 props brake at cruise speed.  The rpm step is implicit in back-EMF and prop
 load (the old clamp to the no-load rpm blocked windmilling).
 
-## Hover ANGLE mode (patched Betaflight)
+## TAILSITTER ANGLE mode (tailsitter-wing Betaflight)
 
-`SimITL/patches/betaflight/0001-tailsitter-hover-angle-mode.patch` (applied
-by CMake at configure time) adds `angle_tailsitter` to the PID profile. When
-it is ON and ANGLE mode is active, self-levelling runs in a hover frame (the
-body pitched 90 deg nose-up), and its rate setpoints are mapped back onto the
-body axes. The rate PIDs, mixer and servo mixing are unchanged:
+SimITL's Betaflight (`SimITL/extern/betaflight`, branch `tailsitter-wing`;
+the same source builds the real board's `BETAFPVG473_WING` firmware) adds a
+TAILSITTER ANGLE mode (`USE_WING` builds, aux permanent id 100, OSD `TAIL`).
+It is ANGLE mode with self-levelling in a hover frame (the body pitched
+90 deg nose-up); its rate setpoints are mapped back onto the body axes. The
+rate PIDs, mixer and servo mixing are unchanged, and plain ANGLE is stock:
 
 Sticks keep their 3D-plane (acro hover) meaning:
 
@@ -265,19 +266,19 @@ Sticks keep their 3D-plane (acro hover) meaning:
 | yaw (rudder) | nose leans left/right | yaw, differential thrust | yes (angle) |
 | roll | spin about vertical | roll, elevons opposed | no (rate) |
 
-The patch also limits the simulator build's quad-only `rMat` sign fix
+The branch also limits the simulator build's quad-only `rMat` sign fix
 (`imu.c`) to non-fixed-wing mixers, so the tailsitter's attitude reaches
 Betaflight as a proper rotation.
 
 In the sim, ch6 (AUX2) is a three-position mode switch, added by `load_cli.py`
 (the real config has neither mode): low = PASSTHRU, middle = acro, high =
-hover ANGLE.
+TAILSITTER ANGLE.
 
 PASSTHRU sends the sticks straight to the actuators, like CRRCSim. Stock
 Betaflight only did that for the servos: it zeroes the PIDs in fixed-wing
 PASSTHRU and the motor mix reads only PIDs, so rudder (differential thrust)
 was dead -- as found on the real wing.
-`SimITL/patches/betaflight/0002-passthru-drives-motor-mix.patch` feeds the motor
+The tailsitter-wing branch feeds the motor
 mix the same stick values (in PID units), still capped by `pidsum_limit_yaw`. `test_hover_angle.py` checks that the hover holds and
 rejects 4 rad/s kicks on every axis.
 

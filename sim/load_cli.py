@@ -89,15 +89,13 @@ SIM_EXTRA = [
      "the SITL has no flash chip; its SERIAL device writes a file (one per "
      "flight, path from SIMITL_BLACKBOX_PATH; the front end sets it)"),
     ("set blackbox_mode = NORMAL", "log while armed, as on the real wing"),
-    ("set angle_tailsitter = ON",
-     "patched Betaflight: ANGLE mode levels the nose-up hover "
-     "(SimITL/patches/betaflight/0001-tailsitter-hover-angle-mode.patch)"),
-    ("aux 1 1 1 1700 2100 0 0",
-     "ANGLE mode on AUX2 (ch6) high; the real config has no angle mode"),
+    ("aux 1 100 1 1700 2100 0 0",
+     "TAILSITTER ANGLE (the tailsitter-wing Betaflight's ANGLE mode levelling "
+     "the nose-up hover) on AUX2 (ch6) high; the real config has no angle mode"),
     ("aux 2 12 1 900 1300 0 0",
      "PASSTHRU on AUX2 (ch6) low, so ch6 is low/mid/high = passthru/acro/"
-     "angle; differential thrust in passthru needs "
-     "SimITL/patches/betaflight/0002-passthru-drives-motor-mix.patch"),
+     "tailsitter angle; differential thrust in passthru is the "
+     "tailsitter-wing Betaflight's"),
 ]
 
 ERROR_RE = re.compile(r"###ERROR|ERROR IN|Invalid|Unknown command|not found",

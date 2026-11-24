@@ -1,8 +1,8 @@
-"""Hover ANGLE mode with the patched Betaflight (angle_tailsitter = ON).
+"""TAILSITTER ANGLE mode with the tailsitter-wing Betaflight.
 
 * Betaflight's attitude must be a proper rotation of the sim's: the nose-up
   hover pose reads pitch -90 (Betaflight's nose-down-positive convention).
-* In ANGLE (AUX2 high) the hands-off hover stays near level, and a rate kick
+* In TAILSITTER ANGLE (AUX2 high) the hands-off hover stays near level, and a rate kick
   about each hover axis is rejected.  With the real config's zero I-gains a
   small steady lean is expected (the untrimmed pitching moment), so the bound
   is loose.
