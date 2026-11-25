@@ -404,14 +404,16 @@ MAX_SERVO_WIRE = 0.0947      # m of wire, FC to servo (longer leads: +20 mm)
 
 # Where the leads leave the board, in its own frame seen from the side its USB
 # plug stands out of (m, the plug's arm along -x): the motor pads on the arm at
-# +y, one on each edge of it, and the battery's on the plug arm's -y edge.  Read
-# off a sketch of the board, not measured.
-FC_MOTOR_PAD = (0.005, 0.014)    # |x| of the pads, y of the arm
+# -y, one on each edge of it, and the battery's on the plug arm's -y edge.  Read
+# off a sketch of the board, not measured; the motor pads' arm checked against
+# the board as built: with the plug on the right they are on the arm aft of
+# its centre, toward the cell (it was +y, which put them on the forward arm).
+FC_MOTOR_PAD = (0.005, -0.014)   # |x| of the pads, y of the arm
 FC_BATTERY_PAD = (-0.012, -0.005)
 # The board goes in flipped, its plug hanging beside the cell on the left (+1)
 # or the right (-1); turning it to put the plug on the other side swings the
-# motor pads from the arm aft of its centre to the one forward of it, and the
-# battery's pad from forward of it to aft.  Right: pod_lead, optimized both
+# motor pads from the arm aft of its centre (plug right) to the one forward of
+# it, and the battery's pad from forward of it to aft.  Right: pod_lead, optimized both
 # ways, came out better in everything but yaw with it there.
 FC_PLUG_SIDE = -1
 # The motor leads, run in their channel: from the pad, behind the leading edge

@@ -23,7 +23,16 @@ from the STLs sim.wing_cad wrote to sim/cad_out/<name>/, written beside them as
               recess in the panel, opening down), the elevons on their inboard
               end, the servo's side (square to the hinge, so the hinge axis
               vertical; the outboard pivot cone up), with plenty of tree
-              support (SUPPORT).
+              support (SUPPORT).  Where the panel is cut again at the
+              elevon's outboard end (direct drive), the tip stands on that
+              face, square to the hinge like the elevon's inboard end, the
+              recess opening on the bed.
+  support     an ABS airframe's support interface (top and bottom) in the
+              PETG on extruder 4 (SUPPORT_INTERFACE), the trees' body in ABS.
+  no support  a support blocker over each cavity wing_cad lists in
+              cavities.json: the joint keys' slots, the elevon's horn pocket,
+              the motor mount's socket and the cones' recesses print bridged
+              or as the cone's own overhang.
               The small parts lie on their biggest flat face.
   infill      the honeycomb the mass model assumes runs through each section's
               thickness (airfoil_model.INFILL_VOLUME_FRACTION: webs the local
@@ -64,23 +73,44 @@ MACHINE = "Flashforge Creator 5 Pro 0.4 nozzle - Copy"
 PROCESS = "0.20mm LWPLA Standard @FF C5 - Copy"
 FILAMENTS = ["Polymaker LW PLA @FF C5P", "Bambu Support For PLA @System",
              "Flashforge PETG Pro @FF C5P - Copy", "Flashforge PETG Pro @FF C5P"]
-# The airframe's process and filament (extruder 1) by the config's "material"
+# The airframe's process, filament and extruder by the config's "material"
 # (airfoil_model.MATERIALS).  The ABS process is the LW-PLA one's structure
 # (the single wall, two top and bottom layers and 2% honeycomb the mass model
 # assumes) at Flashforge's own 0.20mm Standard speeds and accelerations: the
 # LW-PLA's 40 mm/s is for its foaming, and the filament's 12 mm3/s caps the
 # ABS's walls near 140 mm/s.  The filament is PolyLite ABS on Flashforge's
 # ABS (the chamber at 60 C, the exhaust fan) with Polymaker's datasheet
-# temperatures.
-AIRFRAME = {"lwpla": (PROCESS, FILAMENTS[0]),
-            "abs": ("0.20mm ABS Airframe @FF C5", "Polymaker PolyLite ABS @FF C5P")}
+# temperatures.  The toolheads as loaded: LW-PLA on 1, PETG on 3, and the
+# ABS on 4 in place of the second PETG.
+AIRFRAME = {"lwpla": (PROCESS, FILAMENTS[0], 1),
+            "abs": ("0.20mm ABS Airframe @FF C5", "Polymaker PolyLite ABS @FF C5P", 4)}
 
 
 def presets(material):
-    """(process, filaments) for an airframe printed in ``material``."""
-    process, airframe = AIRFRAME[material or "lwpla"]
-    return process, [airframe] + FILAMENTS[1:]
-AIRFRAME_EXTRUDER, HARDWARE_EXTRUDER = 1, 4
+    """(process, filaments, the airframe's extruder) for an airframe printed
+    in ``material``: its filament in its extruder's place."""
+    process, airframe, k = AIRFRAME[material or "lwpla"]
+    filaments = list(FILAMENTS)
+    filaments[k - 1] = airframe
+    return process, filaments, k
+HARDWARE_EXTRUDER, PETG_EXTRUDER = 4, 3
+# The support's interface by the airframe's material: an ABS airframe's in
+# the PETG on extruder 3, which hardly bonds to ABS, so the trees come off
+# clean.  Under the support (where it stands on the part) too, both with no
+# gap: a dissimilar interface does not need one.  The trees' body stays ABS.
+SUPPORT_INTERFACE = {"abs": {"support_interface_filament": str(PETG_EXTRUDER),
+                             "support_interface_top_layers": "2", "support_top_z_distance": "0",
+                             "support_interface_bottom_layers": "2", "support_bottom_z_distance": "0"}}
+# A prime tower by the airframe's material: the ABS plate changes toolhead
+# on every layer with support interface (PETG), and the tower primes the
+# PETG after its standby.  The packer keeps PRIME_TOWER_ROOM clear for it
+# (mm, x by y, centred on the tower), between the parts like any other.
+# Sliced, the pod_abs tower is the process's 28 mm wide by 23.3 deep at the
+# base (PRIME_TOWER_DEPTH), with its 5 mm brim round it; wipe_tower_x/y are
+# the tower's front left corner, inside the brim.
+PRIME_TOWER = {"abs": {"enable_prime_tower": "1"}}
+PRIME_TOWER_ROOM = (40.0, 36.0)
+PRIME_TOWER_DEPTH = 23.3
 BED_TYPE = "Textured PEI Plate"     # PETG will not go on the default cool plate
 
 BED = (256.0, 256.0)
@@ -113,6 +143,8 @@ def _frame(x_to, y_to):
 LEFT_UP = _frame((1, 0, 0), (0, 0, 1))
 RIGHT_UP = _frame((1, 0, 0), (0, 0, -1))
 INBOARD_DOWN = "inboard down"     # an elevon: its inboard end face, square to the hinge, on the bed
+END_DOWN = "end down"             # the battery clip on an end of its strap: the U stands up, no overhang
+SIDEWAYS = "sideways"             # a key on a long side: its faces stand as walls, not top and bottom
 
 # part: (plate, rotation (or None to lay it on its biggest face, or
 # INBOARD_DOWN), its infill, whether a winglet fin gets its own)
@@ -122,22 +154,43 @@ PARTS = {
     "elevon_left": (2, INBOARD_DOWN, LATERAL, False),
     "wing_right": (3, RIGHT_UP, LATERAL, True),
     "wing_left": (3, LEFT_UP, LATERAL, True),
+    # (direct drive) the tips beyond the elevons, on the face their outboard
+    # ends turn against, square to the hinge as an elevon's inboard end is:
+    # the cone's recess opens on the bed
+    "wingtip_right": (3, INBOARD_DOWN, LATERAL, True),
+    "wingtip_left": (3, INBOARD_DOWN, LATERAL, True),
     "servo_cover_right": (4, None, HARDWARE, False), "servo_cover_left": (4, None, HARDWARE, False),
-    "fc_plate": (4, None, HARDWARE, False), "battery_clip": (4, None, HARDWARE, False),
+    "fc_plate": (4, None, HARDWARE, False), "battery_clip": (4, END_DOWN, HARDWARE, False),
     "motor_mount_right": (4, None, HARDWARE, False), "motor_mount_left": (4, None, HARDWARE, False),
-    "joint_key_right": (4, None, HARDWARE, False), "joint_key_left": (4, None, HARDWARE, False),
+    # the keys only line the parts up: the process's own settings
+    "joint_key_right": (4, SIDEWAYS, {}, False), "joint_key_left": (4, SIDEWAYS, {}, False),
+    "tip_key_right": (4, SIDEWAYS, {}, False), "tip_key_left": (4, SIDEWAYS, {}, False),
 }
+# Support blockers over the cavities sim.wing_cad lists in cavities.json (the
+# joint keys' slots, the elevon's horn pocket, the motor mount's socket, the
+# hinge cones' recesses): each prints bridged, or as a cone's own overhang,
+# and support there could not be got out.  Grown this much past the cavity.
+BLOCKER_GROW = 0.5
+# Round the elevon's horn pocket ("kind": "horn" in cavities.json) the
+# infill is denser, HORN_INFILL_GROW past the pocket every way: at the
+# airframe's 2% the lateral honeycomb's webs are ~40 mm apart, so none
+# reached the pocket and its walls and roof stood free in the hollow,
+# held only at the bed.  OrcaSlicer has no way to shift that pattern's
+# phase, so the webs are packed closer there instead.
+HORN_INFILL_GROW = 3.0
+HORN_INFILL = {"sparse_infill_density": "8%"}
 PLATE_NAMES = {1: "centre piece", 2: "elevons", 3: "wing panels", 4: "hardware (PETG)"}
 # one part at a time, left to right (the LW-PLA); the rest layer by layer
 BY_OBJECT = {1, 2, 3}
 # How each material's airframe is plated: (PARTS' plate -> its plate, the
 # plates printed one part at a time, the plates' names, the hardware's
-# extruder).  The LW-PLA prints one part at a time on three plates, as above,
+# extruder, the airframe's).  The LW-PLA prints one part at a time on three plates, as above,
 # and the hardware in PETG.  The ABS prints everything, the hardware in ABS
 # too, on one plate layer by layer: each layer gets the time the other parts
 # take to cool, and nothing has to clear the toolheads.
-PLATING = {"lwpla": ({}, BY_OBJECT, PLATE_NAMES, HARDWARE_EXTRUDER),
-           "abs": ({1: 1, 2: 1, 3: 1, 4: 1}, set(), {1: "airframe and hardware (ABS)"}, AIRFRAME_EXTRUDER)}
+PLATING = {"lwpla": ({}, BY_OBJECT, PLATE_NAMES, HARDWARE_EXTRUDER, AIRFRAME["lwpla"][2]),
+           "abs": ({1: 1, 2: 1, 3: 1, 4: 1}, set(), {1: "airframe and hardware (ABS)"},
+                   AIRFRAME["abs"][2], AIRFRAME["abs"][2])}
 
 
 # --- presets -------------------------------------------------------------------
@@ -248,6 +301,37 @@ def _to_down(n):
     return np.eye(3) + K + K @ K / (1.0 + c)
 
 
+def _faces(tris):
+    """The convex hull's facets merged by plane: [(outward normal, how much
+    of the part's own surface lies in it)]."""
+    from scipy.spatial import ConvexHull
+    hull = ConvexHull(tris.reshape(-1, 3))
+    a = 0.5 * np.linalg.norm(np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]), axis=1)
+    nrm = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
+    nrm = nrm / np.maximum(np.linalg.norm(nrm, axis=1), 1e-12)[:, None]
+    out = []
+    for eq in np.unique(np.round(hull.equations, 3), axis=0):
+        n, off = eq[:3] / np.linalg.norm(eq[:3]), eq[3]
+        on = (np.abs(tris @ n + off).max(axis=1) < 0.05) & (nrm @ n > 0.99)
+        out.append((n, float(a[on].sum())))
+    return out
+
+
+def _side_face_down(tris):
+    """A flat part on its side: of the flat faces square to its biggest, the
+    biggest down, so the biggest stands as a wall."""
+    f = _faces(tris)
+    n1 = max(f, key=lambda t: t[1])[0]
+    return _to_down(max((t for t in f if abs(float(n1 @ t[0])) < 0.1), key=lambda t: t[1])[0])
+
+
+def _end_down(d):
+    """The battery clip on an end of its strap: the strap's length (CAD x,
+    pitched with the cell) vertical."""
+    deg = np.radians(d["layout"]["battery"]["pitchDeg"]) if d.get("layout") else 0.0
+    return _to_down(np.array([np.cos(deg), 0.0, np.sin(deg)]))
+
+
 def _flat_face_down(tris):
     """The rotation that puts the part's biggest flat face on the bed: the
     convex hull's facets merged by plane, the one with the most of the
@@ -300,6 +384,15 @@ def fin_box(d, side):
     sgn = -1.0 if side > 0 else 1.0                  # the right wing is -y
     ys = sorted((sgn * ya, sgn * yb))
     return _box((x0, ys[0], z0), (x1, ys[1], z1))
+
+
+def _obb_box(b, grow=BLOCKER_GROW):
+    """An oriented box from cavities.json (wing_cad._obb), its triangles,
+    CAD frame."""
+    c, ax, h = (np.asarray(b[k], float) for k in ("center", "axes", "half"))
+    h = h + grow
+    t = _box(-h, h).reshape(-1, 3)
+    return (c + t @ ax).reshape(-1, 3, 3)
 
 
 def _rz(deg):
@@ -355,16 +448,25 @@ def parts(d, cad_dir, plating=PLATING["lwpla"]):
     extruder}], each turned to how it prints and centred on its own box, on
     its plate by ``plating`` (a PLATING entry)."""
     out = []
-    renumber, by_object, _, hw_extruder = plating
+    renumber, by_object, _, hw_extruder, airframe_extruder = plating
+    path = os.path.join(cad_dir, "cavities.json")
+    cavities = json.load(open(path)) if os.path.exists(path) else {}
+    tips = os.path.exists(os.path.join(cad_dir, "wingtip_right.stl"))
     for name, (plate, R, infill, has_fin) in PARTS.items():
+        # the winglet is on the tip, where the panel is cut there
+        has_fin = has_fin and (name.startswith("wingtip") or not tips)
         plate = renumber.get(plate, plate)
         path = os.path.join(cad_dir, f"{name}.stl")
         if not os.path.exists(path):
             continue
         tris = comp.read_stl(path)
-        hardware = R is None
+        hardware = R is None or (isinstance(R, str) and R in (END_DOWN, SIDEWAYS))
         side = 1 if name.endswith("right") else -1
-        if hardware:
+        if isinstance(R, str) and R == SIDEWAYS:
+            R = _side_face_down(tris)
+        elif isinstance(R, str) and R == END_DOWN:
+            R = _end_down(d)
+        elif hardware:
             R = _flat_face_down(tris)
         elif isinstance(R, str):
             R = inboard_down(d, side)
@@ -390,34 +492,65 @@ def parts(d, cad_dir, plating=PLATING["lwpla"]):
                 # the bed, say) has OrcaSlicer call the part off the plate
                 b = np.clip(b @ R.T, lo, hi)
                 vols.append(("modifier_part", b, {**s_}))
+        for b in cavities.get(name, []):
+            vols.append(("support_blocker", np.clip(_obb_box(b) @ R.T, lo, hi), {}))
+            if b.get("kind") == "horn":
+                vols.append(("modifier_part", np.clip(_obb_box(b, HORN_INFILL_GROW) @ R.T, lo, hi),
+                             {**tilt["wing"][0], **HORN_INFILL}))
         # centred on its own box, as OrcaSlicer keeps its objects (the
         # instance carries it up to the bed)
         shift = -0.5 * (lo + hi)
         vols = [(t, tr + shift, s) for t, tr, s in vols]
         out.append({"name": name, "plate": plate, "volumes": vols, "size": hi - lo,
+                    "blockers": sum(t == "support_blocker" for t, _, _ in vols),
                     "settings": settings, "tilt": tilt,
-                    "extruder": hw_extruder if hardware else AIRFRAME_EXTRUDER})
+                    "extruder": hw_extruder if hardware else airframe_extruder})
     return out
 
 
 def arrange(items, spacing=SPACING):
-    """Positions on one plate (bed mm): shelves along x, longest first,
-    ``spacing`` apart, the whole block centred on the bed."""
-    order = sorted(range(len(items)), key=lambda i: -items[i]["size"][0])
-    pos, x, y, row_h, rows = {}, 0.0, 0.0, 0.0, []
-    for i in order:
-        w, h = items[i]["size"][:2]
-        if x > 0 and x + w > BED[0]:
-            x, y, row_h = 0.0, y + row_h + spacing, 0.0
-        pos[i] = (x + 0.5 * w, y + 0.5 * h)
-        x += w + spacing
-        row_h = max(row_h, h)
-    xs = [pos[i][0] + s * 0.5 * items[i]["size"][0] for i in pos for s in (-1, 1)]
-    ys = [pos[i][1] + s * 0.5 * items[i]["size"][1] for i in pos for s in (-1, 1)]
-    cx, cy = 0.5 * (BED[0] - (max(xs) + min(xs))), 0.5 * (BED[1] - (max(ys) + min(ys)))
-    if max(xs) - min(xs) > BED[0] or max(ys) - min(ys) > BED[1]:
-        raise ValueError("the parts do not fit one plate")
-    return {i: (p[0] + cx, p[1] + cy) for i, p in pos.items()}
+    """Positions on one plate (bed mm) and whether each part is turned 90 deg
+    about the vertical, {i: (x, y, turned)}: shelves along x, ``spacing``
+    apart, each part into the first shelf it fits, turned if that fits it
+    lower; the longest first, the whole block centred on the bed.  (A turn is
+    the instance's, so the infill, aligned to the model, turns with it.)"""
+    def pack(order, prefer_low):
+        shelves, pos = [], {}               # shelf: [y, height, x used]
+        for i in order:
+            w0, h0 = items[i]["size"][:2]
+            opts = [(w0, h0, False), (h0, w0, True)]
+            if prefer_low:
+                opts.sort(key=lambda o: o[1])
+            done = False
+            for sh in shelves:
+                for w, h, t in opts:
+                    if h <= sh[1] and sh[2] + w <= BED[0]:
+                        pos[i] = (sh[2] + 0.5 * w, sh[0] + 0.5 * h, t, w, h)
+                        sh[2] += w + spacing
+                        done = True
+                        break
+                if done:
+                    break
+            if not done:
+                y = shelves[-1][0] + shelves[-1][1] + spacing if shelves else 0.0
+                w, h, t = opts[0]
+                pos[i] = (0.5 * w, y + 0.5 * h, t, w, h)
+                shelves.append([y, h, w + spacing])
+        xs = [p[0] + s * 0.5 * p[3] for p in pos.values() for s in (-1, 1)]
+        ys = [p[1] + s * 0.5 * p[4] for p in pos.values() for s in (-1, 1)]
+        if max(xs) - min(xs) > BED[0] or max(ys) - min(ys) > BED[1]:
+            return None
+        cx, cy = 0.5 * (BED[0] - (max(xs) + min(xs))), 0.5 * (BED[1] - (max(ys) + min(ys)))
+        return {i: (p[0] + cx, p[1] + cy, p[2]) for i, p in pos.items()}
+
+    n = range(len(items))
+    for key in (lambda i: -items[i]["size"][0], lambda i: -max(items[i]["size"][:2]),
+                lambda i: -min(items[i]["size"][:2])):
+        for prefer_low in (False, True):
+            out = pack(sorted(n, key=key), prefer_low)
+            if out is not None:
+                return out
+    raise ValueError("the parts do not fit one plate")
 
 
 def arrange_row(items, gap):
@@ -471,7 +604,7 @@ def _orca_version(datadir=ORCA):
 
 
 def write(path, items, settings, name, orca_version="2.4.2", plating=PLATING["lwpla"]):
-    _, by_object, names, _ = plating
+    _, by_object, names, _, airframe_extruder = plating
     plates = sorted({it["plate"] for it in items})
     cols = _columns(len(plates))
     stride = (BED[0] * (1 + PLATE_GAP), BED[1] * (1 + PLATE_GAP))
@@ -480,12 +613,18 @@ def write(path, items, settings, name, orca_version="2.4.2", plating=PLATING["lw
     brim = float(settings.get("brim_width", 0) or 0) if settings.get("brim_type", "no_brim") != "no_brim" else 0.0
     gap = float(settings.get("extruder_clearance_radius", 0) or 0) + 2.0 * brim + 2.0
     placed = {}
+    tower = str(settings.get("enable_prime_tower", "0")) == "1"
+    tower_xy = []
     for k, pl in enumerate(plates):
         on = [i for i, it in enumerate(items) if it["plate"] == pl]
         on_ = [items[i] for i in on]
+        if tower and pl not in by_object:
+            # its room, packed like a part (the last one in on_)
+            on_ = on_ + [{"name": "prime tower", "size": np.array([*PRIME_TOWER_ROOM, 0.0]),
+                          "extruder": airframe_extruder}]
         if pl in by_object:
             xy = arrange_row(on_, gap)
-        elif all(it["extruder"] == AIRFRAME_EXTRUDER for it in on_):
+        elif all(it["extruder"] == airframe_extruder for it in on_):
             # one material layer by layer: both parts' brims and their tree
             # support's spread between them, or OrcaSlicer finds their paths
             # in conflict and will not slice
@@ -493,13 +632,25 @@ def write(path, items, settings, name, orca_version="2.4.2", plating=PLATING["lw
         else:
             xy = arrange(on_)
         ox, oy = (k % cols) * stride[0], -(k // cols) * stride[1]
+        if tower and pl not in by_object:
+            tx, ty, turned = xy[len(on)]      # the room's centre, plate frame
+            tw = float(settings.get("prime_tower_width", 35))
+            if turned:                        # the room turned: the tower does not
+                raise ValueError("the prime tower's room was turned on the plate")
+            tower_xy.append((tx - 0.5 * tw, ty - 0.5 * PRIME_TOWER_DEPTH))
+        elif tower:
+            tower_xy.append((0.5 * BED[0], 0.5 * BED[1]))
         for j, i in enumerate(on):
-            placed[i] = (ox + xy[j][0], oy + xy[j][1])
+            placed[i] = (ox + xy[j][0], oy + xy[j][1], len(xy[j]) > 2 and xy[j][2])
     # the object list in plate order and, within a plate, left to right: one
     # at a time, OrcaSlicer prints in the list's order
     order = sorted(range(len(items)), key=lambda i: (items[i]["plate"], placed[i][0]))
     items = [items[i] for i in order]
     placed = {j: placed[i] for j, i in enumerate(order)}
+
+    if tower:
+        settings = {**settings, "wipe_tower_x": [f"{x:.2f}" for x, _ in tower_xy],
+                    "wipe_tower_y": [f"{y:.2f}" for _, y in tower_xy]}
 
     z = zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED)
     z.writestr("[Content_Types].xml",
@@ -529,13 +680,15 @@ def write(path, items, settings, name, orca_version="2.4.2", plating=PLATING["lw
                         f'transform="1 0 0 0 1 0 0 0 1 0 0 0"/>\n' for vid in vids)
         objs.append(f'  <object id="{oid}" p:UUID="{uuid.uuid4()}" type="model">\n   <components>\n{comps}'
                     '   </components>\n  </object>\n')
-        x, y = placed[i]
-        build.append(f'  <item objectid="{oid}" p:UUID="{uuid.uuid4()}" transform="1 0 0 0 1 0 0 0 1 '
+        x, y, turned = placed[i]
+        rot = "0 1 0 -1 0 0 0 0 1" if turned else "1 0 0 0 1 0 0 0 1"
+        build.append(f'  <item objectid="{oid}" p:UUID="{uuid.uuid4()}" transform="{rot} '
                      f'{x:.4f} {y:.4f} {0.5 * it["size"][2]:.4f}" printable="1"/>\n')
         meta = "".join(f'    <metadata key="{k}" value="{escape(str(v))}"/>\n' for k, v in it["settings"].items())
         partx = ""
         for vid, (sub_t, _, s) in zip(vids, it["volumes"]):
-            pname = it["name"] if sub_t == "normal_part" else f"{it['name']} fin"
+            pname = {"normal_part": it["name"], "support_blocker": f"{it['name']} no support"}.get(
+                sub_t, f"{it['name']} {'horn infill' if s.get('sparse_infill_density') else 'fin'}")
             pmeta = "".join(f'      <metadata key="{k}" value="{escape(str(val))}"/>\n' for k, val in s.items())
             partx += (f'    <part id="{vid}" subtype="{sub_t}">\n      <metadata key="name" value="{pname}"/>\n'
                       '      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n'
@@ -581,9 +734,11 @@ def main():
     plating = PLATING[d.get("material") or "lwpla"]
     items = parts(d, cad, plating)
     out = args.out or os.path.join(cad, f"{name}.3mf")
-    process, filaments = presets(d.get("material"))
-    write(out, items, project_settings(process=process, filaments=filaments, datadir=args.datadir),
-          name, _orca_version(args.datadir), plating)
+    process, filaments, k_air = presets(d.get("material"))
+    settings = project_settings(process=process, filaments=filaments, datadir=args.datadir)
+    settings.update(SUPPORT_INTERFACE.get(d.get("material"), {}))
+    settings.update(PRIME_TOWER.get(d.get("material"), {}))
+    write(out, items, settings, name, _orca_version(args.datadir), plating)
     for it in items:
         sx, sy, sz = it["size"]
         tl = "".join(f"  {k}: {s_['sparse_infill_pattern']}"
@@ -591,8 +746,12 @@ def main():
                      + f" (prisms {t_:.0f} deg off its thickness)"
                      for k, (s_, t_) in it["tilt"].items())
         print(f"plate {it['plate']}  {it['name']:18s} {sx:6.1f} x {sy:6.1f} x {sz:6.1f} mm  "
-              f"{tl if tl else it['settings'].get('sparse_infill_pattern')}")
-    print(f"{process}, {filaments[0]} on extruder {AIRFRAME_EXTRUDER}")
+              f"{tl if tl else it['settings'].get('sparse_infill_pattern') or 'the process defaults'}"
+              + (f"  {it['blockers']} support blocker(s)" if it["blockers"] else ""))
+    print(f"{process}, {filaments[k_air - 1]} on extruder {k_air}")
+    if "support_interface_filament" in settings:
+        k = int(settings["support_interface_filament"])
+        print(f"support interface in {filaments[k - 1]} on extruder {k}")
     print(f"wrote {os.path.relpath(out, ROOT)}")
 
 

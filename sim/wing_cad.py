@@ -15,12 +15,20 @@ edge -- the frame the Onshape model uses):
                  out to the motor nacelles, and a wing panel either side
                  joined to it by two tongues
   motor_mount_left/right.stl, fc_plate.stl, battery_clip.stl
-                 the as-built printed hardware (sim.components), moved to
-                 this design's stations
+                 the printed hardware: the FC plate as built (sim.components),
+                 moved to this design's stations; the motor mounts rebuilt
+                 with their radial pilots on the nacelle's screw axes
+                 (motor_mount); the battery clip a bowed spring in the
+                 as-built strap's slot (clip_spring)
   servo_cover_left/right.stl
                  the panels over the servos
   joint_key_left/right.stl
                  the keys that line each wing panel up with the centre piece
+  wingtip_left/right.stl, tip_key_left/right.stl
+                 (direct drive) each panel's tip beyond the elevon, and the
+                 keys that line it up with the panel
+  cavities.json  oriented boxes round the cavities that print bridged, by
+                 part (sim.orca_project blocks support in them)
   reference/     what goes in it, where the layout puts it: battery, fc,
                  servo_*, servo_horn_*, the control rods, and the motors
                  (built from their drawing) with their prop disks;
@@ -42,7 +50,14 @@ Features, after the Onshape "Flying Wing" part studio:
                    65.5 mm), the joint faces flush so each part prints on
                    its own; one slot across each joint, half in either part,
                    where the section is deepest, and joint_key_*.stl, a
-                   separate key that fills it, to line the two up for gluing
+                   separate key that fills it, to line the two up for gluing.
+                   With direct drive the centre piece ends where the elevon
+                   does, at the corner its inboard end's face makes with the
+                   trailing edge (the nacelles on the panels), and each panel
+                   is cut again on the face the elevon's outboard end turns
+                   against, square to the hinge: the tip, with the outboard
+                   cone's recess, prints on that face and slides on along the
+                   hinge axis, with its own key
   hinge            the elevon split off along the physics' hinge line: its
                    nose an arc about the hinge axis covering the whole depth
                    (5.25 mm as built), in a socket 0.43 mm clear; it turns on
@@ -83,7 +98,9 @@ Features, after the Onshape "Flying Wing" part studio:
                    DIRECT_DRIVE) no rod, horn or groove: the servo lies
                    flat with its output's square slider on the hinge axis,
                    just inboard of the elevon, in a press-fit pocket open to
-                   the belly under a panel cut from the belly; the elevon
+                   the belly under a panel cut from the belly, let into a
+                   recess past the servo and screwed up into the body at
+                   its corners (DD_COVER_XY, DD_COVER_SCREWS); the elevon
                    runs inboard to just short of the servo's output face and
                    presses on over the horn (its arm turned aft, into the
                    elevon), so the servo is the elevon's inboard bearing, in
@@ -120,9 +137,22 @@ SPIGOT_CLEAR = 0.15       # round the motor mount's keyed spigot
 SOCKET_DEPTH_CLEAR = 0.3  # the socket's depth past the spigot's end
 SEAT_FWD = 6.0            # the flange's seat: cut this far ahead of it, clear of the bell
 SCREW_HEAD = (1.45, 1.2)  # motor screw head pockets behind the flange: radius, depth
-RADIAL_HOLE = (0.9, 2.9, (0.0, 120.0, 240.0))   # radius, behind the flange,
-                          # angles from inboard toward up (right motor)
+RADIAL_HOLE = (0.9, 2.9, (60.0, 180.0, 300.0))  # radius, behind the flange, and
+                          # angles about the boom from outboard toward up (right motor;
+                          # the left mirrors it): inboard and 60 deg either side of
+                          # outboard, on the spigot's three arms, as the as-built
+                          # mount's pilots were (0, 120, 240 put them down its Vs)
 RADIAL_CBORE = (1.3, 1.0) # counterbore for the radial screws' heads: radius, depth
+# The printed motor mount, built here rather than moved from the as-built
+# mesh, its pilots for the radial screws drilled along the nacelle's own
+# screw axes (RADIAL_HOLE), so the two cannot disagree: the nacelle's holes
+# were once 60 deg off the as-built pilots.  As
+# built otherwise: the 11 mm flange (BOOM_D) with its centre hole, the motor's
+# three screw holes (MOTOR_SCREW_GROW wider in radius than as built), and
+# the keyed spigot the socket is cut from.
+MOUNT_PILOT = (0.7, 1.0)  # the radial screws' pilots in the spigot: radius, from this radius out
+MOUNT_BORE = 1.75         # the flange's centre hole, radius
+MOTOR_SCREW_GROW = 0.05   # the motor's screw holes in the flange, 0.1 mm more across
 FAIRING = 30.0            # nacelle fairing: how far aft of the leading edge it
                           # tapers into the wing
 # Lead channels are narrow slots the wires stack in on edge: width, depth
@@ -139,6 +169,23 @@ LEAD_CHANNEL_W = 4.0      # battery lead channel along the bay's side
 # The as-built bay is 71 mm for the 65 mm cell: room for its connector
 BAY_FWD = 4.58            # past the cell's forward end
 BAY_AFT = 1.41            # past its aft end
+# The clip strap's flanges are cut off at this |y|: as built they reach 24 mm,
+# 12.5 mm into the body past the strap's side, and their slots are blind
+# tunnels the support printed into could not be got out of.  5.5 mm past the
+# side holds it; the flange is still its full 10 mm long there (its outline
+# chamfers in from 18 mm).
+CLIP_FLANGE_REACH = 17.0
+# The printed clip is a bowed leaf spring, not the as-built U: its ends tuck
+# into the flat bottom of the U's slot just past the bay's walls, and it
+# arches up between them into the cell, CLIP_PRELOAD past the cell's
+# underside in its free state.  Bent further to shorten it, it goes in
+# through the bay's opening, and springs out into the slot.  (The U could not
+# go in at all: its slot is closed every way but the bay, which is narrower
+# than it.)  To be revisited: it could close more of the opening.
+CLIP_END = 11.0           # |y| the ends reach, mm, short of the slot's corner
+CLIP_ARCH = 8.5           # |y| the arch rises from, inside the bay's wall
+CLIP_THICK = 1.5          # the strap's, as the slot's flat bottom fits it
+CLIP_PRELOAD = 1.0        # mm into the cell at the middle, free
 PRESS = 0.05              # the servo's press fit in its pocket
 FLANGE_SLOT = 0.6         # servo flange slot, for the 0.5 mm flange
 # The panel over a servo: its outline in the servo's frame, and the screws,
@@ -149,6 +196,12 @@ COVER_SCREWS = ((-10.5, -20.0), (-10.5, 6.2), (10.5, -20.0), (10.5, 6.2))
 COVER_CBORE_LEFT = 0.5    # panel left under a screw head's counterbore
 PILOT = (0.55, 3.5)       # the screw's hole in the wing: radius, depth
 COVER_SOCKET_WALL = 0.8   # wall between the panel's recess and the hinge socket
+# Direct drive: the panel under the servo, in the servo's own frame (x along
+# the chord, y along the hinge, the output face at 0), past its body and
+# gearbox all round but outboard, where the elevon's socket is, and screwed
+# up into the body beside the servo at its corners, as the linkage's is
+DD_COVER_XY = ((-12.5, 12.5), (-25.0, 0.0))
+DD_COVER_SCREWS = ((-10.5, -23.0), (10.5, -19.5), (-10.5, -2.5), (10.5, -2.5))
 HORN_SLOT_CLEAR = 0.4     # round the horn's arm in the panel's slot
 ROD_R = 0.4               # the control rod
 ROD_FACE_CLEAR = 0.3      # between its run and the face of a horn it passes
@@ -177,12 +230,19 @@ SERVO_OUTPUT_SPACE = ((-12.0, 12.0), (0.0, 4.3))
 # arm points aft, into the elevon
 DD_FACE_GAP = 0.3         # between the elevon's inboard end and the servo's output face
 HORN_PRESS = 0.05         # round the horn in the elevon's pocket: the servo pocket's press
+HORN_DISC_CLEAR = 0.2     # ...and this more round its disc, about the output: the arm
+                          # alone holds the elevon on the horn, and in ABS the disc
+                          # bound in its pocket
 HORN_TURN = 90.0          # deg about the output from the servo's own pose: arm aft
 # The wing joint: flush faces, one slot across it, half in either part, and a
 # separately printed key that fills it (it used to be two tongues on the panel,
 # one for a spar that is gone, which printed poorly in their slots)
 TONGUE = (13.4, 6.5, 4.3) # the key: along x, into each part, tall
-TONGUE_CLEAR = 0.25       # round the key in each slot
+KEY_GROW = 0.1            # the printed key this much larger all round than its
+                          # nominal box: 0.4 left it loose, so the key grows and the
+                          # slots stay as they are (0.3 mm clear all round)
+TONGUE_CLEAR = 0.4        # round the key's nominal box in each slot: ABS, which
+                          # shrinks more than the LW-PLA the 0.25 it had was for
 TONGUE_SOCKET_WALL = 1.5  # material between the slot and the motor socket or lead channel
 TONGUE_POCKET_WALL = 1.0  # and between the slot and the servo pocket
 TONGUE_MIN = 2.5          # the least the key reaches into the centre piece
@@ -634,9 +694,10 @@ def _dd_box(bd, T, x, y, z0, z1, down, depth, grow=0.0):
 
 def dd_parts(d, L, T, side):
     """One side's direct-drive features (side=+1: y < 0): {"pocket": the
-    servo's press fit, open to the belly; "cover": its region below the
-    servo; "socket": the boss's room in the body; "boss": on the elevon's
-    inboard end, with the slider's square socket cut}."""
+    servo's press fit, open to the belly; "cover": the panel's region below
+    the servo (DD_COVER_XY), "recess": its room in the body, "holes": its
+    screws' through it, "pilots": theirs in the body; "horn": the horn's
+    pocket in the elevon, "horn_box" that as an oriented box}."""
     from sim import components as comp
     bd = _bd()
     sgn = 1.0 if side > 0 else -1.0
@@ -647,7 +708,7 @@ def dd_parts(d, L, T, side):
     ez = _servo_point(Ts, (0.0, 0.0, 1.0)) - o
     down = -ez if ez[2] > 0 else ez                  # the servo's own down
     reach = hd + 30.0                                 # top face to well below the belly
-    pocket, cover = [], []
+    pocket = []
     for name, ((x0, x1), (y0, y1)) in comp.SERVO_BOXES.items():
         if name == "slider":
             continue
@@ -655,10 +716,22 @@ def dd_parts(d, L, T, side):
             y0, y1 = 0.5 * (y0 + y1) - 0.5 * FLANGE_SLOT, 0.5 * (y0 + y1) + 0.5 * FLANGE_SLOT
         pocket.append(_dd_box(bd, Ts, (x0 - PRESS, x1 + PRESS), (y0 - PRESS, y1 + PRESS),
                               -hd - PRESS, hd + PRESS, down, 2 * hd + 2 * PRESS + 30.0))
-        if name != "flange":
-            # the panel: the belly below the servo's bottom face
-            zb = -hd if np.dot(ez, down) < 0 else hd      # its bottom face
-            cover.append(_dd_box(bd, Ts, (x0, x1), (y0, y1), zb, zb, down, 40.0))
+    # the panel: the belly below the servo's bottom face, over DD_COVER_XY, in
+    # a recess COVER_CLEAR round it; its screws through it (counterbored from
+    # the belly) into pilots in the body above
+    zb = -hd if np.dot(ez, down) < 0 else hd          # its bottom face
+    (cx0, cx1), (cy0, cy1) = DD_COVER_XY
+    g = COVER_CLEAR
+    cover = [_dd_box(bd, Ts, (cx0, cx1), (cy0, cy1), zb, zb, down, 40.0)]
+    recess = _dd_box(bd, Ts, (cx0 - g, cx1 + g), (cy0 - g, cy1 + g), zb, zb, down, 40.0)
+    sz = 1.0 if np.dot(ez, down) > 0 else -1.0        # servo z toward the belly
+    holes, pilots = [], []
+    for sx, sy in DD_COVER_SCREWS:
+        at = lambda z0_, z1_, r: _between(bd, _servo_point(Ts, (sx, sy, zb + sz * z0_)),
+                                          _servo_point(Ts, (sx, sy, zb + sz * z1_)), r)
+        holes.append(at(30.0, -0.1, RADIAL_HOLE[0]))
+        holes.append(at(30.0, COVER_CBORE_LEFT, RADIAL_CBORE[0]))
+        pilots.append(at(0.1, -PILOT[1], PILOT[0]))
     # the horn's pocket in the elevon: its outline square to the output (hub,
     # disc and arm), turned with it, from past the elevon's inboard face (it
     # slides on along the axis) to the horn's outer face
@@ -672,19 +745,27 @@ def dd_parts(d, L, T, side):
     ez = _servo_point(Th, (0.0, 0.0, 1.0)) - o
     sz = float(np.dot(ez, np.array(tuple(plane.y_dir))))
     horn = _prism(bd, plane, [(u, sz * v) for u, v in xz], y1 - y0, grow=HORN_PRESS)
-    return {"pocket": pocket, "cover": cover, "horn": horn,
+    px, py, pz = (np.array(tuple(v)) for v in (plane.x_dir, plane.y_dir, plane.z_dir))
+    uw = np.array([(u, sz * v) for u, v in xz])
+    mid_uw = 0.5 * (uw.min(0) + uw.max(0))
+    horn_box = _obb(np.array(tuple(plane.origin)) + px * mid_uw[0] + py * mid_uw[1] + pz * 0.5 * (y1 - y0),
+                    (px, py, pz), (*(0.5 * (uw.max(0) - uw.min(0)) + HORN_PRESS), 0.5 * (y1 - y0)))
+    horn_box["kind"] = "horn"           # sim.orca_project fills round it denser
+    return {"pocket": pocket, "cover": cover, "recess": recess, "holes": holes, "pilots": pilots,
+            "horn": horn, "horn_box": horn_box,
             "elevon_from": e0 - _dd_output_mm() + DD_FACE_GAP}
 
 
-def _horn_outline(hv, n=48):
+def _horn_outline(hv, n=48, disc_clear=HORN_DISC_CLEAR):
     """The servo horn's outline square to the output (servo x, z; mm) from
     its mesh hv: the disc round the axis and the round-ended arm down to its
     tip, waist and all.  Not their hull, whose tangents bridge the waist and
-    leave the arm's flanks loose in the pocket, so the elevon slips on it."""
+    leave the arm's flanks loose in the pocket, so the elevon slips on it.
+    The disc ``disc_clear`` larger in radius, the arm as it is."""
     from sim import components as comp
     cx, cz = comp.HORN_AXIS
-    r = comp.HORN_DISC_R
-    arm = hv[hv[:, 2] < cz - r]                        # below the disc
+    arm = hv[hv[:, 2] < cz - comp.HORN_DISC_R]         # below the disc
+    r = comp.HORN_DISC_R + disc_clear
     x0, x1 = float(arm[:, 0].min()), float(arm[:, 0].max())
     w = 0.5 * (x1 - x0)
     ax_ = 0.5 * (x0 + x1)
@@ -837,13 +918,14 @@ def _prism(bd, plane, pts, amount, grow=0.0):
     return plane * bd.extrude(face, amount=amount)
 
 
-def _wire(bd, d, pts, zb, width, depth, start_top, exits=False):
+def _wire(bd, d, pts, zb, width, depth, start_top, exits=False, boxes=None):
     """A lead channel along the plan polyline pts, inboard end first, ``width``
     wide and open to the belly.  Its roof stands ``depth`` above the lower
     surface under it, at least SLOT_SKIN under the upper one, so it stays
     shallow in the belly; over the first SLOT_RAMP it chamfers down from
     ``start_top``, the height it leaves the bay at.  ``exits``: the last leg
-    runs out through the leading edge, where the surfaces meet."""
+    runs out through the leading edge, where the surfaces meet.  ``boxes``,
+    a list, gets each leg as an oriented box, from the belly to its roof."""
     pts = [np.asarray(q, float) for q in pts]
     pts = [q for k, q in enumerate(pts) if k == 0 or np.linalg.norm(q - pts[k - 1]) > 0.1]
     out, gone = [], 0.0
@@ -866,6 +948,11 @@ def _wire(bd, d, pts, zb, width, depth, start_top, exits=False):
         plane = bd.Plane(origin=tuple(origin), x_dir=tuple(u3), z_dir=tuple(n3))
         sy = 1.0 if np.cross(n3, u3)[2] > 0 else -1.0
         out.append(_prism(bd, plane, [(q, sy * z) for q, z in prof], width))
+        if boxes is not None:
+            z0, z1 = float(np.min(lo)), float(np.max(top))
+            mid = a + u3[:2] * 0.5 * run
+            boxes.append(_obb((*mid, 0.5 * (z0 + z1)), (u3, n3, (0.0, 0.0, 1.0)),
+                              (0.5 * (run + width), 0.5 * width, 0.5 * (z1 - z0))))
         gone += run
     return out
 
@@ -928,8 +1015,105 @@ def linkage(d, L, T, side):
     return start, float(s_h), stroke, s_tab, hole
 
 
-def body_cuts_and_adds(d, L, T):
-    """(cuts, adds) for the airframe before it is split, CAD mm."""
+def _pitched_box(center, half, pivot, deg):
+    """An axis-aligned box (centre, half sizes) turned like _pitch, as an
+    oriented box."""
+    P = _pitch(pivot, deg)
+    return _obb(P[:3, :3] @ np.asarray(center, float) + P[:3, 3], P[:3, :3].T, half)
+
+
+def clip_solid(d, L, T, grow=0.0):
+    """The battery clip strap as placed, its flanges cut at
+    CLIP_FLANGE_REACH: its mid-section profile along x (inside 18 mm the
+    flanges are that section's full length), ``grow`` all round."""
+    from sim import components as comp
+    bd = _bd()
+    pv = _pivots(L)
+    b = L["battery"]
+    prof = comp.profiles()["clip"]
+    tc = np.linalg.inv(_pitch(pv["battery"], b["pitchDeg"])) @ T["battery_clip"]
+    yz = [(y + tc[1, 3], z + tc[2, 3]) for y, z in prof["yz"]]
+    cx0, cx1 = (x + tc[0, 3] for x in prof["x"])
+    strap = _prism(bd, bd.Plane.YZ.offset(cx0 - grow), yz, cx1 - cx0 + 2 * grow, grow=grow)
+    reach = CLIP_FLANGE_REACH + grow
+    strap = strap & bd.Pos(0.5 * (cx0 + cx1), tc[1, 3], 0.0) * bd.Box(100.0, 2 * reach, 100.0)
+    return _pitched(bd, strap, pv["battery"], b["pitchDeg"])
+
+
+def motor_mount(d, L, side):
+    """The printed motor mount for one side (1: right, y < 0), placed: the
+    flange on the motor's face, the spigot in the nacelle's socket, and its
+    radial pilots on the nacelle's screw axes (body_cuts_and_adds)."""
+    from sim import components as comp
+    bd = _bd()
+    sp = comp.profiles()["spigot"]
+    m = L["motor"]
+    sgn = 1.0 if side > 0 else -1.0
+    y, z = sgn * m["y"], m["z"]
+    boom_front = m["mountX"] - sp["flange"]
+    sh = sp["shaft"]
+    yz = [(y + sgn * (yy - sh[0]), z + (zz - sh[1])) for yy, zz in sp["yz"]]
+    mount = (_between(bd, (boom_front, y, z), (m["mountX"], y, z), 0.5 * BOOM_D)
+             + _prism(bd, bd.Plane.YZ.offset(boom_front - sp["depth"]), yz, sp["depth"] + 0.01))
+    mount = mount - _between(bd, (boom_front - 0.01, y, z), (m["mountX"] + 0.01, y, z), MOUNT_BORE)
+    for dy, dz in sp["screws"]:
+        c = (y + sgn * dy, z + dz)
+        mount = mount - _between(bd, (boom_front - 0.01, *c), (m["mountX"] + 0.01, *c),
+                                 sp["screw_r"] + MOTOR_SCREW_GROW)
+    r_p, r_in = MOUNT_PILOT
+    _, back, angles = RADIAL_HOLE
+    reach = max(np.hypot(yy - sh[0], zz - sh[1]) for yy, zz in sp["yz"]) + 1.0
+    for ang in angles:
+        u = np.array([0.0, -sgn * np.cos(np.radians(ang)), np.sin(np.radians(ang))])
+        c = np.array([boom_front - back, y, z])
+        mount = mount - _between(bd, c + u * r_in, c + u * reach, r_p)
+    return mount
+
+
+def clip_spring(d, L, T):
+    """The printed battery clip: the bowed spring (CLIP_END...), its ends in
+    the U strap's slot, along the slot's length, placed and pitched as the
+    strap was."""
+    from sim import components as comp
+    bd = _bd()
+    pv = _pivots(L)
+    b = L["battery"]
+    prof = comp.profiles()["clip"]
+    tc = np.linalg.inv(_pitch(pv["battery"], b["pitchDeg"])) @ T["battery_clip"]
+    yz = np.array(prof["yz"])
+    z0 = float(yz[:, 1].min())                          # the strap's underside
+    cell = z0 + CLIP_THICK + CLEAR                     # the cell's underside (as placed)
+    rise = cell + CLIP_PRELOAD - (z0 + CLIP_THICK)
+    ys = np.linspace(-CLIP_END, CLIP_END, 89)
+    bow = np.where(np.abs(ys) < CLIP_ARCH, rise * np.cos(0.5 * np.pi * ys / CLIP_ARCH) ** 2, 0.0)
+    lower = [(y + tc[1, 3], z0 + h + tc[2, 3]) for y, h in zip(ys, bow)]
+    upper = [(y + tc[1, 3], z0 + CLIP_THICK + h + tc[2, 3]) for y, h in zip(ys[::-1], bow[::-1])]
+    cx0, cx1 = (x + tc[0, 3] for x in prof["x"])
+    strap = _prism(bd, bd.Plane.YZ.offset(cx0), lower + upper, cx1 - cx0)
+    return _pitched(bd, strap, pv["battery"], b["pitchDeg"])
+
+
+def clip_slot_boxes(L, T, bw):
+    """The clip strap's slots each side of the bay (its side and flange, out
+    of the bay's wall), as oriented boxes."""
+    from sim import components as comp
+    pv = _pivots(L)
+    b = L["battery"]
+    prof = comp.profiles()["clip"]
+    tc = np.linalg.inv(_pitch(pv["battery"], b["pitchDeg"])) @ T["battery_clip"]
+    yz = np.array(prof["yz"]) + tc[1:3, 3]
+    cx0, cx1 = (x + tc[0, 3] for x in prof["x"])
+    z0, z1 = yz[:, 1].min() - 0.2, yz[:, 1].max() + 0.2
+    y0, y1 = bw, CLIP_FLANGE_REACH + 0.2
+    return [_pitched_box((0.5 * (cx0 + cx1), sg * 0.5 * (y0 + y1), 0.5 * (z0 + z1)),
+                         (0.5 * (cx1 - cx0) + 0.2, 0.5 * (y1 - y0), 0.5 * (z1 - z0)),
+                         pv["battery"], b["pitchDeg"]) for sg in (1.0, -1.0)]
+
+
+def body_cuts_and_adds(d, L, T, boxes=None):
+    """(cuts, adds) for the airframe before it is split, CAD mm.  ``boxes``, a
+    list, gets the wire channels and the clip's slots as oriented boxes."""
+    boxes = [] if boxes is None else boxes
     import airfoil.airfoil_model as am
     from sim import components as comp
     bd = _bd()
@@ -964,18 +1148,16 @@ def body_cuts_and_adds(d, L, T):
     for sgn_ in (1.0, -1.0):
         bay = bay + bd.Pos(0.5 * (x0 + x1), sgn_ * (bw - 0.5 * LEAD_CHANNEL_W), top_b) * bd.Box(
             x1 - x0, LEAD_CHANNEL_W, lead_h, align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN))
+        boxes.append(_pitched_box((0.5 * (x0 + x1), sgn_ * (bw - 0.5 * LEAD_CHANNEL_W), top_b + 0.5 * lead_h),
+                                  (0.5 * (x1 - x0), 0.5 * LEAD_CHANNEL_W, 0.5 * lead_h),
+                                  pv["battery"], b["pitchDeg"]))
+    boxes.append(_pitched_box((0.5 * (x_end + x_in), 0.0, top_b + 0.5 * lead_h),
+                              (0.5 * (lead_l + CLEAR), bw, 0.5 * lead_h), pv["battery"], b["pitchDeg"]))
     cuts.append(_pitched(bd, bay, pv["battery"], b["pitchDeg"]))
-    # slots for the clip strap's flanges: its own outline, moved with it
-    tc = np.linalg.inv(_pitch(pv["battery"], b["pitchDeg"])) @ T["battery_clip"]
-    # (the profile is the strap's mid-section: its flanges flare past it, so
-    # they are scaled out to the part's true width)
-    half = np.abs(comp.transform(comp.read_stl(os.path.join(comp.DIR, "battery_clip.stl")),
-                                 T["battery_clip"]).reshape(-1, 3)[:, 1]).max()
-    flare = half / max(abs(y) for y, _ in prof["clip"]["yz"])
-    yz = [((y * flare if abs(y) > 20.0 else y) + tc[1, 3], z + tc[2, 3]) for y, z in prof["clip"]["yz"]]
-    cx0, cx1 = (x + tc[0, 3] for x in prof["clip"]["x"])
-    cuts.append(_pitched(bd, _prism(bd, bd.Plane.YZ.offset(cx0 - 0.2), yz, cx1 - cx0 + 0.4, grow=0.2),
-                         pv["battery"], b["pitchDeg"]))
+    # slots for the clip strap: its own outline, moved with it, the flanges
+    # cut at CLIP_FLANGE_REACH as the clip itself is
+    cuts.append(clip_solid(d, L, T, grow=0.2))
+    boxes += clip_slot_boxes(L, T, bw)
 
     # FC pocket: the board's square at 45 degrees, open to the belly (the board
     # goes in from below) up to the lid it hangs from, the lid's recess over
@@ -1035,8 +1217,8 @@ def body_cuts_and_adds(d, L, T):
         Ts, Tl = mirror @ T["servo"], mirror @ T["servo_level"]
         if direct_drive(L):
             dd = dd_parts(d, L, T, side_)
-            cuts += dd["pocket"]
-            cuts += lead_channels(bd, d, L, T, sgn, deep, lid_bottom, top_b + lead_h, bw, Ts)
+            cuts += dd["pocket"] + [dd["recess"]] + dd["pilots"]
+            cuts += lead_channels(bd, d, L, T, sgn, deep, lid_bottom, top_b + lead_h, bw, Ts, boxes)
             continue
         # servo pocket: body, gearbox end, flange slot and the slider's travel
         pivot = np.array(pv["servo"]) * flip
@@ -1063,7 +1245,7 @@ def body_cuts_and_adds(d, L, T):
     return cuts, adds
 
 
-def lead_channels(bd, d, L, T, sgn, deep, fc_top, lead_top, bw, Ts):
+def lead_channels(bd, d, L, T, sgn, deep, fc_top, lead_top, bw, Ts, boxes=None):
     """One side's lead channels (sgn = 1: y < 0).  The motor's leaves the FC
     pocket forward of the battery clip and runs behind the leading edge,
     turning out through it just inboard of the nacelle.  The servo's starts
@@ -1075,13 +1257,13 @@ def lead_channels(bd, d, L, T, sgn, deep, fc_top, lead_top, bw, Ts):
     wing_y = lambda ay: side_y * ay
     start, knee, turn, _ = motor_lead_path(d, L, sgn)
     leave = (-surface_le(d, abs(turn[1])) + 3.0, turn[1])
-    out = _wire(bd, d, [start, knee, turn, leave], deep, *MOTOR_SLOT, fc_top, exits=True)
+    out = _wire(bd, d, [start, knee, turn, leave], deep, *MOTOR_SLOT, fc_top, exits=True, boxes=boxes)
     a = (_servo_lead_join(T), wing_y(bw - 0.5 * LEAD_CHANNEL_W))
     # the lead leaves the end face square to it: straight out before it turns
     ex, ey = comp.SERVO_WIRE_EXIT
     b = _servo_point(Ts, (ex, ey, 0.0))[:2]
     out_ = _servo_point(Ts, (ex, ey - SERVO_LEAD_RUNOUT, 0.0))[:2]
-    return out + _wire(bd, d, [a, out_, b], deep, *SERVO_SLOT, lead_top)
+    return out + _wire(bd, d, [a, out_, b], deep, *SERVO_SLOT, lead_top, boxes=boxes)
 
 
 def _servo_lead_join(T):
@@ -1295,13 +1477,106 @@ BED = 256.0           # mm, the printer bed's side
 BED_MARGIN = 3.0      # mm, left each side of the centre piece
 
 
-def joint_y(L):
-    """|y| of the joint between the centre piece and the wing panels, mm: the
-    outboard side of the motor nacelle, as built (60 + 5.5) -- or, for motors
-    further out than that leaves the centre piece printable, where the bed
-    ends: the nacelle is then on the panel, and the lead channel crosses the
-    joint."""
-    return min(abs(L["motor"]["y"]) + 0.5 * BOOM_D, 0.5 * BED - BED_MARGIN)
+def _plane_meets_te(d, o, a):
+    """|y|, mm, where the plane through o square to a (the right side's: y <
+    0) crosses the trailing edge, in plan."""
+    from sim import wing_mesh
+
+    def f(ay):
+        g = wing_mesh.section_geom(d, ay / 1e3)
+        x_te = -(g[-2] + g[0]) * 1e3
+        return (x_te - o[0]) * a[0] + (-ay - o[1]) * a[1]
+    lo, hi = 0.0, 0.5 * d["span"] * 1e3
+    if f(lo) * f(hi) > 0:
+        return None
+    for _ in range(60):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if f(lo) * f(mid) > 0 else (lo, mid)
+    return 0.5 * (lo + hi)
+
+
+def joint_y(d, L):
+    """|y| of the joint between the centre piece and the wing panels, mm.
+    With direct drive, where the face the elevon's inboard end turns against
+    (square to the hinge) meets the trailing edge: the centre piece ends just
+    past the servo and the elevon, which keeps it short standing on its joint
+    face, and the nacelle goes on the panel, the motor lead channel crossing
+    the joint.  Otherwise the outboard side of the motor nacelle, as built
+    (60 + 5.5).  Either way no further out than the bed leaves the centre
+    piece printable."""
+    y = abs(L["motor"]["y"]) + 0.5 * BOOM_D
+    if direct_drive(L):
+        p, a, _, e0, _ = hinge_frame(d, 1)
+        s_face = e0 - _dd_output_mm() + DD_FACE_GAP - SPAN_GAP
+        y = _plane_meets_te(d, p + a * s_face, a) or y
+    return min(y, 0.5 * BED - BED_MARGIN)
+
+
+def tip_split(d, L):
+    """Whether each wing panel is cut again at the elevon's outboard end, into
+    the panel ahead of the elevon and a tip (the winglet, and the recess for
+    the elevon's outboard cone): the tip prints on that face, the recess
+    opening on the bed, and slides on along the hinge axis, the cone's own.
+    With direct drive."""
+    return direct_drive(L)
+
+
+def tip_plane(d, side):
+    """(a point on it, its normal outboard along the hinge axis, the in-plane
+    aft and up) for the cut between a panel and its tip: the face the
+    elevon's outboard end turns against."""
+    p, a, aft, _, e1 = hinge_frame(d, side)
+    up = np.cross(a, aft)
+    up = up / np.linalg.norm(up) * (1.0 if up[2] > 0 else -1.0)
+    return p + a * (e1 + SPAN_GAP), a, aft, up
+
+
+def _obb(center, axes, half):
+    """An oriented box as cavities.json keeps it (mm): its centre, its
+    three axes as rows, its half sizes along them."""
+    return {"center": [float(v) for v in center],
+            "axes": [[float(v) for v in ax] for ax in axes],
+            "half": [float(v) for v in half]}
+
+
+def tip_key(bd, d, L, side, R):
+    """The key across the cut between a panel and its tip, and its slot, and
+    the slot as an oriented box: (key, slot, obb) or (None, None, None).  As
+    joint_key's, square to the cut (along the hinge axis, the way the tip
+    slides on), ahead of the hinge socket and behind the leading edge,
+    where the section across it is deepest."""
+    o, a, aft, up = tip_plane(d, side)
+    fwd = -aft
+    ln, dp, ht = TONGUE
+    c = TONGUE_CLEAR
+    q = lambda t: o + fwd * t
+    t_aft = R + HINGE_GAP + TONGUE_SOCKET_WALL + c + 0.5 * ln
+    # where the cut's chord line leaves the leading edge
+    ahead = lambda t: q(t)[0] + surface_le(d, abs(q(t)[1]))
+    lo_, hi_ = 0.0, 300.0
+    for _ in range(50):
+        mid = 0.5 * (lo_ + hi_)
+        lo_, hi_ = (lo_, mid) if ahead(mid) > 0 else (mid, hi_)
+    t_fwd = lo_ - TONGUE_SOCKET_WALL - c - 0.5 * ln
+    if t_fwd < t_aft:
+        return None, None, None
+    best = None
+    for t in np.linspace(t_aft, t_fwd, 25):
+        pts = [q(t + k * (0.5 * ln + c)) + a * s * dp for k in (-1, 0, 1) for s in (-1, 1)]
+        lo, upz = surface_z(d, [p_[0] for p_ in pts], [p_[1] for p_ in pts])
+        depth = float(np.min(upz - lo))
+        if best is None or depth > best[0]:
+            best = (depth, t, float(np.mean(0.5 * (lo + upz))))
+    depth, t, zc = best
+    h = min(ht, depth - 2 * (TONGUE_WALL + c))
+    if h < 1.0:
+        return None, None, None
+    ctr = q(t)
+    ctr = np.array([ctr[0], ctr[1], zc])
+    yd = np.cross(a, fwd)
+    plane = bd.Plane(origin=tuple(ctr), x_dir=tuple(fwd), z_dir=tuple(a))
+    box = lambda g: bd.Location(plane) * bd.Box(ln + 2 * g, h + 2 * g, 2 * dp + 2 * g)
+    return box(KEY_GROW), box(c), _obb(ctr, (fwd, yd, a), (0.5 * ln + c, 0.5 * h + c, dp + c))
 
 
 def joint_key(bd, d, L, side, R):
@@ -1310,9 +1585,10 @@ def joint_key(bd, d, L, side, R):
     the joint's chord where the section is deepest -- behind the motor
     mount's socket and the motor lead channel where it crosses, ahead of the
     hinge socket -- as tall as that leaves TONGUE_WALL of skin over and under
-    the slot, up to TONGUE[2].  The slot has TONGUE_CLEAR all round."""
+    the slot, up to TONGUE[2].  The slot has TONGUE_CLEAR all round.  Also
+    the slot as an oriented box (cavities.json): (key, slot, obb)."""
     from sim import components as comp
-    yj = joint_y(L)
+    yj = joint_y(d, L)
     sgn = 1.0 if side > 0 else -1.0
     y = -sgn * yj
     x_le = -surface_le(d, yj)
@@ -1323,6 +1599,8 @@ def joint_key(bd, d, L, side, R):
     c = TONGUE_CLEAR
     sp = comp.profiles()["spigot"]
     x_mount = L["motor"]["mountX"] - sp["flange"] - sp["depth"] - SOCKET_DEPTH_CLEAR
+    if abs(abs(L["motor"]["y"]) - yj) > 0.5 * BOOM_D + dp + TONGUE_SOCKET_WALL + c:
+        x_mount = x_le                                # the nacelle is not at the joint
     x_fwd = min(x_mount, x_le) - TONGUE_SOCKET_WALL - c - 0.5 * ln
     path = np.array(motor_lead_path(d, L, sgn))
     for (xa, ya), (xb, yb) in zip(path[:-1], path[1:]):
@@ -1331,7 +1609,7 @@ def joint_key(bd, d, L, side, R):
             x_fwd = min(x_fwd, x_ch - 0.5 * MOTOR_SLOT[0] - TONGUE_SOCKET_WALL - c - 0.5 * ln)
     x_aft = x_socket + TONGUE_SOCKET_WALL + c + 0.5 * ln
     if x_fwd < x_aft:
-        return None, None
+        return None, None, None
     # how far into the centre piece the servo's pocket leaves room for
     Tl = placements(d, L)["servo_level"]
     (px0, px1), (py0, py1) = comp.SERVO_BOXES["body"]
@@ -1347,24 +1625,31 @@ def joint_key(bd, d, L, side, R):
     depth, xc, zc = best
     h = min(ht, depth - 2 * (TONGUE_WALL + c))
     if h < 1.0:
-        return None, None
+        return None, None, None
     alongside = near[:, 0].min() - 0.5 * ln - c < xc < near[:, 0].max() + 0.5 * ln + c
     dp_in = max(min(dp, room), TONGUE_MIN) if alongside else dp
     # into the panel dp, into the centre piece dp_in; the joint at y
     y_mid = y + sgn * 0.5 * (dp_in - dp)
     box = lambda g: bd.Pos(xc, y_mid, zc) * bd.Box(ln + 2 * g, dp + dp_in + 2 * g, h + 2 * g)
-    return box(0.0), box(c)
+    return box(KEY_GROW), box(c), _obb((xc, y_mid, zc), np.eye(3), (0.5 * ln + c, 0.5 * (dp + dp_in) + c, 0.5 * h + c))
 
 
-def build(d, L=None, R=None):
+def build(d, L=None, R=None, cavities=None):
     """{part name: solid}, CAD frame, mm: the centre piece, the two wing
-    panels and the two elevons."""
+    panels (and their tips, tip_split) and the two elevons, and the hardware
+    printed with them.  ``cavities``, a dict, gets {part: [oriented box]}
+    round the cavities that print bridged, without support (cavities.json:
+    the joint keys' slots, the elevon's horn pocket, the motor mount's
+    socket, the hinge cones' recesses)."""
+    cav = {} if cavities is None else cavities
+    hold = lambda part, box: cav.setdefault(part, []).append(box)
     bd = _bd()
     L = layout(d) if L is None else L
     T = placements(d, L)
     R = knuckle_radius(d) if R is None else R
     wing = wing_solid(d)
-    cuts, adds = body_cuts_and_adds(d, L, T)
+    chan = []
+    cuts, adds = body_cuts_and_adds(d, L, T, chan)
     body = wing
     for a in adds:
         body = body + a
@@ -1403,26 +1688,80 @@ def build(d, L=None, R=None):
             for c_ in cov[1:]:
                 region = region + c_
             panel = wing & region
-            for c_ in _covers_slots(d, L, T, side):
+            for c_ in _covers_slots(d, L, T, side) + dd_parts(d, L, T, side)["holes"]:
                 panel = panel - c_
             parts[name] = panel
             continue
         parts[name] = servo_cover(d, L, T, side, wing, _covers_slots(d, L, T, side)
                                   + [rod_groove(d, L, T, side)[0]])
-    # the pieces: the centre out to the nacelles, a panel either side
-    yj = joint_y(L)
+    # the pieces: the centre, a panel either side, and with tip_split a tip
+    # beyond each panel
+    yj = joint_y(d, L)
     big = 1000.0
     parts["fuselage"] = body & bd.Box(big, 2 * yj, big)
+    parts["battery_clip"] = clip_spring(d, L, T)
+    parts["motor_mount_right"], parts["motor_mount_left"] = motor_mount(d, L, 1), motor_mount(d, L, -1)
+    # the wire channels and the clip's slots, to whichever pieces they reach
+    for box in chan:
+        c_, ax_, h_ = (np.asarray(box[k]) for k in ("center", "axes", "half"))
+        ey = float(np.abs(ax_[:, 1]) @ h_)
+        if abs(c_[1]) - ey < yj:
+            hold("fuselage", box)
+        if abs(c_[1]) + ey > yj:
+            hold("wing_right" if c_[1] < 0 else "wing_left", box)
     for name, side in (("wing_right", 1), ("wing_left", -1)):
         sgn = 1.0 if side > 0 else -1.0
+        lr = name.split("_")[1]
         panel = body & (bd.Pos(0, -sgn * (yj + 0.5 * big), 0) * bd.Box(big, big, big))
-        key, slot = joint_key(bd, d, L, side, R)
+        key, slot, box = joint_key(bd, d, L, side, R)
         if key is not None:
             panel = panel - slot
             parts["fuselage"] = parts["fuselage"] - slot
-            parts[f"joint_key_{name.split('_')[1]}"] = key
+            parts[f"joint_key_{lr}"] = key
+            hold("fuselage", box)
+            hold(name, box)
+        # the motor mount's socket and the screw heads' pockets behind it
+        hold(name if abs(L["motor"]["y"]) > yj else "fuselage", motor_socket_box(L, side))
+        o, a, aft, up = tip_plane(d, side)
+        r0, _, h_ = PIVOT
+        cone = _obb(o + a * 0.5 * (h_ + PIVOT_CLEAR - SPAN_GAP), (a, aft, up),
+                    (0.5 * (SPAN_GAP + h_ + PIVOT_CLEAR), r0 + PIVOT_CLEAR, r0 + PIVOT_CLEAR))
+        if tip_split(d, L):
+            beyond = _halfspace_box(bd, o, aft, a, up)
+            tip = panel & beyond
+            panel = panel - beyond
+            key, slot, box = tip_key(bd, d, L, side, R)
+            if key is not None:
+                panel, tip = panel - slot, tip - slot
+                parts[f"tip_key_{lr}"] = key
+                hold(name, box)
+                hold(f"wingtip_{lr}", box)
+            parts[f"wingtip_{lr}"] = tip
+            hold(f"wingtip_{lr}", cone)
+        else:
+            hold(name, cone)
+        if dd:
+            hold(f"elevon_{lr}", dd_parts(d, L, T, side)["horn_box"])
         parts[name] = panel
     return parts
+
+
+def motor_socket_box(L, side):
+    """The motor mount's keyed socket in its nacelle, with the screw heads'
+    pockets behind the flange, as an oriented box (body_cuts_and_adds)."""
+    from sim import components as comp
+    sp = comp.profiles()["spigot"]
+    m = L["motor"]
+    sgn = 1.0 if side > 0 else -1.0
+    y = sgn * m["y"]
+    boom_front = m["mountX"] - sp["flange"]
+    sh = sp["shaft"]
+    yz = np.array([(y + sgn * (yy - sh[0]), m["z"] + (zz - sh[1])) for yy, zz in sp["yz"]])
+    yz = np.vstack([yz] + [[(y + sgn * dy + e * SCREW_HEAD[0], m["z"] + dz + f * SCREW_HEAD[0])
+                            for e in (-1, 1) for f in (-1, 1)] for dy, dz in sp["screws"]])
+    lo = np.array([boom_front - sp["depth"] - SOCKET_DEPTH_CLEAR, *(yz.min(0) - SPIGOT_CLEAR)])
+    hi = np.array([boom_front, *(yz.max(0) + SPIGOT_CLEAR)])
+    return _obb(0.5 * (lo + hi), np.eye(3), 0.5 * (hi - lo))
 
 
 def _covers_slots(d, L, T, side):
@@ -1604,7 +1943,7 @@ def export_closed_stl(bd, solid, path):
             print(f"warning: {os.path.basename(path)} is not closed even at {STL_FINE_TOLERANCE} mm")
 
 
-def export(parts, out_dir, hardware=None, fit=None, L=None, d=None):
+def export(parts, out_dir, hardware=None, fit=None, L=None, d=None, cavities=None):
     bd = _bd()
     from sim import components as comp
     os.makedirs(out_dir, exist_ok=True)
@@ -1617,6 +1956,8 @@ def export(parts, out_dir, hardware=None, fit=None, L=None, d=None):
         os.makedirs(ref, exist_ok=True)
         printed = {"battery_clip", "fc_plate", "motor_mount_left", "motor_mount_right"}
         for name, tris in hardware.items():
+            if name in parts:                       # built here (the clip, its flanges cut)
+                continue
             sub = "" if name in printed else "reference"
             comp.write_stl(os.path.join(out_dir, sub, f"{name}.stl"), tris)
     if L is not None:
@@ -1642,6 +1983,9 @@ def export(parts, out_dir, hardware=None, fit=None, L=None, d=None):
     if fit is not None:
         with open(os.path.join(out_dir, "fit.json"), "w") as f:
             json.dump(fit, f, indent=1)
+    if cavities is not None:
+        with open(os.path.join(out_dir, "cavities.json"), "w") as f:
+            json.dump(cavities, f, indent=1)
 
 
 def main():
@@ -1654,14 +1998,15 @@ def main():
     am.PROP_DIAMETER = d.get("propDiameter", am.PROP_DIAMETER)    # the wing's own prop
     L = layout(d)
     R = knuckle_radius(d)
-    parts = build(d, L, R)
+    cavities = {}
+    parts = build(d, L, R, cavities)
     fit = fit_report(d, L)
     fit["knuckle_radius"] = round(R, 2)
     fit["motors"] = motor_clearance(d, L)
     fit["linkage"] = ("direct drive" if direct_drive(L)
                       else linkage_report(d, L, placements(d, L)))
     fit["leads"] = lead_report(d, L)
-    export(parts, out, hardware_meshes(d, L), fit, L, d)
+    export(parts, out, hardware_meshes(d, L), fit, L, d, cavities)
     for name, s in parts.items():
         print(f"{name:13s} volume {s.volume / 1e3:7.1f} cm3  valid {s.is_valid}")
     print(f"layout: {L['source']}   elevon nose radius {R:.2f} mm")

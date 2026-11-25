@@ -29,9 +29,11 @@ from shapely.ops import unary_union
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-STRUCTURE = ("fuselage", "wing_left", "wing_right", "elevon_left", "elevon_right")
+STRUCTURE = ("fuselage", "wing_left", "wing_right", "wingtip_left", "wingtip_right",
+             "elevon_left", "elevon_right")
 PRINTED = ("fc_plate", "battery_clip", "motor_mount_left", "motor_mount_right",
-           "servo_cover_left", "servo_cover_right", "joint_key_left", "joint_key_right")
+           "servo_cover_left", "servo_cover_right", "joint_key_left", "joint_key_right",
+           "tip_key_left", "tip_key_right")
 PARTS = {
     "battery": ("reference/battery.stl", "#E0A030"),
     "fc": ("reference/fc.stl", "#2E9E5B"),
@@ -117,6 +119,7 @@ def load(out):
 def cut(m, axis, at, title, name, sdir, lim, cg=None):
     """One section's figure; returns its overlaps [(part, against, mm^2)]."""
     S = {n: section(m[n], axis, at) for n in m}
+    S.update({n: None for n in STRUCTURE + PRINTED if n not in S})    # (no tips: linkage builds)
     fig, ax = plt.subplots(figsize=(13, 13 * (lim[3] - lim[2]) / (lim[1] - lim[0]) + 1.4))
     for n in STRUCTURE:
         draw(ax, S[n], fc=ELEVON_COLOR if "elevon" in n else STRUCTURE_COLOR, ec="#555", lw=0.7, zorder=1)
@@ -148,7 +151,7 @@ def cut(m, axis, at, title, name, sdir, lim, cg=None):
     # walls too thin to print well: what a disc of THIN_WALL cannot reach.
     # Elevons are left out, whose trailing edges are thin on purpose.
     thin = []
-    for n in ("fuselage", "wing_left", "wing_right"):
+    for n in ("fuselage", "wing_left", "wing_right", "wingtip_left", "wingtip_right"):
         if S[n] is None:
             continue
         r = 0.5 * THIN_WALL

@@ -29,9 +29,13 @@ from sim import wing_cad as wc
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def room(mesh, points):
-    """Least distance from points to outside a solid, mm: negative inside."""
-    return float(np.min(-trimesh.proximity.signed_distance(mesh, points)))
+def room(mesh, points, chunk=2000):
+    """Least distance from points to outside a solid, mm: negative inside.
+    In chunks: trimesh's candidate arrays grow with the points asked at once,
+    and a winglet's fine mesh near the elevon took them past 18 GB."""
+    points = np.asarray(points)
+    return float(min(np.min(-trimesh.proximity.signed_distance(mesh, points[k:k + chunk]))
+                     for k in range(0, len(points), chunk)))
 
 
 def rod_points(a, b, r, n=60):
@@ -46,11 +50,15 @@ def rod_points(a, b, r, n=60):
     return (a + np.outer(np.linspace(0.0, 1.0, n), b - a))[:, None, :] + r * ring[None, :, :]
 
 
+NEAR = 5.0    # mm
+
+
 def direct_drive(d, others, elevon, n=13):
     """The elevon turned about the hinge through its throw against the
-    centre piece, the wing panel and the servo (``others``)."""
+    centre piece, the wing panel, the servo and the tip, if the panel is cut
+    there (``others``)."""
     _, Rof = wc.elevon_turn(d, 1)
-    names = ("centre", "panel", "servo")
+    names = ("centre", "panel", "servo", "tip")[:len(others)]
     print(f"{'elevon':>7} " + " ".join(f"{k:>8}" for k in names))
     worst = np.inf
     degs = np.linspace(-d["elevonMaxDeg"], d["elevonMaxDeg"], n)
@@ -60,9 +68,14 @@ def direct_drive(d, others, elevon, n=13):
     lo, hi = swept.min(0) - 5.0, swept.max(0) + 5.0
     near = lambda v: v[np.all((v > lo) & (v < hi), axis=1)]
     pts = [near(o.vertices) for o in others]
+    # each mesh is asked only about points within NEAR of its box: further
+    # points cannot touch it, and trimesh's closest point gathers every
+    # triangle within a far point's reach (a winglet's fine mesh: 57 M)
+    within = lambda m, v: v[np.all((v > m.bounds[0] - NEAR) & (v < m.bounds[1] + NEAR), axis=1)]
+    gap = lambda m, v: room(m, v) if len(v) else np.inf
     for deg in degs:
         e = elevon.copy().apply_transform(Rof(deg))
-        r = [min(room(o, near(e.vertices)), room(e, q) if len(q) else np.inf)
+        r = [min(gap(o, within(o, near(e.vertices))), gap(e, within(e, q)))
              for o, q in zip(others, pts)]
         worst = min(worst, *r)
         print(f"{deg:7.1f} " + " ".join(f"{v:8.2f}" for v in r), flush=True)
@@ -81,7 +94,8 @@ def main():
     body = [load("fuselage.stl"), load("wing_right.stl")]
     elevon = load("elevon_right.stl")
     if wc.direct_drive(L):
-        return direct_drive(d, body + [load("reference/servo_right.stl")], elevon)
+        tip = [load("wingtip_right.stl")] if os.path.exists(os.path.join(out, "wingtip_right.stl")) else []
+        return direct_drive(d, body + [load("reference/servo_right.stl")] + tip, elevon)
     cover = load("servo_cover_right.stl")
     horn_s = load("reference/servo_horn_right.stl")
     p, a, *_ = wc.hinge_frame(d, 1)

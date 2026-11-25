@@ -32,16 +32,30 @@ Check it, with sections written to `sections/` there:
 
 All fit the 256 mm bed. Sizes are as the parts stand on the plate.
 
-| Part | Size, mm | Material | Sliced, g |
-|---|---|---|---|
-| `fuselage.stl` (centre piece, out to the joints 110.6 mm each side) | 39 x 175 x 221 | ABS | 29.2 |
-| `elevon_left.stl`, `elevon_right.stl` | 16 x 50 x 88 | ABS | 7.5 the pair |
-| `wing_left.stl`, `wing_right.stl` (outer panel and winglet) | 14 x 70 x 42 | ABS | 4.8 the pair |
-| `servo_cover_*`, `fc_plate`, `battery_clip`, `motor_mount_*`, `joint_key_*` | | ABS | 5.2 |
+| Part | Size, mm | Material |
+|---|---|---|
+| `fuselage.stl` (centre piece, out to the joints 62.1 mm each side, where the elevon's inboard end face meets the trailing edge) | 175 x 39 x 124 | ABS |
+| `elevon_left.stl`, `elevon_right.stl` | 50 x 16 x 88 | ABS |
+| `wing_left.stl`, `wing_right.stl` (the panel ahead of the elevon, 62 to 131 mm out, with the motor nacelle) | 67 x 20 x 69 | ABS |
+| `wingtip_left.stl`, `wingtip_right.stl` (beyond the elevon's outboard end, with the winglet and the outboard cone's recess) | 71 x 13 x 25 | ABS |
+| `servo_cover_*`, `fc_plate`, `battery_clip`, `motor_mount_*`, `joint_key_*`, `tip_key_*` | | ABS |
 
-Their tree support is another 58 g of ABS. The printed ABS airframe slices to 41.4 g at the spool's 1.04 g/cm3, so about 39.6 g after the
-slicer-to-scale ratio the LW-PLA build measured (44/46). The model carries 40.5 g, so it errs
-about a gram heavy. Weigh the parts: 1.30 is the design floor, and every gram over is below it.
+The motor mounts are built by `wing_cad.motor_mount`, not moved from the as-built mesh, their
+pilots for the three radial screws (1.4 mm, from 1 mm off the axis out) drilled along the
+nacelle's own screw axes (`wing_cad.RADIAL_HOLE`). Those are inboard and 60 deg either side of
+outboard, so every screw goes into one of the spigot's three arms, as on the as-built mount.
+(The nacelle's holes used to be 60 deg round from there, down the Vs between the arms, which
+the as-built mount's pilots did not meet.) The motor's three screw holes in the flange are
+0.1 mm wider than as built (1.68 mm).
+
+The plate slices to 88.6 g of ABS and 8.1 g of PETG: 24.5 g of ABS tree support with its
+interface in the PETG, 1.4 g of brim, 48.3 g of parts, and the prime tower (about 13 g of ABS
+and 7.6 g of PETG). The previous cut (the centre piece out to the nacelles, 221 mm
+standing) took 58 g of support. Before the extra cut, the printed ABS airframe sliced to 41.4 g
+at the spool's 1.04 g/cm3, so about 39.6 g after the slicer-to-scale ratio the LW-PLA build
+measured (44/46). The model carries 40.5 g, so it errs about a gram heavy. The cuts add two
+keys and a little solid infill at the new faces. Weigh the parts: 1.30 is the design floor,
+and every gram over is below it.
 
 ## OrcaSlicer project
 
@@ -71,16 +85,51 @@ writes `sim/cad_out/pod_abs/pod_abs.3mf`. The airframe is on two new presets, in
 
 | Plate | Parts | Time | Orientation |
 |---|---|---|---|
-| 1 (by layer) | everything: centre piece, elevons, wing panels, servo covers, FC plate, battery clip, motor mounts, joint keys | 7 h 05 | centre piece span vertical on a joint face; elevons on their inboard end face (servo side), hinge vertical, outboard pivot cone up; wing panels span vertical on the joint face (winglet up); the hardware on its biggest flat face, gyroid 25%, 3 walls |
+| 1 (by layer) | everything: centre piece, elevons, wing panels, tips, servo covers, FC plate, battery clip, motor mounts, joint and tip keys, prime tower | 7 h 09 | centre piece span vertical on a joint face; elevons on their inboard end face (servo side), hinge vertical, outboard pivot cone up; wing panels span vertical on the joint face; tips on the face against the elevon's outboard end, square to the hinge, the cone's recess opening on the bed; the servo covers, FC plate and motor mounts on their biggest flat face, gyroid 25%, 3 walls; the battery clip on an end, its bow standing up (no support); the keys on a long side at the process's own settings, so they are mostly wall. Some parts are turned 90 deg on the plate to fit it |
 
-One plate, one filament, extruder 1. Layer by layer the elevons and panels no longer wait out
-the minimum layer time on their own, and nothing has to clear the toolheads: 7 h 05 for the
-whole aircraft, against 8 h 43 for the airframe on three plates one part at a time and the
-PETG hardware on a fourth. The hardware is ABS too (PETG on the LW-PLA builds), 1.8 g
+One plate, the ABS on extruder 4 and the support interface in PETG on extruder 3, as the
+toolheads are loaded (`orca_project.AIRFRAME`, `SUPPORT_INTERFACE`): PETG hardly bonds to ABS, so the trees part cleanly from
+the airframe. Two interface layers on top of the trees and two under them where they stand on
+a part, both with no gap; the trees' body is ABS. In the sliced G-code 99% of the support
+touching a part from below is the PETG (on a 0.15 mm grid; the rest is a branch's edge beside
+a part line). Orca lays the PETG interface sparser than it laid the ABS one (0.33 cm3
+against 1.04). The prime tower (`orca_project.PRIME_TOWER`) primes the PETG after each of
+its 143 changes: 28 by 23 mm, its 5 mm brim round it, in a 40 by 36 mm room the packer keeps
+clear among the parts (`PRIME_TOWER_ROOM`). Most of its cost is the process's 40 mm3 prime
+per change (`prime_volume`). Layer by layer the elevons and panels no longer wait out
+the minimum layer time on their own, and nothing has to clear the toolheads: 7 h 09 for the
+whole aircraft (6 h 05 without the prime tower, 5 h 33 with the interface in ABS too), against 8 h 43 for the airframe on three plates
+one part at a time and the PETG hardware on a fourth. The hardware is ABS too (PETG on the LW-PLA builds), 1.8 g
 lighter. The parts stand both brims and 10 mm apart: at 14 mm OrcaSlicer finds their paths in
-conflict and will not slice. The tree support comes to 59 g. It slices in your OrcaSlicer
+conflict and will not slice. The tree support comes to 25 g, the tallest 111 mm. It slices in your OrcaSlicer
 build's CLI with no warnings (with `machine_start_gcode` stubbed: that build does not know
 `{print_time_day}`), heating the chamber to 60 C and waiting for it (`M191`).
+
+No support goes in the cavities: each has a support blocker over it (from
+`cavities.json`, which `sim.wing_cad` writes), and in the sliced G-code no support lands in any
+of them. They print as overhangs instead:
+
+- the joint and tip key slots, where they open on the bed (a 4.8 mm bridge across the slot),
+- the elevon's horn pocket, open on the bed under the elevon's inboard end. Round it, 3 mm
+  past it every way, a modifier fills at 8% (`orca_project.HORN_INFILL`): at the airframe's
+  2% the honeycomb's webs are ~40 mm apart and none reached the pocket, whose walls and roof
+  stood free in the hollow elevon, held only at the bed,
+- the motor mount's socket in each nacelle, a horizontal bore,
+- the outboard cone's recess in each tip, whose roof is the cone's own 54 deg slope,
+- the wire channels: the motor and servo lead slots in the belly (1.8 mm wide, their roofs
+  bridged), and the battery lead's channels along the bay's sides and its pocket over the
+  cell's end,
+- the battery clip's slots each side of the bay.
+
+The slot is the as-built U strap's, its flanges cut at 17 mm off the centreline
+(`wing_cad.CLIP_FLANGE_REACH`; as built they reach 24). The U itself could not go in: its slot
+is closed every way but the bay, which is narrower than it. The printed clip is a bowed spring
+instead (`wing_cad.clip_spring`): 1.5 mm thick, its ends flat in the slot's bottom out to 11 mm
+off the centreline, arching up between the bay's walls 1 mm into the cell in its free shape.
+Bow it further to shorten it, put it up through the bay's opening under the cell, and let its
+ends spring out into the slot. Its shape is to be revisited (it could close more of the
+opening). The support left inside the centre piece is in the bays open to the belly: the battery
+bay, the FC pocket and the servo pockets.
 
 For the ABS:
 
@@ -89,10 +138,12 @@ For the ABS:
   on a standing single-wall part warps it.
 - ABS shrinks more than LW-PLA (roughly 0.5 to 0.7%). Test-fit the press fits before the full
   print: the servo pocket in the centre piece, the elevon's pocket over the servo horn, and the
-  joint keys in their slots. If they are tight, set XY hole compensation rather than editing the
+  joint keys in their slots (0.4 mm clear all round, `wing_cad.TONGUE_CLEAR`; the horn's
+  disc 0.25 mm clear, `HORN_DISC_CLEAR`, its arm a 0.05 mm press). If they are tight, set XY
+  hole compensation rather than editing the
   CAD.
-- Tree support comes off ABS less cleanly than off LW-PLA. Most of it is under the centre
-  piece: go gently round the leading edge and the motor lead channel.
+- Tree support comes off ABS less cleanly than off LW-PLA: go gently round the leading edge
+  and the motor lead channel.
 - Ventilate: ABS fumes.
 
 ## Shape
@@ -115,9 +166,10 @@ Stations are aft of the nose.
 |---|---|
 | Battery (1S, 13 g) | 20.1 to 85.1 mm, tilted -7.0 deg with the bay, its underside flush with the open belly |
 | FC | centre 30.1 mm, on the cell, plug on the right of the cell; 3.8 mm of skin over it |
-| Servos (4.5 g each) | on the hinge, 115.7 mm aft, 38.7 mm off the centreline, press fit, the elevon pressed over the horn |
-| Motors (3.5 g each with prop) | 105.1 mm off the centreline, on the centre piece just inboard of the joint; the prop disk 17.5 mm ahead of the leading edge, the bell 10.0 mm clear of the wing |
-| Wing joint | 110.6 mm off the centreline, a printed key in a slot across the flush faces |
+| Servos (4.5 g each) | on the hinge, 115.7 mm aft, 38.7 mm off the centreline, press fit, the elevon pressed over the horn; under each a cover let into a recess in the belly, 4 mm past the servo but outboard, held by four of the motor mounts' radial screws up into the body (`wing_cad.DD_COVER_XY`, `DD_COVER_SCREWS`). The aft one at the output end is in a 1 mm panel: its head stands about 0.5 mm proud |
+| Motors (3.5 g each with prop) | 105.1 mm off the centreline, on the wing panels; the prop disk 17.5 mm ahead of the leading edge, the bell 10.0 mm clear of the wing |
+| Wing joint | 62.1 mm off the centreline, a printed key in a slot across the flush faces; the motor lead channel crosses it |
+| Tip joint | the face the elevon's outboard end turns against, square to the hinge (121 mm out at the leading edge, 140 at the trailing edge); a printed key across it, along the hinge axis, the way the tip slides on |
 
 ## Balance
 
@@ -131,7 +183,7 @@ Balance on the real airframe and move the cell to hit this.
 
 | Lead | Length | Channel |
 |---|---|---|
-| FC to motor | 119 mm along its channel | behind the leading edge, out beside the nacelle |
+| FC to motor | 105 mm along its channel | from the pads on the board's aft arm (over the cell, `airfoil_model.FC_MOTOR_PAD`), straight out to behind the leading edge, along it, out beside the nacelle |
 | FC to servo | from the bay's side channel to the servo, whose lead leaves the body's end face | |
 | Battery | from the cell's forward end | the bay's side channel from the board back to the servo channel |
 
@@ -140,12 +192,15 @@ The motor leads are spliced to length.
 ## Elevon drive
 
 Direct: the servo's output axis is on the hinge line at the elevon's inboard end, and the
-elevon is pressed over the servo horn, with the outboard pivot cone in its recess in the wing
-panel. No rod. The model gives the elevon the servo's full +-45 deg.
+elevon is pressed over the servo horn, with the outboard pivot cone in its recess in the tip.
+No rod. The model gives the elevon the servo's full +-45 deg.
+
+Assembly: the panel on to the centre piece along the span, then the elevon in along the hinge
+socket and on to the servo horn, then the tip on along the hinge axis, its recess over the cone.
 
 `sim.wing_motion` (direct-drive check: the elevon turned through +-45 deg against the centre
-piece, the panel and the servo, both ways) gives a least room of 0.13 mm, at the outboard pivot
-cone's clearance in the panel. That is the same as pod_direct.
+piece, the panel, the servo and the tip, both ways) gives a least room of 0.13 mm, at the
+outboard pivot cone's clearance in the tip. That is the same as pod_direct.
 
 ## Flight controller
 
