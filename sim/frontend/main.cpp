@@ -197,6 +197,7 @@ int main(int argc, char** argv) {
   // low-poly ground mesh from sim/terrain.py (USGS 3DEP elevation)
   std::string terrainPath = simPath("assets/terrain/local.bin");
   int preset = P_HAND;
+  bool perfLog = false;   // --perf: print frame timing once a second
   // one folder per armed flight: blackbox + sim truth -> flight.mcap
   std::string logDir = simPath("logs");
   for (int i = 1; i < argc; i++) {
@@ -219,6 +220,7 @@ int main(int argc, char** argv) {
     else if (a == "--no-terrain") terrainPath.clear();
     else if (a == "--logs") logDir = val("logs");
     else if (a == "--no-log") logDir.clear();
+    else if (a == "--perf") perfLog = true;
     else if (a == "--listaxes") {
       SDL_Init(SDL_INIT_JOYSTICK);
       const int n = SDL_NumJoysticks();
@@ -369,6 +371,11 @@ int main(int argc, char** argv) {
   launch();
   float propAngle[2] = {0, 0};
   float leftover = 0.0f;
+  // frame timing, averaged over ~0.5 s for the HUD (and --perf)
+  double tSimAcc = 0, tDrawAcc = 0, tFrameAcc = 0, tPrev = GetTime();
+  int nAcc = 0, behindAcc = 0;
+  float simMs = 0, drawMs = 0, frameMs = 0;
+  bool simBehind = false;
 
   while (!WindowShouldClose()) {
     const float dt = fminf(GetFrameTime(), 0.05f);
@@ -438,6 +445,7 @@ int main(int argc, char** argv) {
 
     // ---- physics substeps ------------------------------------------------------
     {
+      const double tSim0 = GetTime();
       float acc = dt + leftover;
       const float h = in.delta;          // 1 ms
       int steps = 0;
@@ -466,7 +474,12 @@ int main(int argc, char** argv) {
         acc -= h;
         steps++;
       }
+      // Hit the step cap: this machine cannot run the sim in real time.
+      // Drop the backlog (the sim runs slow-motion) rather than carry it,
+      // which would pin every later frame at the cap and the frame rate low.
+      if (steps >= 64 && acc >= h) { acc = 0.0f; behindAcc++; }
       leftover = acc;
+      tSimAcc += GetTime() - tSim0;
     }
     const StateOutput out = simitl_get_state();
     for (int i = 0; i < 2; i++) {
@@ -504,6 +517,7 @@ int main(int argc, char** argv) {
     };
 
     // ---- draw ----------------------------------------------------------------------
+    const double tDraw0 = GetTime();
     BeginDrawing();
     ClearBackground(Color{135, 175, 210, 255});
 
@@ -557,6 +571,11 @@ int main(int argc, char** argv) {
     }
 
     DrawFPS(10, 10);
+    DrawText(TextFormat("frame %.1f ms: sim %.1f, draw %.1f", frameMs, simMs, drawMs),
+             100, 12, 16, simBehind ? ORANGE : WHITE);
+    if (simBehind)
+      DrawText("physics slower than real time on this machine (plug in the charger?)",
+               420, 12, 16, ORANGE);
     DrawText(TextFormat("preset: %s   (1=hand 2=hover 3=cruise, R reset)   wing: %s%s   view: %s",
                         presetName[preset], wings[wingIdx].label.c_str(),
                         wings.size() > 1 ? "  (M to switch)" : "", viewName[view]),
@@ -596,7 +615,23 @@ int main(int argc, char** argv) {
                    : "keyboard: arrows pitch/roll, W/S thr, A/D yaw, SPACE ch5 switch",
                10, y, 14, WHITE);
     }
+    tDrawAcc += GetTime() - tDraw0;   // CPU side only; GPU time lands in the swap
     EndDrawing();
+    {
+      const double t = GetTime();
+      tFrameAcc += t - tPrev;
+      tPrev = t;
+      if (++nAcc >= 30 || tFrameAcc > 0.5) {
+        simMs = float(1e3 * tSimAcc / nAcc);
+        drawMs = float(1e3 * tDrawAcc / nAcc);
+        frameMs = float(1e3 * tFrameAcc / nAcc);
+        simBehind = behindAcc > 0;
+        if (perfLog)
+          printf("perf: %.0f fps  frame %.1f ms  sim %.1f ms  draw %.1f ms%s\n",
+                 1e3 / frameMs, frameMs, simMs, drawMs, simBehind ? "  (sim behind)" : "");
+        tSimAcc = tDrawAcc = tFrameAcc = 0; nAcc = behindAcc = 0;
+      }
+    }
   }
 
   flog.close();
