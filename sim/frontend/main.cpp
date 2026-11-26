@@ -30,6 +30,47 @@
 
 using namespace SimITL;
 
+// -- file locations ----------------------------------------------------------
+// Defaults are under the repo's sim/ folder, baked in at build time, so the
+// binary runs from any working directory.  Paths given on the command line
+// are taken as typed (relative to where you run it).
+#ifndef WINGSIM_SIM_DIR             // set by CMakeLists.txt
+#define WINGSIM_SIM_DIR ".."
+#endif
+static const std::string kSimDir = WINGSIM_SIM_DIR;
+static std::string simPath(const std::string& rel) { return kSimDir + "/" + rel; }
+
+// --wing takes a path, or the name of a sim/wings/*.json ("pod_abs")
+static std::string resolveWing(const std::string& w) {
+  std::error_code ec;
+  if (std::filesystem::is_regular_file(w, ec)) return w;
+  const std::string named = simPath("wings/" + w + ".json");
+  if (std::filesystem::is_regular_file(named, ec)) return named;
+  fprintf(stderr, "no wing \"%s\": not a file, and no %s\navailable wings:",
+          w.c_str(), named.c_str());
+  std::vector<std::string> names;
+  for (const auto& e : std::filesystem::directory_iterator(simPath("wings"), ec))
+    if (e.path().extension() == ".json") names.push_back(e.path().stem().string());
+  std::sort(names.begin(), names.end());
+  for (const auto& n : names) fprintf(stderr, " %s", n.c_str());
+  fprintf(stderr, "\n");
+  exit(2);
+}
+
+// A wing with its own Betaflight config keeps it beside its json
+// (sim/wings/pod_abs.json -> pod_abs.bin); empty if it has none.
+static std::string ownEeprom(const std::string& wingJson) {
+  std::filesystem::path p(wingJson);
+  p.replace_extension(".bin");
+  std::error_code ec;
+  return std::filesystem::is_regular_file(p, ec) ? p.string() : std::string();
+}
+
+static bool samePath(const std::string& a, const std::string& b) {
+  std::error_code ec;
+  return !a.empty() && !b.empty() && std::filesystem::equivalent(a, b, ec);
+}
+
 // -- attitude helpers --------------------------------------------------------
 // in.rotation rows-of-columns: columns are sim body axes in world coords.
 
@@ -142,28 +183,31 @@ static std::vector<WingChoice> findWings(const std::string& first, const std::st
 // -- main --------------------------------------------------------------------
 
 int main(int argc, char** argv) {
-  std::string wingPath = "../as_built.json";
-  std::string eeprom = "../wing.bin";   // sim/wing.bin, built by sim/load_cli.py
-  std::string calPath = "calib.json";
+  std::string wingPath = simPath("as_built.json");
+  // empty = the wing's own <name>.bin if it has one, else sim/wing.bin
+  // (built by sim/load_cli.py)
+  std::string eeprom;
+  bool eepromGiven = false;
+  std::string calPath = simPath("frontend/calib.json");
   std::string wingFilter;
-  std::string assetDir = "../assets";
+  std::string assetDir = simPath("assets");
   // equirectangular photo sphere from the pilot spot; see skybox.h
-  std::string skyPath = "../assets/sky/placeholder_equirect.png";
+  std::string skyPath = simPath("assets/sky/placeholder_equirect.png");
   float skyHeading = 0.0f;
   // low-poly ground mesh from sim/terrain.py (USGS 3DEP elevation)
-  std::string terrainPath = "../assets/terrain/local.bin";
+  std::string terrainPath = simPath("assets/terrain/local.bin");
   int preset = P_HAND;
   // one folder per armed flight: blackbox + sim truth -> flight.mcap
-  std::string logDir = "../logs";
+  std::string logDir = simPath("logs");
   for (int i = 1; i < argc; i++) {
     const std::string a = argv[i];
     auto val = [&](const char* n) {
       if (i + 1 >= argc) { fprintf(stderr, "--%s needs a value\n", n); exit(2); }
       return std::string(argv[++i]);
     };
-    if (a == "--wing") wingPath = val("wing");
+    if (a == "--wing") wingPath = resolveWing(val("wing"));
     else if (a == "--wing-filter") wingFilter = val("wing-filter");
-    else if (a == "--eeprom") eeprom = val("eeprom");
+    else if (a == "--eeprom") { eeprom = val("eeprom"); eepromGiven = true; }
     else if (a == "--cal") calPath = val("cal");
     else if (a == "--preset")   // 1-based, same as the 1/2/3 keys
       preset = std::min(std::max(std::stoi(val("preset")) - 1, 0), P_COUNT - 1);
@@ -200,10 +244,16 @@ int main(int argc, char** argv) {
   // ---- sim init -------------------------------------------------------------
   StateInit si{};
   loadWingConfigInto(wingPath, si);
+  if (!eepromGiven) {
+    eeprom = ownEeprom(wingPath);
+    if (eeprom.empty()) eeprom = simPath("wing.bin");
+  }
+  const std::string eepromSource = eeprom;   // what Betaflight boots on, for M
   if (!eeprom.empty()) {
+    printf("wing: %s\nBetaflight config: %s\n", wingPath.c_str(), eeprom.c_str());
     // Betaflight writes its eeprom file on save; fly on a copy so the
     // verified config in the repo never changes underneath us.
-    const std::string runtime = "wing_runtime.bin";
+    const std::string runtime = simPath("frontend/wing_runtime.bin");
     std::error_code ec;
     std::filesystem::copy_file(eeprom, runtime,
         std::filesystem::copy_options::overwrite_existing, ec);
@@ -217,7 +267,7 @@ int main(int argc, char** argv) {
     memcpy(si.eepromName, eeprom.c_str(), std::min(eeprom.size(), (size_t)511));
   }
   WingGeom wg = loadWingGeom(wingPath);
-  const std::vector<WingChoice> wings = findWings(wingPath, "../wings", wingFilter);
+  const std::vector<WingChoice> wings = findWings(wingPath, simPath("wings"), wingFilter);
   size_t wingIdx = 0;
   // before simitl_init: the FC reads the blackbox path when it arms
   FlightLog flog;
@@ -263,7 +313,7 @@ int main(int argc, char** argv) {
   ViewMode view = VIEW_LOS;
 
   // ---- aircraft model -----------------------------------------------------------
-  const Vector3 sun = sunDirection(siteLaunchHeading("../assets/terrain/site.json"));
+  const Vector3 sun = sunDirection(siteLaunchHeading(simPath("assets/terrain/site.json")));
   Terrain terrain;
   if (!terrainPath.empty() && !terrain.load(terrainPath, sun))
     fprintf(stderr, "terrain %s not loaded; using flat ground\n", terrainPath.c_str());
@@ -271,10 +321,10 @@ int main(int argc, char** argv) {
   Runway runway;
   Scenery scenery;
   if (terrain.loaded) {
-    runway.load("../assets/terrain/features.json", terrain);
-    if (!scenery.load("../assets/terrain/scenery.bin"))
+    runway.load(simPath("assets/terrain/features.json"), terrain);
+    if (!scenery.load(simPath("assets/terrain/scenery.bin")))
       fprintf(stderr, "no scenery.bin (houses, power lines, lights): "
-                      "run `uv run python -m sim.scenery`\n");
+                      "run sim/setup.sh\n");
   }
 
   Skybox sky;
@@ -295,6 +345,8 @@ int main(int argc, char** argv) {
   bool crashed = false;
   bool showHelp = true;
   float wingMsgTimer = 0.0f;   // "disarm to switch wings" notice
+  float tuneMsgTimer = 0.0f;   // "this wing has its own tune" notice
+  std::string tuneMsg;
 
   // Launch hold: after a (re)launch the aircraft stays at the preset pose,
   // as if held in the hand, until Betaflight is armed and driving the motors
@@ -360,10 +412,22 @@ int main(int argc, char** argv) {
         props = loadProps(wg);
         flog.wing = wings[wingIdx].label;
         printf("wing: %s (%s)\n", wings[wingIdx].label.c_str(), wings[wingIdx].path.c_str());
+        // Betaflight cannot reload its config in-process: a wing with its
+        // own tune flies here on the one the sim started with
+        const std::string own = ownEeprom(wings[wingIdx].path);
+        tuneMsgTimer = 0.0f;
+        if (!own.empty() && !samePath(own, eepromSource)) {
+          const std::string stem = std::filesystem::path(wings[wingIdx].path).stem().string();
+          tuneMsg = "flying on the starting wing's Betaflight config, not " + stem
+                  + "'s own tune. For that, restart: wingsim --wing " + stem;
+          tuneMsgTimer = 6.0f;
+          printf("%s\n", tuneMsg.c_str());
+        }
         launch();
       }
     }
     wingMsgTimer = fmaxf(0.0f, wingMsgTimer - dt);
+    tuneMsgTimer = fmaxf(0.0f, tuneMsgTimer - dt);
     if (IsKeyPressed(KEY_F11))   toggleWindowedFullscreen();
     if (IsKeyPressed(KEY_EQUAL) || IsKeyPressed(KEY_KP_ADD))      loscam.zoomIn();
     if (IsKeyPressed(KEY_MINUS) || IsKeyPressed(KEY_KP_SUBTRACT)) loscam.zoomOut();
@@ -499,6 +563,8 @@ int main(int argc, char** argv) {
              10, 34, 16, WHITE);
     if (wingMsgTimer > 0.0f)
       DrawText("disarm to switch wings", 320, 240, 24, ORANGE);
+    if (tuneMsgTimer > 0.0f)
+      DrawText(tuneMsg.c_str(), 10, 58, 20, ORANGE);
     DrawText(TextFormat("armed:%d  batt:%.2fV  alt:%.1f  spd:%.1f m/s",
                         (int)out.armed, out.batteryVoltage,
                         in.position.y,

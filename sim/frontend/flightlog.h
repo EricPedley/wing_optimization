@@ -164,7 +164,10 @@ struct FlightLog {
     if (pendingRename) nameFlight();   // the FC never opened a log
     if (current.empty()) return;
     // the converter waits for Betaflight to finish and close fc.bbl
-    const std::string cmd = "cd \"" WINGSIM_REPO_ROOT "\" && uv run --with foxglove-sdk python -m "
+    // --no-project: bbl2mcap needs only numpy and foxglove, not the project's
+    // optimizer stack (jax, CUDA, ...), which `uv run` would otherwise install
+    const std::string cmd = "cd \"" WINGSIM_REPO_ROOT "\" && uv run --no-project --with numpy "
+        "--with foxglove-sdk python -m "
         "sim.bbl2mcap \"" + current + "\" --wait > \"" + current + "/convert.log\" 2>&1 &";
     if (std::system(cmd.c_str()) != 0)
       fprintf(stderr, "flight log: could not start the converter\n");

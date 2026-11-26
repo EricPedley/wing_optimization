@@ -13,7 +13,8 @@ pitch to 30 deg in 53 ms against 95). Sources: `airfoil/pod_abs.json` (design),
 
 Fly it in the sim:
 
-    cd sim/frontend && ./build/wingsim --wing ../wings/pod_abs.json --eeprom ../wings/pod_abs.bin
+    sim/setup.sh                                    # once: builds everything
+    sim/frontend/build/wingsim --wing pod_abs --preset 2   # boots on pod_abs.bin
 
 Regenerate the CAD into `sim/cad_out/pod_abs/` (gitignored):
 

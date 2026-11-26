@@ -33,20 +33,49 @@ raylib/SDL2 line-of-sight front end. Implements `FLIGHT_SIM_PLAN.md`.
 
 ## Build
 
+From a fresh clone, on Ubuntu/Debian:
+
 ```sh
-cd SimITL && ./build.sh                       # SimITL + tools (once)
-cd sim/frontend && cmake -B build && cmake --build build -j
+git clone https://github.com/EricPedley/wing_optimization.git
+cd wing_optimization
+git checkout tailsitter-sim
+sim/setup.sh
 ```
 
-raylib comes from the prebuilt bundle at `~/code/PufferLib/raylib-5.5_linux_amd64`
-(override with `-DRAYLIB_ROOT=...`). SDL2 comes from the system.
+`setup.sh` checks for what it needs and prints the exact install command for
+anything missing (`sudo apt install git cmake build-essential pkg-config curl
+libsdl2-dev`, and [uv](https://docs.astral.sh/uv/)). Then it fetches the
+SimITL/Betaflight submodules over HTTPS (no GitHub SSH key needed), builds
+SimITL, generates `scenery.bin` and builds `wingsim`, downloading the
+official raylib 5.5 release into the build folder. Rerun it after pulling.
+Its build logs are in `sim/frontend/build/setup-logs/`.
+
+It never discards work: if `SimITL/` has uncommitted changes on a commit other
+than the one this repo pins, it stops and suggests a separate worktree, built
+with `SIMITL_ROOT=<that worktree> sim/setup.sh`.
+
+By hand, the same thing is:
+
+```sh
+git submodule update --init --recursive SimITL
+cmake -S SimITL -B SimITL/build/linux -DCMAKE_BUILD_TYPE=Release
+cmake --build SimITL/build/linux -j
+uv run --no-project --with numpy --with pillow python -m sim.scenery
+cmake -S sim/frontend -B sim/frontend/build -DCMAKE_BUILD_TYPE=Release   # -DSIMITL_ROOT=..., -DRAYLIB_ROOT=... to override
+cmake --build sim/frontend/build -j
+```
 
 ## Run
 
 ```sh
-cd sim/frontend
-./build/wingsim --preset 2      # defaults: --wing ../as_built.json --eeprom ../wing.bin
+sim/frontend/build/wingsim --wing pod_abs --preset 2   # works from any directory
 ```
+
+- `--wing` takes a name from `sim/wings/` (`pod_abs`) or a path; with no
+  `--wing` it flies `sim/as_built.json`. Betaflight boots on the wing's own
+  config when it has one (`sim/wings/pod_abs.bin`), otherwise on
+  `sim/wing.bin`; `--eeprom <file>` overrides that. The startup output names
+  both files.
 
 - Presets (`--preset` and keys): `1` hand launch, `2` hover start, `3` cruise;
   `R` resets the current preset; `+/-` or wheel zoom; `V` cycles the view
@@ -64,10 +93,12 @@ cd sim/frontend
 - Launch hold: after a launch/reset the aircraft is held at the preset pose
   until Betaflight is armed and driving the motors above idle, then let go
   with the preset's launch velocity. The camera re-aims on every launch.
-- The sim flies on a copy (`frontend/wing_runtime.bin`), so `wing.bin` only
-  changes when `load_cli.py` rebuilds it.
+- The sim flies on a copy (`frontend/wing_runtime.bin`), so `wing.bin` and
+  the `sim/wings/*.bin` only change when they are rebuilt.
 - Wing models: `M` (while disarmed) cycles between the starting wing and every
-  `sim/wings/*.json`; the HUD names the one flying and each flight log's
+  `sim/wings/*.json`. Betaflight keeps the config it booted on (it cannot be
+  reloaded in-process), so a wing with its own tune (`<name>.bin`) needs
+  `--wing <name>` at launch; the HUD says so when you switch to one; the HUD names the one flying and each flight log's
   `truth.bin` header records it. The variants are the built wing with design
   changes applied (`uv run python -m sim.wing_variants` regenerates them from
   `as_built.json`): `redesign` has the levers the lateral-constrained
