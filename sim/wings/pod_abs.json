@@ -94,7 +94,7 @@
     "indexL": 0,
     "indexR": 1,
     "centerUs": 1500.0,
-    "degPerUs": 0.1,
+    "degPerUs": 0.09,
     "signL": -1.0,
     "signR": 1.0,
     "tauSec": 0.02,

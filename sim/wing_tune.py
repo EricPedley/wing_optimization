@@ -41,7 +41,7 @@ import tempfile
 import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TOOL = os.path.join(ROOT, "SimITL", "build", "linux", "tools", "simitl-wing", "simitl-wing")
+TOOL = os.path.join(os.environ.get("SIMITL_ROOT", os.path.join(ROOT, "SimITL")), "build", "linux", "tools", "simitl-wing", "simitl-wing")
 BASE_EEPROM = os.path.join(ROOT, "sim", "wing.bin")
 
 SP, SI, SD = 0.032029, 0.244381, 0.000529           # BF P/I/D scales (see docstring)
@@ -129,6 +129,28 @@ def hover_throttle(wing, eeprom, lo=-0.6, hi=0.95, iters=7):
         m = (d["ts"] > 2.4) & (d["ts"] < 3.0)
         climb = float(np.mean(d["vy"][m]))
         if climb > 0:
+            hi = thr
+        else:
+            lo = thr
+    return 0.5 * (lo + hi)
+
+
+FAST_HOLD = 1.0       # s: fast flight's release is held, like the hover's, until the motors spool
+FAST_AMPS = {"pitch": (0.1, 0.2)}   # fast-flight fit doublets: +-0.25/0.5 pitch swings alpha +-20 deg
+
+
+def cruise_throttle(wing, eeprom, vel, lo=-0.5, hi=1.0, iters=7):
+    """Throttle stick that holds ``vel``: released at vel after FAST_HOLD
+    (armed and spooled by then), bisect on the airspeed's drift over the
+    next 2 s."""
+    for _ in range(iters):
+        thr = 0.5 * (lo + hi)
+        d = replay(wing, eeprom, [[0, 0, 0, -1, 0], [0.5, 0, 0, -1, 0], [0.51, 0, 0, thr, 0],
+                                  [FAST_HOLD + 2.2, 0, 0, thr, 0]], vel=vel, hold=FAST_HOLD)
+        V = np.sqrt(d["vx"] ** 2 + d["vy"] ** 2 + d["vz"] ** 2)
+        m0 = (d["ts"] > FAST_HOLD + 0.2) & (d["ts"] < FAST_HOLD + 0.4)
+        m1 = (d["ts"] > FAST_HOLD + 1.8) & (d["ts"] < FAST_HOLD + 2.0)
+        if np.mean(V[m1]) > np.mean(V[m0]):
             hi = thr
         else:
             lo = thr
@@ -311,7 +333,7 @@ def step(fit, P, I, D, tpa_d=1.0, amp=100.0, d_in=0.0, setpoint=True, T=0.4, f_r
         e = r - g2
         integ += e * DT
         u = P * SP * e + I * SI * integ - D * tpa_d * SD * (d2 - dprev) / DT
-        dprev = d2
+        dprev[...] = d2
         hist = np.roll(hist, 1, axis=0); hist[0] = u
         act += ka * (hist[L] + d_in - act)
         w = w + DT * (fit["b"] * act - fit["lam"] * w + fit["ka"] * th)
@@ -321,6 +343,20 @@ def step(fit, P, I, D, tpa_d=1.0, amp=100.0, d_in=0.0, setpoint=True, T=0.4, f_r
 
 
 OV_MAX = 25.0         # % overshoot allowed (feedback alone) at every condition
+
+
+# Worst-case plants the design must stay robust on, as (servo lag floor s,
+# extra transport delay ms): the real servo is slower than the sim's and the
+# wing has no airspeed sensor to schedule gains on, so one set has to hold
+# from the hover to the fastest condition with the lag the flight logs show.
+ROBUST = [(0.0, 0)]
+
+
+def perturbed(f, tau, dL):
+    ff = dict(f)
+    ff["tau"] = max(f["tau"], tau)
+    ff["L_ms"] = int(f["L_ms"] + dL)
+    return ff
 
 
 def design_axis(fits, tpa, amp=100.0, d_in=50.0, t_dist=1.0):
@@ -333,11 +369,23 @@ def design_axis(fits, tpa, amp=100.0, d_in=50.0, t_dist=1.0):
     happily takes 50% overshoot on a slow actuator (the yaw spool)."""
     PP, II, DD = np.meshgrid(P_GRID, I_GRID, D_GRID, indexing="ij")
     ok = np.ones(PP.shape, bool)
-    ms = {}
+    ms, msw = {}, {}
     for c, f in fits.items():
         ms[c] = peak_sensitivity(f, PP, II, DD, tpa[c])
-        ok &= ms[c] <= MS_MAX
+        msw[c] = np.max([peak_sensitivity(perturbed(f, tau, dL), PP, II, DD, tpa[c])
+                         for tau, dL in ROBUST], axis=0)
+        ok &= np.maximum(ms[c], msw[c]) <= MS_MAX
     idx = np.flatnonzero(ok.ravel())
+    # Ms alone does not prove stability on an open-loop unstable plant (fast
+    # pitch): the step at every worst-case corner has to settle too
+    for c, f in fits.items():
+        for tau, dL in ROBUST:
+            if not len(idx):
+                break
+            g = [x.ravel()[idx] for x in (PP, II, DD)]
+            y = step(perturbed(f, tau, dL), *g, tpa_d=tpa[c], amp=amp, T=1.5)
+            good = np.isfinite(y).all(0) & (np.abs(y).max(0) < 5) & (np.ptp(y[-500:], axis=0) < 0.2)
+            idx = idx[good]
     if not len(idx):
         raise RuntimeError("no gains on the grid keep Ms <= %.1f at every condition" % MS_MAX)
     g = [x.ravel()[idx] for x in (PP, II, DD)]
@@ -355,7 +403,8 @@ def design_axis(fits, tpa, amp=100.0, d_in=50.0, t_dist=1.0):
         pred[c] = y
     j = int(np.argmin(cost))
     out = {"P": int(g[0][j]), "I": int(g[1][j]), "D": int(g[2][j]),
-           "Ms": {c: float(ms[c].ravel()[idx[j]]) for c in fits}, "cost": float(cost[j])}
+           "Ms": {c: float(ms[c].ravel()[idx[j]]) for c in fits},
+           "Ms_worst": {c: float(msw[c].ravel()[idx[j]]) for c in fits}, "cost": float(cost[j])}
     for c in fits:
         y = pred[c][:, j]
         out.setdefault("pred", {})[c] = {"rise_ms": float(np.argmax(y >= 0.9)),
@@ -433,14 +482,27 @@ def main():
     ap.add_argument("wing")
     ap.add_argument("--base", default=BASE_EEPROM)
     ap.add_argument("--fast", type=float, default=18.0, help="fast-flight airspeed, m/s")
-    ap.add_argument("--fast-throttle", type=float, default=-0.5,
-                    help="throttle stick in fast flight (the logged departures were near idle)")
+    ap.add_argument("--fast-throttle", type=float, default=None,
+                    help="throttle stick in fast flight; default: trimmed to hold --fast, released "
+                         "after the motors spool.  A value flies the old unheld glide at that stick "
+                         "(-0.5: idle, the logged departures; airspeed decays 18 -> 9 m/s)")
     ap.add_argument("--caps", default="roll=25,pitch=50,yaw=base",
                     help="per axis: the feedback overshoot cap (%%) to design at, or 'base' to "
                          "keep the base config's gains.  Each axis's frontier over caps is "
                          "printed and saved either way.")
+    ap.add_argument("--ms-max", type=float, default=2.0,
+                    help="peak sensitivity cap, at every condition")
+    ap.add_argument("--servo-tau-max", type=float, default=0.06,
+                    help="worst-case servo lag (s) the gains must stay robust with (Ms cap holds)")
+    ap.add_argument("--delay-max-ms", type=int, default=10,
+                    help="worst-case extra transport delay (ms: servo PWM frame, linkage)")
+    ap.add_argument("--tag", default="",
+                    help="suffix for the output names, e.g. ms15 -> <name>_ms15.bin")
     args = ap.parse_args()
-    name = os.path.splitext(os.path.basename(args.wing))[0]
+    global MS_MAX, ROBUST
+    MS_MAX = args.ms_max
+    ROBUST = [(t, dl) for t in (0.0, args.servo_tau_max) for dl in (0, args.delay_max_ms)]
+    name = os.path.splitext(os.path.basename(args.wing))[0] + (f"_{args.tag}" if args.tag else "")
     out_bin = os.path.join(os.path.dirname(os.path.abspath(args.wing)), f"{name}.bin")
     out_json = os.path.join(ROOT, "sim", "tunes", f"{name}_tune.json")  # not in wings/: the game loads every json there
     os.makedirs(os.path.dirname(out_json), exist_ok=True)
@@ -450,12 +512,19 @@ def main():
 
     hov = hover_throttle(args.wing, args.base)
     cond = {"hover": dict(start=HOVER_START, hold=HOVER_HOLD, throttle=hov, lead=2.5),
-            "fast": dict(vel=args.fast, throttle=args.fast_throttle, lead=0.6)}
+            "fast": (dict(vel=args.fast, throttle=args.fast_throttle, lead=0.6)
+                     if args.fast_throttle is not None else
+                     dict(vel=args.fast, hold=FAST_HOLD, lead=FAST_HOLD + 0.4,
+                          throttle=cruise_throttle(args.wing, args.base, args.fast)))}
     tpa = {c: tpa_d(v["throttle"]) for c, v in cond.items()}
-    print(f"{name}: hover throttle stick {hov:+.2f}; TPA D factor {tpa}", flush=True)
+    print(f"{name}: robust to servo lag {args.servo_tau_max*1e3:.0f} ms, +{args.delay_max_ms} ms delay; "
+          f"hover throttle stick {hov:+.2f}; fast {cond['fast']['throttle']:+.2f}; "
+          f"TPA D factor {tpa}", flush=True)
 
-    def fly(axis, c, eeprom, amps=(0.25, 0.5)):
+    def fly(axis, c, eeprom, amps=None):
         v = cond[c]
+        if amps is None:
+            amps = FAST_AMPS.get(axis, (0.25, 0.5)) if c == "fast" else (0.25, 0.5)
         return replay(args.wing, eeprom, doublets(axis, v["throttle"], amps, lead=v["lead"]),
                       vel=v.get("vel"), start=v.get("start"), hold=v.get("hold"))
 
@@ -482,6 +551,7 @@ def main():
             d = frontier[cap]
             print(f"  {axis:5s} cap {cap:2d}%: P {d['P']:3d} I {d['I']:3d} D {d['D']:3d}  Ms "
                   + ", ".join(f"{c} {m:.2f}" for c, m in d["Ms"].items())
+                  + "  worst " + ", ".join(f"{c} {m:.2f}" for c, m in d["Ms_worst"].items())
                   + "  predicted " + ", ".join(f"{c} rise {p['rise_ms']:.0f} ms ov {p['overshoot_pct']:.0f}%"
                                                for c, p in d["pred"].items()), flush=True)
         report["axes"][axis] = {"fit": fits, "frontier": frontier}

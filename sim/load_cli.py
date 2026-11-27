@@ -36,7 +36,7 @@ import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TOOL = os.path.join(ROOT, "SimITL", "build", "linux", "tools", "simitl-wing",
+TOOL = os.path.join(os.environ.get("SIMITL_ROOT", os.path.join(ROOT, "SimITL")), "build", "linux", "tools", "simitl-wing",
                     "simitl-wing")
 AS_BUILT = os.path.join(ROOT, "sim", "as_built.json")
 DEFAULT_OUT = os.path.join(ROOT, "sim", "wing.bin")
