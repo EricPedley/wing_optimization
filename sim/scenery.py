@@ -129,7 +129,8 @@ class Builder:
             return
         n /= ln
         shade = 0.5 + 0.6 * abs(float(n @ self.sun))
-        col = tuple(int(min(255, ch * shade)) for ch in rgb)
+        # an optional 4th component is alpha (translucent, e.g. chain-link)
+        col = tuple(int(min(255, ch * shade)) for ch in rgb[:3]) + (int(rgb[3]) if len(rgb) > 3 else 255,)
         self.tris += [a, b, c]
         self.tri_col += [col] * 3
 
@@ -146,8 +147,9 @@ class Builder:
             rec = np.zeros(len(pts), dtype=[("p", "<f4", 3), ("c", "u1", 4)])
             if pts:
                 rec["p"] = np.array(pts)
-                rec["c"][:, :3] = np.array(cols)
-                rec["c"][:, 3] = 255
+                c = np.array([tuple(col[:3]) + ((col[3],) if len(col) > 3 else (255,))
+                              for col in cols])
+                rec["c"] = c
             return rec
         t, l = pack(self.tris, self.tri_col), pack(self.lines, self.line_col)
         with open(path, "wb") as f:

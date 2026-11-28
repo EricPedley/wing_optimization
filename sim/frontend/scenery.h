@@ -18,6 +18,7 @@ struct Scenery {
 
   bool loaded = false;
   Model model{};
+  Model seeThrough{};   // alpha < 255 (chain-link): drawn last, no depth write
   std::vector<Vert> lines;
 
   bool load(const std::string& path) {
@@ -34,6 +35,19 @@ struct Scenery {
     }
     fclose(f);
     if (!ok) return false;
+    std::vector<Vert> solid, clear;
+    for (size_t i = 0; i + 2 < tris.size(); i += 3) {
+      std::vector<Vert>& to = tris[i].a < 255 ? clear : solid;
+      to.insert(to.end(), tris.begin() + i, tris.begin() + i + 3);
+    }
+    model = toModel(solid);
+    seeThrough = toModel(clear);
+    loaded = true;
+    return true;
+  }
+
+  static Model toModel(const std::vector<Vert>& tris) {
+    Model out{};
     if (!tris.empty()) {
       Mesh m{};
       m.vertexCount = (int)tris.size();
@@ -48,10 +62,20 @@ struct Scenery {
         m.colors[4 * i + 2] = tris[i].b; m.colors[4 * i + 3] = tris[i].a;
       }
       UploadMesh(&m, false);
-      model = LoadModelFromMesh(m);
+      out = LoadModelFromMesh(m);
     }
-    loaded = true;
-    return true;
+    return out;
+  }
+
+  // the see-through part, after everything opaque (aircraft included), so
+  // what is behind a fence still shows through it
+  void drawTranslucent() const {
+    if (!loaded || seeThrough.meshCount == 0) return;
+    rlDisableBackfaceCulling();
+    rlDisableDepthMask();
+    DrawModel(seeThrough, {0, 0, 0}, 1.0f, WHITE);
+    rlEnableDepthMask();
+    rlEnableBackfaceCulling();
   }
 
   void draw() const {
@@ -71,6 +95,7 @@ struct Scenery {
 
   void unload() {
     if (loaded && model.meshCount > 0) UnloadModel(model);
+    if (loaded && seeThrough.meshCount > 0) UnloadModel(seeThrough);
     loaded = false;
   }
 };

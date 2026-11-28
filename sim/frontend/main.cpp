@@ -25,6 +25,7 @@
 #include "skybox.h"
 #include "terrain.h"
 #include "scenery.h"
+#include "obstacles.h"
 #include "flightlog.h"
 #include <rlgl.h>
 
@@ -193,11 +194,17 @@ int main(int argc, char** argv) {
   std::string assetDir = simPath("assets");
   // equirectangular photo sphere from the pilot spot; see skybox.h
   std::string skyPath = simPath("assets/sky/placeholder_equirect.png");
+  // --site NAME: a site built by sim/site_build.py in sim/assets/sites/NAME;
+  // without it, the default site in sim/assets/terrain (sim/terrain.py)
+  std::string siteName;
+  bool skyGiven = false, terrainGiven = false;
   float skyHeading = 0.0f;
   // low-poly ground mesh from sim/terrain.py (USGS 3DEP elevation)
   std::string terrainPath = simPath("assets/terrain/local.bin");
   int preset = P_HAND;
   bool perfLog = false;   // --perf: print frame timing once a second
+  int startView = 0;      // --view N: 1 LOS, 2 FPV forward, 3 FPV 45 deg, 4 FPV down
+  std::string shotPath;   // --screenshot FILE: save a frame after 6 s and quit
   // one folder per armed flight: blackbox + sim truth -> flight.mcap
   std::string logDir = simPath("logs");
   for (int i = 1; i < argc; i++) {
@@ -213,14 +220,18 @@ int main(int argc, char** argv) {
     else if (a == "--preset")   // 1-based, same as the 1/2/3 keys
       preset = std::min(std::max(std::stoi(val("preset")) - 1, 0), P_COUNT - 1);
     else if (a == "--assets") assetDir = val("assets");
-    else if (a == "--sky") skyPath = val("sky");
+    else if (a == "--site") siteName = val("site");
+    else if (a == "--sky") { skyPath = val("sky"); skyGiven = true; }
     else if (a == "--sky-heading") skyHeading = std::stof(val("sky-heading"));
-    else if (a == "--no-sky") skyPath.clear();
-    else if (a == "--terrain") terrainPath = val("terrain");
-    else if (a == "--no-terrain") terrainPath.clear();
+    else if (a == "--no-sky") { skyPath.clear(); skyGiven = true; }
+    else if (a == "--terrain") { terrainPath = val("terrain"); terrainGiven = true; }
+    else if (a == "--no-terrain") { terrainPath.clear(); terrainGiven = true; }
     else if (a == "--logs") logDir = val("logs");
     else if (a == "--no-log") logDir.clear();
     else if (a == "--perf") perfLog = true;
+    else if (a == "--view")
+      startView = std::min(std::max(std::stoi(val("view")) - 1, 0), (int)VIEW_COUNT - 1);
+    else if (a == "--screenshot") shotPath = val("screenshot");
     else if (a == "--listaxes") {
       SDL_Init(SDL_INIT_JOYSTICK);
       const int n = SDL_NumJoysticks();
@@ -241,6 +252,25 @@ int main(int argc, char** argv) {
       }
       return 0;
     }
+  }
+
+  std::string siteDir = simPath("assets/terrain");
+  if (!siteName.empty()) {
+    siteDir = simPath("assets/sites/" + siteName);
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(siteDir + "/site.json", ec)) {
+      fprintf(stderr, "no site \"%s\" (%s/site.json); built sites:", siteName.c_str(),
+              siteDir.c_str());
+      for (const auto& e : std::filesystem::directory_iterator(simPath("assets/sites"), ec))
+        if (std::filesystem::is_regular_file(e.path() / "site.json", ec))
+          fprintf(stderr, " %s", e.path().filename().c_str());
+      fprintf(stderr, "\n(build one with: uv run --no-project --with numpy --with pillow "
+                      "python -m sim.site_build <name>)\n");
+      return 2;
+    }
+    if (!skyGiven) skyPath = siteDir + "/sky.png";
+    if (!terrainGiven) terrainPath = siteDir + "/local.bin";
+    printf("site: %s\n", siteDir.c_str());
   }
 
   // ---- sim init -------------------------------------------------------------
@@ -312,22 +342,39 @@ int main(int argc, char** argv) {
   cam.up = {0, 1, 0};
   cam.projection = CAMERA_PERSPECTIVE;
   LosCamera loscam;
-  ViewMode view = VIEW_LOS;
+  ViewMode view = (ViewMode)startView;
+  if (view != VIEW_LOS) rlSetClipPlanes(kFpvNearPlane, kFarPlane);
 
   // ---- aircraft model -----------------------------------------------------------
-  const Vector3 sun = sunDirection(siteLaunchHeading(simPath("assets/terrain/site.json")));
+  const Vector3 sun = sunDirection(siteLaunchHeading(siteDir + "/site.json"));
+  GroundPhoto photo;
+  {
+    auto sj = json::parseFile(siteDir + "/site.json");
+    if (sj.has("groundImage")) {
+      photo.path = siteDir + "/" + sj.get("groundImage").asString();
+      photo.x0 = (float)sj.get("groundX0").asNumber(0.0);
+      photo.z0 = (float)sj.get("groundZ0").asNumber(0.0);
+      photo.size = (float)sj.get("groundSize").asNumber(0.0);
+    }
+  }
   Terrain terrain;
-  if (!terrainPath.empty() && !terrain.load(terrainPath, sun))
+  if (!terrainPath.empty() && !terrain.load(terrainPath, sun, photo))
     fprintf(stderr, "terrain %s not loaded; using flat ground\n", terrainPath.c_str());
 
   Runway runway;
   Scenery scenery;
   if (terrain.loaded) {
-    runway.load(simPath("assets/terrain/features.json"), terrain);
-    if (!scenery.load(simPath("assets/terrain/scenery.bin")))
+    runway.load(siteDir + "/features.json", terrain);
+    if (!scenery.load(siteDir + "/scenery.bin"))
       fprintf(stderr, "no scenery.bin (houses, power lines, lights): "
                       "run sim/setup.sh\n");
   }
+
+  // trees, fences, backstops, buildings (sites built by sim/site_build.py)
+  Obstacles obstacles;
+  if (obstacles.load(siteDir + "/obstacles.bin"))
+    printf("obstacles: %zu trees, %zu fence panels, %zu buildings\n",
+           obstacles.ell.size(), obstacles.walls.size(), obstacles.prisms.size());
 
   Skybox sky;
   if (!skyPath.empty() && !sky.load(skyPath, skyHeading))
@@ -488,6 +535,8 @@ int main(int argc, char** argv) {
     }
     const float groundY = terrain.heightAt(in.position.x, in.position.z);
     if (!held && in.position.y < groundY + 0.05f) crashed = true;
+    if (!held && !crashed && obstacles.hit(in.position.x, in.position.y, in.position.z))
+      crashed = true;
 
     // ---- model transforms --------------------------------------------------------
     const Matrix bodyM = bodyMatrix(in.rotation, in.position);
@@ -541,6 +590,7 @@ int main(int argc, char** argv) {
     }
     rlEnableBackfaceCulling();
     DrawCylinder({0, 0.85f, 0}, 0.25f, 0.2f, 1.7f, 12, DARKBLUE);
+    scenery.drawTranslucent();
     EndMode3D();
 
     // CRRCSim model-view window: same eye, aimed straight at the aircraft,
@@ -617,6 +667,13 @@ int main(int argc, char** argv) {
     }
     tDrawAcc += GetTime() - tDraw0;   // CPU side only; GPU time lands in the swap
     EndDrawing();
+    if (!shotPath.empty() && GetTime() > 6.0) {
+      Image shot = LoadImageFromScreen();   // TakeScreenshot ignores directories
+      ExportImage(shot, shotPath.c_str());
+      UnloadImage(shot);
+      printf("screenshot: %s\n", shotPath.c_str());
+      break;
+    }
     {
       const double t = GetTime();
       tFrameAcc += t - tPrev;

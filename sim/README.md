@@ -192,6 +192,31 @@ off it each needs its own 7 mm. Not reproduced: chamfers and fillets.
   letters are true bearings, to compare a real photo against. Use the highest resolution you can: the 35 deg LOS view shows
   ~55 px/deg on a 1080p screen versus ~23 px/deg in an 8192-wide sphere.
 
+## Other sites
+
+`--site <name>` flies a site from `sim/sites.py`, built into
+`sim/assets/sites/<name>/` (committed; rebuild after editing its entry):
+
+```sh
+uv run --no-project --with numpy --with pillow python -m sim.site_build cherry_chase
+sim/frontend/build/wingsim --site cherry_chase --wing pod_abs
+```
+
+- `cherry_chase`: the grass field at Cherry Chase Elementary / Cherry Chase
+  Park, Sunnyvale. Only the school grounds are modelled (the fence, tree
+  belts and school buildings hide the neighbourhood): the ground is the USGS
+  orthophoto draped on 3DEP elevation, school buildings from OpenStreetMap
+  (flat roofs, 4.5 m), the chain-link fence round the field (1.8 m), the
+  two tee-ball backstops by the courts (3 m), and trees scattered (seeded)
+  in the tree belts. The pilot stands at the field's NE corner facing 215
+  deg. Fence lines, backstops and tree belts were traced off aerial imagery
+  and are metres east/north of the pilot in `sim/sites.py`.
+- Trees, fences, backstops and buildings are solid: flying into one is a
+  crash, as the ground is (`obstacles.bin`, checked by
+  `sim/frontend/build/test_obstacles`).
+- `--view N` starts in camera view N (1 LOS, 2 FPV forward, 3 FPV 45 deg,
+  4 FPV down); `--screenshot <png>` saves a frame after 6 s and exits.
+
 The aircraft is the Onshape CAD (`assets/*.stl`, right half mirrored), with
 each elevon rotated about its mated hinge axis.
 

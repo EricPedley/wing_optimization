@@ -16,3 +16,6 @@ sim/logs/
 sim/cad_out/
 # JAX's persistent compilation cache (sim/wing_jax.py)
 .jax_cache/
+
+# a site's raw orthophoto download (sim/site_build.py); ground.png is derived from it
+sim/assets/sites/*/tiles/ortho_usgs.png

@@ -1,0 +1,12 @@
+{
+  "title": "Cherry Chase field, Sunnyvale",
+  "lat": 37.365800028948215,
+  "lon": -122.05695606463749,
+  "groundElevation": 51.35897386114955,
+  "launchHeadingDeg": 215.0,
+  "eyeHeight": 1.7,
+  "groundImage": "ground.png",
+  "groundX0": -150.0,
+  "groundZ0": -150.0,
+  "groundSize": 300.0
+}

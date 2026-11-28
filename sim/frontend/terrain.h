@@ -25,8 +25,18 @@ inline Vector3 sunDirection(float launchHeadingDeg, float sunBearingDeg = 225.0f
   return Vector3{cosf(el) * cosf(rel), sinf(el), cosf(el) * sinf(rel)};
 }
 
+// A ground photo laid on the terrain (a site's ground.png): the image's
+// columns run along +x and its rows along +z, covering [x0, x0+size] x
+// [z0, z0+size].
+struct GroundPhoto {
+  std::string path;
+  float x0 = 0, z0 = 0, size = 0;
+};
+
 struct Terrain {
   bool loaded = false;
+  bool textured = false;
+  Texture2D photo{};
   int nx = 0, nz = 0;
   float x0 = 0, z0 = 0, step = 1;
   std::vector<float> h;   // nz rows of nx
@@ -45,7 +55,7 @@ struct Terrain {
          + (at(ix, iz + 1) * (1 - tx) + at(ix + 1, iz + 1) * tx) * tz;
   }
 
-  bool load(const std::string& path, Vector3 sun) {
+  bool load(const std::string& path, Vector3 sun, const GroundPhoto& gp = GroundPhoto{}) {
     FILE* f = fopen(path.c_str(), "rb");
     if (!f) return false;
     int32_t dims[2];
@@ -66,6 +76,16 @@ struct Terrain {
     m.vertices = (float*)MemAlloc(m.vertexCount * 3 * sizeof(float));
     m.normals = (float*)MemAlloc(m.vertexCount * 3 * sizeof(float));
     m.colors = (unsigned char*)MemAlloc(m.vertexCount * 4);
+    if (!gp.path.empty() && gp.size > 0 && FileExists(gp.path.c_str())) {
+      photo = LoadTexture(gp.path.c_str());
+      if (photo.id != 0) {
+        GenTextureMipmaps(&photo);
+        SetTextureFilter(photo, TEXTURE_FILTER_TRILINEAR);
+        SetTextureWrap(photo, TEXTURE_WRAP_CLAMP);
+        textured = true;
+        m.texcoords = (float*)MemAlloc(m.vertexCount * 2 * sizeof(float));
+      }
+    }
     int v = 0;
     auto P = [&](int ix, int iz) {
       return Vector3{x0 + ix * step, at(ix, iz), z0 + iz * step};
@@ -87,6 +107,7 @@ struct Terrain {
                   scrub[3] = {88, 96, 62}, dirt[3] = {140, 118, 90};
       const float shade = 0.45f + 0.65f * fmaxf(0.0f, Vector3DotProduct(n, sun));
       for (int k = 0; k < 3; k++) {
+        if (textured) { col[k] = fminf(255.0f, 255.0f * shade * 0.85f); continue; }
         const float flatC = near * turf[k] + (1 - near) * grass[k];
         const float base = flat * flatC + (1 - flat) * scrub[k];
         col[k] = fminf(255.0f, (base * (1 - high) + dirt[k] * high) * shade);
@@ -100,6 +121,10 @@ struct Terrain {
         m.colors[4 * v + 1] = (unsigned char)col[1];
         m.colors[4 * v + 2] = (unsigned char)col[2];
         m.colors[4 * v + 3] = 255;
+        if (textured) {
+          m.texcoords[2 * v] = (p[k].x - gp.x0) / gp.size;
+          m.texcoords[2 * v + 1] = (p[k].z - gp.z0) / gp.size;
+        }
       }
     };
     for (int iz = 0; iz < nz - 1; iz++)
@@ -109,6 +134,7 @@ struct Terrain {
       }
     UploadMesh(&m, false);
     model = LoadModelFromMesh(m);
+    if (textured) model.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = photo;
     loaded = true;
     return true;
   }
@@ -118,8 +144,8 @@ struct Terrain {
   }
 
   void unload() {
-    if (loaded) UnloadModel(model);
-    loaded = false;
+    if (loaded) UnloadModel(model);   // also unloads the photo (material map)
+    loaded = textured = false;
   }
 };
 

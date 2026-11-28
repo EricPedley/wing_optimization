@@ -108,3 +108,9 @@ set_target_properties(test_flightlog PROPERTIES BUILD_RPATH "${SIMITL_BUILD}/src
 target_compile_definitions(wingsim PRIVATE WINGSIM_REPO_ROOT="${REPO_ROOT}"
                                            WINGSIM_SIM_DIR="${REPO_ROOT}/sim")
 target_compile_definitions(test_flightlog PRIVATE WINGSIM_REPO_ROOT="${REPO_ROOT}")
+
+# site crash obstacles (no window needed)
+add_executable(test_obstacles test_obstacles.cpp)
+target_compile_features(test_obstacles PUBLIC cxx_std_17)
+add_test(NAME obstacles COMMAND test_obstacles
+         "${CMAKE_CURRENT_SOURCE_DIR}/../assets/sites/cherry_chase/obstacles.bin")
