@@ -1,0 +1,813 @@
+{
+ "pitch|flight|hovA|PID tuneC 60/100/50": {
+  "diverged": true
+ },
+ "pitch|flight|hovA|PID p80 80/60/50": {
+  "diverged": true
+ },
+ "pitch|flight|hovA|PID design 150/100/25": {
+  "diverged": true
+ },
+ "pitch|flight|hovA|INDI-sync fixed": {
+  "diverged": true
+ },
+ "pitch|flight|hovA|INDI-sync oracle": {
+  "diverged": false,
+  "q_tail_ptp": 131.67094636048947,
+  "q_tail_absmax": 77.25794101839567,
+  "q_absmax": 196.50918961726117,
+  "u_absmax": 500.0,
+  "u_rms": 386.99130391112425,
+  "iae": 73.51523654661203,
+  "ss_err": 16.303743023082596,
+  "char": " 4.2 Hz zeta +0.01"
+ },
+ "pitch|flight|hovA|INDI-sync online": {
+  "diverged": false,
+  "q_tail_ptp": 162.26597124751655,
+  "q_tail_absmax": 100.13182832042604,
+  "q_absmax": 166.71964308489865,
+  "u_absmax": 500.0,
+  "u_rms": 389.2028059842063,
+  "iae": 52.48170639242245,
+  "ss_err": 16.85755839040456,
+  "char": " 4.4 Hz zeta +0.01"
+ },
+ "pitch|flight|hovA|INDI-n(sync off)": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|PID tuneC 60/100/50": {
+  "diverged": false,
+  "q_tail_ptp": 75.23354660806513,
+  "q_tail_absmax": 39.16120144341897,
+  "q_absmax": 257.12386903157386,
+  "u_absmax": 500.0,
+  "u_rms": 127.23207606472153,
+  "iae": 69.81354660686966,
+  "ss_err": -6.951659740052807,
+  "char": " 2.2 Hz zeta +0.03"
+ },
+ "pitch|flight|fastA|PID p80 80/60/50": {
+  "diverged": false,
+  "q_tail_ptp": 4.177779487042653e-05,
+  "q_tail_absmax": 4.135866837299456e-05,
+  "q_absmax": 245.42869365681173,
+  "u_absmax": 500.0,
+  "u_rms": 123.32785666580247,
+  "iae": 73.79827649919973,
+  "ss_err": 3.156261285412333e-15,
+  "char": " 1.4 Hz zeta +0.79"
+ },
+ "pitch|flight|fastA|PID design 150/100/25": {
+  "diverged": false,
+  "q_tail_ptp": 238.07618806065182,
+  "q_tail_absmax": 119.04064654242576,
+  "q_absmax": 250.74279621369993,
+  "u_absmax": 500.0,
+  "u_rms": 358.0978156226999,
+  "iae": 75.15464332303195,
+  "ss_err": 0.03159735648682272,
+  "char": " 5.2 Hz zeta -0.00"
+ },
+ "pitch|flight|fastA|INDI-sync fixed": {
+  "diverged": false,
+  "q_tail_ptp": 224.36068108652415,
+  "q_tail_absmax": 117.34047312655137,
+  "q_absmax": 184.51242524635248,
+  "u_absmax": 500.0,
+  "u_rms": 370.96539795675517,
+  "iae": 55.20501965111474,
+  "ss_err": -0.44505460047497764,
+  "char": " 5.6 Hz zeta +0.00"
+ },
+ "pitch|flight|fastA|INDI-sync oracle": {
+  "diverged": false,
+  "q_tail_ptp": 232.89942367824187,
+  "q_tail_absmax": 119.23968901658301,
+  "q_absmax": 198.86830592820613,
+  "u_absmax": 500.0,
+  "u_rms": 317.60330076678935,
+  "iae": 58.216366006867624,
+  "ss_err": 0.40037516406389956,
+  "char": " 5.1 Hz zeta +0.00"
+ },
+ "pitch|flight|fastA|INDI-sync online": {
+  "diverged": false,
+  "q_tail_ptp": 188.03311098230662,
+  "q_tail_absmax": 99.13301978741588,
+  "q_absmax": 163.28708267225738,
+  "u_absmax": 500.0,
+  "u_rms": 333.3841600878873,
+  "iae": 53.82182798216346,
+  "ss_err": 3.7166274515722626,
+  "char": " 5.4 Hz zeta +0.00"
+ },
+ "pitch|flight|fastA|INDI-n(sync off)": {
+  "diverged": true
+ },
+ "pitch|flight|hovB|PID tuneC 60/100/50": {
+  "diverged": false,
+  "q_tail_ptp": 451.7143201698674,
+  "q_tail_absmax": 234.0267668147472,
+  "q_absmax": 252.5703362633495,
+  "u_absmax": 500.0,
+  "u_rms": 270.98698819022303,
+  "iae": 58.75943518406494,
+  "ss_err": 133.69472557138386,
+  "char": " 2.0 Hz zeta -0.01"
+ },
+ "pitch|flight|hovB|PID p80 80/60/50": {
+  "diverged": false,
+  "q_tail_ptp": 0.5590155093863156,
+  "q_tail_absmax": 0.47120156688916326,
+  "q_absmax": 213.51046675752363,
+  "u_absmax": 500.0,
+  "u_rms": 107.95863905831737,
+  "iae": 63.55593071119217,
+  "ss_err": -1.1766973259306974e-05,
+  "char": " 1.5 Hz zeta +0.58"
+ },
+ "pitch|flight|hovB|PID design 150/100/25": {
+  "diverged": false,
+  "q_tail_ptp": 5.012839260372102,
+  "q_tail_absmax": 2.5967420270945634,
+  "q_absmax": 198.15895633952823,
+  "u_absmax": 500.0,
+  "u_rms": 129.54363425656098,
+  "iae": 42.5885942127236,
+  "ss_err": 0.0009284852865172913,
+  "char": " 4.7 Hz zeta +0.10"
+ },
+ "pitch|flight|hovB|INDI-sync fixed": {
+  "diverged": false,
+  "q_tail_ptp": 24.48117531577332,
+  "q_tail_absmax": 12.316184223569323,
+  "q_absmax": 145.5847107464261,
+  "u_absmax": 500.0,
+  "u_rms": 134.73479357549476,
+  "iae": 37.93290794207876,
+  "ss_err": -0.41961548152500994,
+  "char": " 4.8 Hz zeta +0.00"
+ },
+ "pitch|flight|hovB|INDI-sync oracle": {
+  "diverged": false,
+  "q_tail_ptp": 87.29118430755048,
+  "q_tail_absmax": 44.22687451487885,
+  "q_absmax": 159.72815696916874,
+  "u_absmax": 500.0,
+  "u_rms": 201.66691185120393,
+  "iae": 44.49394405796695,
+  "ss_err": 0.8347956246789363,
+  "char": " 5.3 Hz zeta -0.01"
+ },
+ "pitch|flight|hovB|INDI-sync online": {
+  "diverged": false,
+  "q_tail_ptp": 177.69421748571517,
+  "q_tail_absmax": 90.36572483449169,
+  "q_absmax": 152.5008276003366,
+  "u_absmax": 500.0,
+  "u_rms": 330.1764490941133,
+  "iae": 32.18969153316261,
+  "ss_err": -4.805026428547087,
+  "char": " 5.5 Hz zeta -0.00"
+ },
+ "pitch|flight|hovB|INDI-n(sync off)": {
+  "diverged": true
+ },
+ "pitch|flight|fastB|PID tuneC 60/100/50": {
+  "diverged": true
+ },
+ "pitch|flight|fastB|PID p80 80/60/50": {
+  "diverged": true
+ },
+ "pitch|flight|fastB|PID design 150/100/25": {
+  "diverged": false,
+  "q_tail_ptp": 230.58270608717697,
+  "q_tail_absmax": 115.40442941007694,
+  "q_absmax": 288.95266313653747,
+  "u_absmax": 500.0,
+  "u_rms": 351.6686716398795,
+  "iae": 70.59029093257836,
+  "ss_err": 0.8908243916849188,
+  "char": " 5.1 Hz zeta +0.00"
+ },
+ "pitch|flight|fastB|INDI-sync fixed": {
+  "diverged": false,
+  "q_tail_ptp": 164.6254443250899,
+  "q_tail_absmax": 89.73954057547652,
+  "q_absmax": 156.36822469059476,
+  "u_absmax": 500.0,
+  "u_rms": 343.02392389505536,
+  "iae": 46.20115923074263,
+  "ss_err": 3.7199903530656364,
+  "char": " 5.3 Hz zeta +0.00"
+ },
+ "pitch|flight|fastB|INDI-sync oracle": {
+  "diverged": false,
+  "q_tail_ptp": 163.51170154295562,
+  "q_tail_absmax": 86.47599835187516,
+  "q_absmax": 170.13137387703733,
+  "u_absmax": 500.0,
+  "u_rms": 329.4292311543276,
+  "iae": 52.20320552500534,
+  "ss_err": 2.6153623539500312,
+  "char": " 4.9 Hz zeta +0.00"
+ },
+ "pitch|flight|fastB|INDI-sync online": {
+  "diverged": false,
+  "q_tail_ptp": 195.96189383350574,
+  "q_tail_absmax": 106.57328754348208,
+  "q_absmax": 194.05324488173338,
+  "u_absmax": 500.0,
+  "u_rms": 352.1846707318753,
+  "iae": 49.40389965936414,
+  "ss_err": 7.7068558120885315,
+  "char": " 5.2 Hz zeta +0.00"
+ },
+ "pitch|flight|fastB|INDI-n(sync off)": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|Gx0.5|PID tuneC": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|Gx0.7|PID tuneC": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|Gx1.0|PID tuneC": {
+  "diverged": false,
+  "q_tail_ptp": 75.23354660806513,
+  "q_tail_absmax": 39.16120144341897,
+  "q_absmax": 257.12386903157386,
+  "u_absmax": 500.0,
+  "u_rms": 127.23207606472153,
+  "iae": 69.81354660686966,
+  "ss_err": -6.951659740052807,
+  "char": " 2.2 Hz zeta +0.03"
+ },
+ "pitch|flight|fastA|Gx1.5|PID tuneC": {
+  "diverged": false,
+  "q_tail_ptp": 12.238812691227619,
+  "q_tail_absmax": 7.287839206240307,
+  "q_absmax": 275.2603852092449,
+  "u_absmax": 500.0,
+  "u_rms": 95.00426065480548,
+  "iae": 65.30156705608445,
+  "ss_err": 0.006402352057348235,
+  "char": " 3.2 Hz zeta +0.12"
+ },
+ "pitch|flight|fastA|Gx2.0|PID tuneC": {
+  "diverged": false,
+  "q_tail_ptp": 3.5677712384477895,
+  "q_tail_absmax": 2.130664631429465,
+  "q_absmax": 285.8821384918541,
+  "u_absmax": 438.33574732969043,
+  "u_rms": 78.04154364220193,
+  "iae": 61.237445454362195,
+  "ss_err": 6.593916615489081e-06,
+  "char": " 4.5 Hz zeta +0.13"
+ },
+ "pitch|flight|fastA|Gx0.5|PID p80": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|Gx0.7|PID p80": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|Gx1.0|PID p80": {
+  "diverged": false,
+  "q_tail_ptp": 4.177779487042653e-05,
+  "q_tail_absmax": 4.135866837299456e-05,
+  "q_absmax": 245.42869365681173,
+  "u_absmax": 500.0,
+  "u_rms": 123.32785666580247,
+  "iae": 73.79827649919973,
+  "ss_err": 3.156261285412333e-15,
+  "char": " 1.4 Hz zeta +0.79"
+ },
+ "pitch|flight|fastA|Gx1.5|PID p80": {
+  "diverged": false,
+  "q_tail_ptp": 0.013261075738725918,
+  "q_tail_absmax": 0.007156323769158397,
+  "q_absmax": 204.15743195159763,
+  "u_absmax": 500.0,
+  "u_rms": 73.30828422136523,
+  "iae": 41.09411149304753,
+  "ss_err": 2.076722963251047e-09,
+  "char": " 5.2 Hz zeta +0.24"
+ },
+ "pitch|flight|fastA|Gx2.0|PID p80": {
+  "diverged": false,
+  "q_tail_ptp": 182.17703404607465,
+  "q_tail_absmax": 93.28218295202026,
+  "q_absmax": 276.1134164919654,
+  "u_absmax": 500.0,
+  "u_rms": 168.91129787732694,
+  "iae": 68.09130231051837,
+  "ss_err": 2.8999853353475733,
+  "char": " 6.2 Hz zeta +0.02"
+ },
+ "pitch|flight|fastA|Gx0.5|INDI-sync fixed": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|Gx0.7|INDI-sync fixed": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|Gx1.0|INDI-sync fixed": {
+  "diverged": false,
+  "q_tail_ptp": 224.36068108652415,
+  "q_tail_absmax": 117.34047312655137,
+  "q_absmax": 184.51242524635248,
+  "u_absmax": 500.0,
+  "u_rms": 370.96539795675517,
+  "iae": 55.20501965111474,
+  "ss_err": -0.44505460047497764,
+  "char": " 5.6 Hz zeta +0.00"
+ },
+ "pitch|flight|fastA|Gx1.5|INDI-sync fixed": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|Gx2.0|INDI-sync fixed": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|Gx0.5|INDI-sync oracle": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|Gx0.7|INDI-sync oracle": {
+  "diverged": false,
+  "q_tail_ptp": 127.62186438433815,
+  "q_tail_absmax": 65.61994257575344,
+  "q_absmax": 163.91853751506463,
+  "u_absmax": 500.0,
+  "u_rms": 325.49397834153183,
+  "iae": 45.71187848572625,
+  "ss_err": 0.6749148126785258,
+  "char": " 5.1 Hz zeta +0.00"
+ },
+ "pitch|flight|fastA|Gx1.0|INDI-sync oracle": {
+  "diverged": false,
+  "q_tail_ptp": 232.89942367824187,
+  "q_tail_absmax": 119.23968901658301,
+  "q_absmax": 198.86830592820613,
+  "u_absmax": 500.0,
+  "u_rms": 317.60330076678935,
+  "iae": 58.216366006867624,
+  "ss_err": 0.40037516406389956,
+  "char": " 5.1 Hz zeta +0.00"
+ },
+ "pitch|flight|fastA|Gx1.5|INDI-sync oracle": {
+  "diverged": false,
+  "q_tail_ptp": 349.860770423228,
+  "q_tail_absmax": 178.85866475116953,
+  "q_absmax": 256.60236092977823,
+  "u_absmax": 500.0,
+  "u_rms": 282.99417532594856,
+  "iae": 55.18024609797425,
+  "ss_err": 2.914967905870808,
+  "char": " 5.1 Hz zeta +0.00"
+ },
+ "pitch|flight|fastA|Gx2.0|INDI-sync oracle": {
+  "diverged": false,
+  "q_tail_ptp": 471.0443863063041,
+  "q_tail_absmax": 238.48802020361802,
+  "q_absmax": 282.1989681391608,
+  "u_absmax": 500.0,
+  "u_rms": 279.1002287912258,
+  "iae": 66.69938905880487,
+  "ss_err": 8.18342791683911,
+  "char": " 5.1 Hz zeta -0.00"
+ },
+ "pitch|flight|fastA|Gx0.5|INDI-sync online": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|Gx0.7|INDI-sync online": {
+  "diverged": false,
+  "q_tail_ptp": 111.00984496295975,
+  "q_tail_absmax": 58.886785554743476,
+  "q_absmax": 133.41006551469854,
+  "u_absmax": 500.0,
+  "u_rms": 327.40142760620637,
+  "iae": 38.15014459172158,
+  "ss_err": -0.23457423908533998,
+  "char": " 5.4 Hz zeta +0.00"
+ },
+ "pitch|flight|fastA|Gx1.0|INDI-sync online": {
+  "diverged": false,
+  "q_tail_ptp": 188.03311098230662,
+  "q_tail_absmax": 99.13301978741588,
+  "q_absmax": 163.28708267225738,
+  "u_absmax": 500.0,
+  "u_rms": 333.3841600878873,
+  "iae": 53.82182798216346,
+  "ss_err": 3.7166274515722626,
+  "char": " 5.4 Hz zeta +0.00"
+ },
+ "pitch|flight|fastA|Gx1.5|INDI-sync online": {
+  "diverged": false,
+  "q_tail_ptp": 335.5054766429888,
+  "q_tail_absmax": 176.8373308098239,
+  "q_absmax": 228.2399525634438,
+  "u_absmax": 500.0,
+  "u_rms": 354.94759260064393,
+  "iae": 79.27729773010415,
+  "ss_err": 10.34021731941314,
+  "char": " 5.4 Hz zeta +0.00"
+ },
+ "pitch|flight|fastA|Gx2.0|INDI-sync online": {
+  "diverged": false,
+  "q_tail_ptp": 456.71378451280833,
+  "q_tail_absmax": 236.63883457602228,
+  "q_absmax": 295.1843720591665,
+  "u_absmax": 500.0,
+  "u_rms": 364.0668620444194,
+  "iae": 109.8995847687287,
+  "ss_err": -9.389408248621804,
+  "char": " 5.4 Hz zeta +0.00"
+ },
+ "pitch|flight|fastA|L20|PID tuneC": {
+  "diverged": false,
+  "q_tail_ptp": 6.871383482753508,
+  "q_tail_absmax": 4.610075750092132,
+  "q_absmax": 212.14387594113978,
+  "u_absmax": 500.0,
+  "u_rms": 103.66038654132885,
+  "iae": 52.39936433671104,
+  "ss_err": -0.019245966890164456,
+  "char": " 1.9 Hz zeta +0.24"
+ },
+ "pitch|flight|fastA|L20|PID p80": {
+  "diverged": false,
+  "q_tail_ptp": 0.03100987406496897,
+  "q_tail_absmax": 0.02370286183622102,
+  "q_absmax": 167.09887252807835,
+  "u_absmax": 500.0,
+  "u_rms": 103.72536695208387,
+  "iae": 57.12449717492833,
+  "ss_err": -5.277536719361281e-08,
+  "char": "no osc"
+ },
+ "pitch|flight|fastA|L20|INDI-sync fixed": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|L20|INDI-sync oracle": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|L60|PID tuneC": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|L60|PID p80": {
+  "diverged": false,
+  "q_tail_ptp": 20.505550129907597,
+  "q_tail_absmax": 11.779017449814107,
+  "q_absmax": 328.32271606775555,
+  "u_absmax": 500.0,
+  "u_rms": 150.02500165852902,
+  "iae": 88.02198827567526,
+  "ss_err": 0.08031449701104258,
+  "char": " 2.7 Hz zeta +0.10"
+ },
+ "pitch|flight|fastA|L60|INDI-sync fixed": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|L60|INDI-sync oracle": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|tau60|PID tuneC": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|tau60|PID p80": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|tau60|INDI-sync fixed": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|tau60|INDI-sync oracle": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|Mth x0.5|PID tuneC": {
+  "diverged": false,
+  "q_tail_ptp": 21.480447824137947,
+  "q_tail_absmax": 11.088786213068886,
+  "q_absmax": 179.8554828272868,
+  "u_absmax": 360.94821689110125,
+  "u_rms": 78.33695973706624,
+  "iae": 50.98620395763478,
+  "ss_err": 3.7672702151698783,
+  "char": " 2.4 Hz zeta +0.02"
+ },
+ "pitch|flight|fastA|Mth x0.5|PID p80": {
+  "diverged": false,
+  "q_tail_ptp": 0.001706710415784864,
+  "q_tail_absmax": 0.001476267363856845,
+  "q_absmax": 194.05349418528183,
+  "u_absmax": 500.0,
+  "u_rms": 80.55840726181762,
+  "iae": 46.46099110425898,
+  "ss_err": 3.607941817665826e-12,
+  "char": " 2.1 Hz zeta +0.72"
+ },
+ "pitch|flight|fastA|Mth x0.5|INDI-sync fixed": {
+  "diverged": false,
+  "q_tail_ptp": 224.5657681133023,
+  "q_tail_absmax": 119.97107087909912,
+  "q_absmax": 184.53721112539952,
+  "u_absmax": 500.0,
+  "u_rms": 373.64486394353236,
+  "iae": 61.01836337520681,
+  "ss_err": 9.026609936178401,
+  "char": " 5.7 Hz zeta +0.00"
+ },
+ "pitch|flight|fastA|Mth x0.5|INDI-sync oracle": {
+  "diverged": false,
+  "q_tail_ptp": 239.6407198792565,
+  "q_tail_absmax": 120.17762085860214,
+  "q_absmax": 195.8954129099985,
+  "u_absmax": 500.0,
+  "u_rms": 292.29972666759886,
+  "iae": 43.53483527792622,
+  "ss_err": 4.461469836963967,
+  "char": " 5.2 Hz zeta -0.00"
+ },
+ "pitch|flight|fastA|Mth x2|PID tuneC": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|Mth x2|PID p80": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|Mth x2|INDI-sync fixed": {
+  "diverged": true
+ },
+ "pitch|flight|fastA|Mth x2|INDI-sync oracle": {
+  "diverged": false,
+  "q_tail_ptp": 161.63423639094734,
+  "q_tail_absmax": 81.54626438888806,
+  "q_absmax": 124.91668494180242,
+  "u_absmax": 500.0,
+  "u_rms": 267.4240626596634,
+  "iae": 27.034946463679088,
+  "ss_err": 0.4017824280727882,
+  "char": " 5.0 Hz zeta +0.00"
+ },
+ "pitch|tune|hover|PID tuneC": {
+  "diverged": false,
+  "q_tail_ptp": 5.171043717837166e-05,
+  "q_tail_absmax": 4.6435911941468776e-05,
+  "q_absmax": 104.61802714551986,
+  "u_absmax": 332.1925158668428,
+  "u_rms": 101.61424686668867,
+  "iae": 14.2899756213112,
+  "ss_err": -1.957552611758833e-13,
+  "char": " 2.7 Hz zeta +0.42"
+ },
+ "pitch|tune|hover|PID design": {
+  "diverged": false,
+  "q_tail_ptp": 0.0055167311116958925,
+  "q_tail_absmax": 0.005516820002383418,
+  "q_absmax": 94.1011676791647,
+  "u_absmax": 500.0,
+  "u_rms": 105.36924601686805,
+  "iae": 7.72837812924179,
+  "ss_err": 1.6190469036270658e-07,
+  "char": "no osc"
+ },
+ "pitch|tune|hover|INDI-sync fixed": {
+  "diverged": false,
+  "q_tail_ptp": 6.296431820373981e-12,
+  "q_tail_absmax": 5.710701716629442e-12,
+  "q_absmax": 68.17585492513096,
+  "u_absmax": 359.0694272785731,
+  "u_rms": 101.26209507200716,
+  "iae": 7.280337417734633,
+  "ss_err": 2.3668048033363073e-13,
+  "char": "no osc"
+ },
+ "pitch|tune|hover|INDI-sync oracle": {
+  "diverged": false,
+  "q_tail_ptp": 6.296431820373981e-12,
+  "q_tail_absmax": 5.710701716629442e-12,
+  "q_absmax": 68.17585492513096,
+  "u_absmax": 359.0694272785731,
+  "u_rms": 101.26209507200716,
+  "iae": 7.280337417734633,
+  "ss_err": 2.3668048033363073e-13,
+  "char": "no osc"
+ },
+ "pitch|tune|hover|INDI-sync online": {
+  "diverged": false,
+  "q_tail_ptp": 6.425807441701183e-12,
+  "q_tail_absmax": 5.853760236450426e-12,
+  "q_absmax": 68.15855631384696,
+  "u_absmax": 357.82140004645623,
+  "u_rms": 101.28415823027325,
+  "iae": 7.374697086156097,
+  "ss_err": 1.7169208712405531e-13,
+  "char": "no osc"
+ },
+ "pitch|tune|hover|INDI-nosync oracle": {
+  "diverged": false,
+  "q_tail_ptp": 53.264931863636875,
+  "q_tail_absmax": 53.75469365467962,
+  "q_absmax": 113.45794010825955,
+  "u_absmax": 500.0,
+  "u_rms": 454.3231010003727,
+  "iae": 28.226797083822866,
+  "ss_err": 28.449755358976475,
+  "char": "no osc"
+ },
+ "pitch|tune|fast|PID tuneC": {
+  "diverged": false,
+  "q_tail_ptp": 6.504114935523831e-11,
+  "q_tail_absmax": 5.72037239325027e-11,
+  "q_absmax": 96.79262633023491,
+  "u_absmax": 284.26571066379955,
+  "u_rms": 49.655854093299915,
+  "iae": 9.254695234661689,
+  "ss_err": 2.038142690705761e-14,
+  "char": "no osc"
+ },
+ "pitch|tune|fast|PID design": {
+  "diverged": false,
+  "q_tail_ptp": 0.0045363782727051785,
+  "q_tail_absmax": 0.004536473514632253,
+  "q_absmax": 100.56782462051864,
+  "u_absmax": 500.0,
+  "u_rms": 56.00177993887319,
+  "iae": 5.259668284515357,
+  "ss_err": 1.707988139470709e-07,
+  "char": "no osc"
+ },
+ "pitch|tune|fast|INDI-sync fixed": {
+  "diverged": false,
+  "q_tail_ptp": 0.0,
+  "q_tail_absmax": 1.2767075349781206e-13,
+  "q_absmax": 59.99992423838274,
+  "u_absmax": 312.5603564156092,
+  "u_rms": 49.95222871768793,
+  "iae": 5.673140513455648,
+  "ss_err": 1.2767075349781203e-13,
+  "char": "no osc"
+ },
+ "pitch|tune|fast|INDI-sync oracle": {
+  "diverged": false,
+  "q_tail_ptp": 1.8875198293244478e-11,
+  "q_tail_absmax": 1.7279519310142198e-11,
+  "q_absmax": 70.81835036515892,
+  "u_absmax": 166.8468965456637,
+  "u_rms": 48.50664312180883,
+  "iae": 7.352538981340189,
+  "ss_err": 1.7982310611727312e-13,
+  "char": "no osc"
+ },
+ "pitch|tune|fast|INDI-sync online": {
+  "diverged": false,
+  "q_tail_ptp": 1.507078195572831e-11,
+  "q_tail_absmax": 1.378915510504375e-11,
+  "q_absmax": 70.96304704302683,
+  "u_absmax": 229.20568290370215,
+  "u_rms": 48.91108974592383,
+  "iae": 7.19798415333031,
+  "ss_err": 1.0565020129216407e-13,
+  "char": "no osc"
+ },
+ "pitch|tune|fast|INDI-nosync oracle": {
+  "diverged": false,
+  "q_tail_ptp": 121.15989351966832,
+  "q_tail_absmax": 92.19708440381861,
+  "q_absmax": 154.38830597970409,
+  "u_absmax": 500.0,
+  "u_rms": 455.1017287970833,
+  "iae": 39.89228554873547,
+  "ss_err": 34.760367244496145,
+  "char": "18.9 Hz zeta +0.00"
+ },
+ "pitch|tune|fast|noise0.0|PID tuneC": {
+  "diverged": false,
+  "q_tail_ptp": 1.0027179087046543e-13,
+  "q_tail_absmax": 1.1684707029212164e-13,
+  "q_absmax": 98.79476852745911,
+  "u_absmax": 284.27654379096106,
+  "u_rms": 49.797485660699756,
+  "iae": 8.88282146139254,
+  "ss_err": 1.6575279421656215e-14,
+  "char": "no osc"
+ },
+ "pitch|tune|fast|noise0.0|INDI-sync online": {
+  "diverged": false,
+  "q_tail_ptp": 1.507078195572831e-11,
+  "q_tail_absmax": 1.378915510504375e-11,
+  "q_absmax": 70.96304704302683,
+  "u_absmax": 229.20568290370215,
+  "u_rms": 48.91108974592383,
+  "iae": 7.19798415333031,
+  "ss_err": 1.0565020129216407e-13,
+  "char": "no osc"
+ },
+ "pitch|tune|fast|noise1.0|PID tuneC": {
+  "diverged": false,
+  "q_tail_ptp": 0.8979305451485946,
+  "q_tail_absmax": 0.462831488641757,
+  "q_absmax": 98.81636269319891,
+  "u_absmax": 301.3898355597165,
+  "u_rms": 51.02906690781192,
+  "iae": 8.96540260136859,
+  "ss_err": -0.04416109233570645,
+  "char": "21.1 Hz zeta -0.00"
+ },
+ "pitch|tune|fast|noise1.0|INDI-sync online": {
+  "diverged": false,
+  "q_tail_ptp": 0.847112294206733,
+  "q_tail_absmax": 0.434217221534534,
+  "q_absmax": 70.84429900363912,
+  "u_absmax": 231.85299688806472,
+  "u_rms": 48.88308354957221,
+  "iae": 7.6384762175056835,
+  "ss_err": -0.03783085252470073,
+  "char": " 6.9 Hz zeta +0.00"
+ },
+ "pitch|tune|fast|noise4.0|PID tuneC": {
+  "diverged": false,
+  "q_tail_ptp": 3.591722180594381,
+  "q_tail_absmax": 1.8513259545670473,
+  "q_absmax": 98.88114519041832,
+  "u_absmax": 354.7331362720188,
+  "u_rms": 66.69002132958373,
+  "iae": 9.22166696004666,
+  "ss_err": -0.17664436934283007,
+  "char": "21.1 Hz zeta -0.00"
+ },
+ "pitch|tune|fast|noise4.0|INDI-sync online": {
+  "diverged": false,
+  "q_tail_ptp": 3.006535256583747,
+  "q_tail_absmax": 1.5822258476792503,
+  "q_absmax": 75.31622430178794,
+  "u_absmax": 239.9540839068145,
+  "u_rms": 48.93896421705059,
+  "iae": 10.815230199614158,
+  "ss_err": -0.15224190795252698,
+  "char": " 6.8 Hz zeta -0.00"
+ },
+ "pitch|tune|fast|Gsched|fixed": {
+  "diverged": false,
+  "q_tail_ptp": 0.06677095618542263,
+  "q_tail_absmax": 0.06677095618529495,
+  "q_absmax": 59.99992423838274,
+  "u_absmax": 312.5603564156092,
+  "u_rms": 49.95222871768791,
+  "iae": 5.673140513455648,
+  "ss_err": 1.2767075349781203e-13,
+  "char": "no osc"
+ },
+ "pitch|tune|fast|Gsched|scheduled": {
+  "diverged": false,
+  "q_tail_ptp": 0.4637335520246659,
+  "q_tail_absmax": 0.42537065748013003,
+  "q_absmax": 65.83203941573491,
+  "u_absmax": 197.3370159231046,
+  "u_rms": 49.008056762249545,
+  "iae": 6.203212606463654,
+  "ss_err": 1.7974916845171053e-13,
+  "char": " 4.9 Hz zeta +0.43"
+ },
+ "pitch|tune|fast|Gsched|online": {
+  "diverged": false,
+  "q_tail_ptp": 0.5186520145883902,
+  "q_tail_absmax": 0.476451016694396,
+  "q_absmax": 71.00045266429639,
+  "u_absmax": 229.20568290370215,
+  "u_rms": 48.90008192371545,
+  "iae": 7.280535300949139,
+  "ss_err": 1.7855520620747056e-13,
+  "char": " 4.9 Hz zeta +0.43"
+ },
+ "pitch|tune|fast|bigdoublet|PID tuneC": {
+  "diverged": false,
+  "q_tail_ptp": 0.0,
+  "q_tail_absmax": 1.3042019206739436e-14,
+  "q_absmax": 164.67386328657417,
+  "u_absmax": 443.0379593988415,
+  "u_rms": 53.623799336723444,
+  "iae": 14.744607297821172,
+  "ss_err": -1.3042019206739433e-14,
+  "char": "no osc"
+ },
+ "pitch|tune|fast|bigdoublet|PID design": {
+  "diverged": false,
+  "q_tail_ptp": 5.3328916268355915e-05,
+  "q_tail_absmax": 5.333007036117062e-05,
+  "q_absmax": 167.21744553712207,
+  "u_absmax": 500.0,
+  "u_rms": 65.01626651895816,
+  "iae": 9.095192854376442,
+  "ss_err": -2.065977355910699e-09,
+  "char": "no osc"
+ },
+ "pitch|tune|fast|bigdoublet|INDI-sync online": {
+  "diverged": false,
+  "q_tail_ptp": 4.5702108764089685e-14,
+  "q_tail_absmax": 1.0567090031400271e-13,
+  "q_absmax": 118.18260415037453,
+  "u_absmax": 247.9050246358297,
+  "u_rms": 50.61576208743638,
+  "iae": 11.926981451814159,
+  "ss_err": 1.0567090031400271e-13,
+  "char": "no osc"
+ }
+}

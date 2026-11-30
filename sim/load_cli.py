@@ -40,7 +40,10 @@ TOOL = os.path.join(os.environ.get("SIMITL_ROOT", os.path.join(ROOT, "SimITL")),
                     "simitl-wing")
 AS_BUILT = os.path.join(ROOT, "sim", "as_built.json")
 DEFAULT_OUT = os.path.join(ROOT, "sim", "wing.bin")
-WS_URL = "ws://localhost:5761"
+# SIMITL_WS_BASE_PORT lets several SimITL builds run their serial websockets
+# side by side; UART1's CLI is base+1.
+WS_PORT = int(os.environ.get("SIMITL_WS_BASE_PORT", "5760")) + 1
+WS_URL = f"ws://localhost:{WS_PORT}"
 PROMPT = "\r\n# "
 
 SKIP = {
@@ -143,7 +146,7 @@ def start_sitl(eeprom):
         stderr=subprocess.DEVNULL)
     for _ in range(100):
         try:
-            socket.create_connection(("localhost", 5761), timeout=0.2).close()
+            socket.create_connection(("localhost", WS_PORT), timeout=0.2).close()
             time.sleep(1.0)          # let Betaflight finish booting
             return proc
         except OSError:

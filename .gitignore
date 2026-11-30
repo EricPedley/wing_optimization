@@ -19,3 +19,6 @@ sim/cad_out/
 
 # a site's raw orthophoto download (sim/site_build.py); ground.png is derived from it
 sim/assets/sites/*/tiles/ortho_usgs.png
+
+# local SimITL worktree for the INDI prototype (separate checkout)
+SimITL-indi/
