@@ -210,7 +210,7 @@ def main():
         ("y", ry, f"M. Along the control rod, y = {ry:.1f} mm", "M_rod", side, None),
         ("x", 0.5 * (bx0 + fx), f"E. x = {0.5 * (bx0 + fx):.0f} mm: battery and FC, forward", "E_fc_fwd", span, None),
         ("x", fx, f"F. x = {fx:.0f} mm: FC centre, on the cell", "F_fc", span, None),
-        ("x", 0.5 * (fx + bx1), f"G. x = {0.5 * (fx + bx1):.0f} mm: battery aft of the FC, clip", "G_battery_aft", span, None),
+        ("x", 0.5 * (fx + bx1), f"G. x = {0.5 * (fx + bx1):.0f} mm: battery aft of the FC", "G_battery_aft", span, None),
         ("x", sx, f"H. x = {sx:.0f} mm: servos", "H_servo", span, None),
         ("x", L["motor"]["mountX"] * 1e3 + 3.5, "I. Through the motor mounts", "I_motor_mount", span, None),
         ("z", -9.0, "J. Plan, z = -9 mm: the battery", "J_plan_battery", plan, None),

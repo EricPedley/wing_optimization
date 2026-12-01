@@ -20,9 +20,9 @@ y left, z up, origin at the root leading edge; the right-hand ones at y < 0):
                they fit.
   hardware     the small printed parts that do not depend on the planform:
                the motor mount (flange and keyed spigot that plugs into the
-               boom), the FC mount plate (the lid the board hangs from) and
-               the battery clip (the strap under the belly).  Parts of the
-               Flying Wing studio, so their placement is the identity.
+               boom) and the FC mount plate (the lid the board hangs from).
+               Parts of the Flying Wing studio, so their placement is the
+               identity.
                sim.wing_cad moves them to a generated design's stations and
                cuts the sockets they plug into.
 
@@ -54,7 +54,6 @@ COMPONENTS = {
 HARDWARE = {                                            # Flying Wing parts
     "motor_mount": "JlD",
     "fc_plate": "RdCD",
-    "battery_clip": "RoCD",
 }
 # The board in its mesh: its mid-plane above the mesh's lowest point, and how
 # far its arm grommets reach below that plane once it is flipped.
@@ -165,8 +164,8 @@ def fetch():
         stl(i, f"{name}.stl")
         parts[name] = {"mesh": f"{name}.stl", "instance": i["name"],
                        "T": np.array(occ["transform"]).reshape(4, 4).tolist()}
-    # hardware the assembly leaves out (the plate and the clip are only in
-    # the part studio): already in the studio frame
+    # hardware the assembly leaves out (the plate is only in the part
+    # studio): already in the studio frame
     for name, pid in HARDWARE.items():
         if name not in parts:
             stl({"documentId": doc, "elementId": FLYING_WING_ID, "partId": pid},
@@ -195,8 +194,6 @@ def extract_profiles():
 
       spigot   the motor mount's keyed spigot, across the motor axis (y, z
                about the shaft), and how far it reaches into the boom
-      clip     the battery clip strap across the belly (y, z), and its
-               fore-and-aft extent
       lid      the FC plate's top layer in plan (x, y), and its thickness
 
     plus the as-built references the CAD moves them from."""
@@ -234,10 +231,6 @@ def extract_profiles():
             for x in xs]
     flange = float(face - xs[np.argmax(np.array(full) < 0.95 * (mm_hi[1] - mm_lo[1]))])
 
-    cl_lo, cl_hi = (v * 1e3 for v in bounds("battery_clip", True))
-    clip = loops(tm("battery_clip"), [0.5 * (cl_lo[0] + cl_hi[0]) / 1e3, 0, 0],
-                 [1, 0, 0], [1, 2])[0]
-
     pl_lo, pl_hi = (v * 1e3 for v in bounds("fc_plate", True))
     pl = tm("fc_plate")
     lid = loops(pl, [0, 0, (pl_hi[2] - 0.2) / 1e3], [0, 0, 1], [0, 1])[0]
@@ -251,7 +244,6 @@ def extract_profiles():
         "spigot": {"yz": spigot, "shaft": shaft, "face_x": float(face),
                    "flange": flange, "depth": float(face - flange - mm_lo[0]),
                    "screws": screws, "screw_r": screw_r},
-        "clip": {"yz": clip, "x": [float(cl_lo[0]), float(cl_hi[0])]},
         "lid": {"xy": lid, "top_z": float(pl_hi[2]), "thickness": lid_t},
     }
     with open(PROFILES, "w") as f:

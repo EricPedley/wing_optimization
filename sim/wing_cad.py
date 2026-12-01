@@ -116,8 +116,9 @@ Features, after the Onshape "Flying Wing" part studio:
                    shallow along the belly and chamfered up into the bays at
                    their inboard ends: from the FC pocket along behind the
                    leading edge and out through it just inboard of the
-                   nacelle, and from the battery bay's lead channel, aft of
-                   the clip, to each servo
+                   nacelle, and from the battery bay's lead channel
+                   (SERVO_LEAD_JOIN aft of the cell's forward end) to each
+                   servo
 Not reproduced: chamfers and fillets.
 """
 
@@ -173,6 +174,8 @@ SLOT_NACELLE_WALL = 1.5   # wall left between the slot's exit and the nacelle
 SLOT_RAMP = 12.0          # the chamfer up from the shallow slot into the FC bay
 SLOT_STEP = 2.0           # how often the slot's roof is sampled along it
 LEAD_CHANNEL_W = 4.0      # battery lead channel along the bay's side
+SERVO_LEAD_JOIN = 41.7    # where the servo's lead leaves it, aft of the cell's forward
+                          # end (where it left aft of the battery clip, now gone)
 # The as-built bay is 71 mm for the 65 mm cell: room for its connector
 BAY_FWD = 4.58            # past the cell's forward end
 BAY_AFT = 1.41            # past its aft end
@@ -852,10 +855,6 @@ def placements(d, L):
     b, fc, m = L["battery"], L["fc"], L["motor"]
     dbx, dbz = b["xFwd"] - ab["battery"]["xFwd"], b["zFloor"] - ab["battery"]["zFloor"]
     T["battery"] = moved("battery", dbx, 0.0, dbz)
-    # the clip moves with the cell, its strap just under the cell's bottom
-    prof = comp.profiles()
-    strap_top = max(z for y, z in prof["clip"]["yz"] if abs(y) < 10.0)   # its flat, under the cell
-    T["battery_clip"] = moved("battery_clip", dbx, 0.0, b["zFloor"] - CLEAR - strap_top)
     dm = (m["mountX"] - ab["motor"]["mountX"], m["y"] - ab["motor"]["y"], m["z"] - ab["motor"]["z"])
     T["motor"] = moved("motor", *dm)
     T["motor_mount"] = moved("motor_mount", *dm)
@@ -890,8 +889,8 @@ def placements(d, L):
     # each lies along its own section's chord line
     pv = _pivots(L)
     T["servo_level"] = T["servo"].copy()
-    for k, item in (("battery", "battery"), ("battery_clip", "battery"),
-                    ("fc", "fc"), ("fc_plate", "fc"), ("servo", "servo")):
+    for k, item in (("battery", "battery"), ("fc", "fc"), ("fc_plate", "fc"),
+                    ("servo", "servo")):
         T[k] = _pitch(pv[item], L[item]["pitchDeg"]) @ T[k]
     T["servo_horn"] = T["servo"]
     if direct_drive(L):
@@ -1316,9 +1315,9 @@ def body_cuts_and_adds(d, L, T, boxes=None):
     x_in = x_end - lead_l if fwd else x_end + lead_l
     bay = bay + bd.Pos(0.5 * (x_end + x_in), 0.0, top_b) * bd.Box(
         lead_l + CLEAR, 2 * bw, lead_h, align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN))
-    # ...and on along the side to where the servo's lead joins it (aft of the
-    # clip), which shares the channel to the board: no further
-    x_servo = _servo_lead_join(T)
+    # ...and on along the side to where the servo's lead joins it, which
+    # shares the channel to the board: no further
+    x_servo = _servo_lead_join(L)
     x0, x1 = min(x_in, fc["x"], x_servo), max(x_in, fc["x"], x_servo)
     for sgn_ in (1.0, -1.0):
         bay = bay + bd.Pos(0.5 * (x0 + x1), sgn_ * (bw - 0.5 * LEAD_CHANNEL_W), top_b) * bd.Box(
@@ -1415,16 +1414,16 @@ def lead_channels(bd, d, L, T, sgn, deep, fc_top, lead_top, bw, Ts, boxes=None):
     """One side's lead channels (sgn = 1: y < 0).  The motor's leaves the FC
     pocket forward of the battery clip and runs behind the leading edge,
     turning out through it just inboard of the nacelle.  The servo's starts
-    from the bay's lead channel aft of the clip, so it never meets the clip's
-    flanges, and runs to the corner of the body's end face the lead leaves
-    from, the last SERVO_LEAD_RUNOUT square to that face."""
+    from the bay's lead channel (_servo_lead_join) and runs to the corner of
+    the body's end face the lead leaves from, the last SERVO_LEAD_RUNOUT
+    square to that face."""
     from sim import components as comp
     side_y = -sgn                                      # y sign of this side
     wing_y = lambda ay: side_y * ay
     start, knee, turn, _ = motor_lead_path(d, L, sgn)
     leave = (-surface_le(d, abs(turn[1])) + 3.0, turn[1])
     out = _wire(bd, d, [start, knee, turn, leave], deep, *MOTOR_SLOT, fc_top, exits=True, boxes=boxes)
-    a = (_servo_lead_join(T), wing_y(bw - 0.5 * LEAD_CHANNEL_W))
+    a = (_servo_lead_join(L), wing_y(bw - 0.5 * LEAD_CHANNEL_W))
     # the lead leaves the end face square to it: straight out before it turns
     ex, ey = comp.SERVO_WIRE_EXIT
     b = _servo_point(Ts, (ex, ey, 0.0))[:2]
@@ -1432,13 +1431,10 @@ def lead_channels(bd, d, L, T, sgn, deep, fc_top, lead_top, bw, Ts, boxes=None):
     return out + _wire(bd, d, [a, out_, b], deep, *SERVO_SLOT, lead_top, boxes=boxes)
 
 
-def _servo_lead_join(T):
-    """x where the servo's lead leaves the bay's side channel: just aft of
-    where the as-built battery clip was (its station, placements)."""
-    from sim import components as comp
-    clip = comp.transform(comp.read_stl(os.path.join(comp.DIR, "battery_clip.stl")),
-                          T["battery_clip"]).reshape(-1, 3)
-    return float(clip[:, 0].min()) - 1.5 - 0.5 * SERVO_SLOT[0]
+def _servo_lead_join(L):
+    """x where the servo's lead leaves the bay's side channel:
+    SERVO_LEAD_JOIN aft of the cell's forward end."""
+    return L["battery"]["xFwd"] - SERVO_LEAD_JOIN
 
 
 def motor_lead_path(d, L, sgn):

@@ -143,7 +143,6 @@ def _frame(x_to, y_to):
 LEFT_UP = _frame((1, 0, 0), (0, 0, 1))
 RIGHT_UP = _frame((1, 0, 0), (0, 0, -1))
 INBOARD_DOWN = "inboard down"     # an elevon: its inboard end face, square to the hinge, on the bed
-END_DOWN = "end down"             # the battery clip on an end of its strap: the U stands up, no overhang
 SIDEWAYS = "sideways"             # a key on a long side: its faces stand as walls, not top and bottom
 
 # part: (plate, rotation (or None to lay it on its biggest face, or
@@ -327,13 +326,6 @@ def _side_face_down(tris):
     return _to_down(max((t for t in f if abs(float(n1 @ t[0])) < 0.1), key=lambda t: t[1])[0])
 
 
-def _end_down(d):
-    """The battery clip on an end of its strap: the strap's length (CAD x,
-    pitched with the cell) vertical."""
-    deg = np.radians(d["layout"]["battery"]["pitchDeg"]) if d.get("layout") else 0.0
-    return _to_down(np.array([np.cos(deg), 0.0, np.sin(deg)]))
-
-
 def _flat_face_down(tris):
     """The rotation that puts the part's biggest flat face on the bed: the
     convex hull's facets merged by plane, the one with the most of the
@@ -462,12 +454,10 @@ def parts(d, cad_dir, plating=PLATING["lwpla"]):
         if not os.path.exists(path):
             continue
         tris = comp.read_stl(path)
-        hardware = R is None or (isinstance(R, str) and R in (END_DOWN, SIDEWAYS))
+        hardware = R is None or (isinstance(R, str) and R == SIDEWAYS)
         side = 1 if name.endswith("right") else -1
         if isinstance(R, str) and R == SIDEWAYS:
             R = _side_face_down(tris)
-        elif isinstance(R, str) and R == END_DOWN:
-            R = _end_down(d)
         elif hardware:
             R = _flat_face_down(tris)
         elif isinstance(R, str):
