@@ -264,7 +264,7 @@ SERVO_BOXES = {
     "body": ((-8.05, 7.94), (-18.0, 0.0)),
     "gearbox": ((1.51, 7.94), (-21.8, -18.0)),
     "flange": ((-11.58, 11.47), (-6.8, -6.3)),
-    "slider": ((-6.09, -1.92), (0.0, 3.0)),
+    "slider": ((-6.09, -1.92), (0.0, 2.7)),   # y: the brass, measured (the mesh: 3.0)
 }
 SERVO_HALF_DEPTH = 4.1
 SERVO_STROKE = 9.0                        # linkage: servo_travel_mm
@@ -275,7 +275,10 @@ SERVO_WIRE_EXIT = (-7.0, -18.0)
 # -z with two 0.8 mm holes, whose axes run along y through its plate.
 HORN_AXIS = (-4.0, 0.0)                   # x, z of the disc on the slider
 HORN_DISC_R = 2.6
-HORN_PLATE = (3.0, 3.85)                  # y
+HORN_PLATE = (2.7, 3.7)                   # y, measured: on the brass, 1 mm thick
+                                          # (the Onshape mesh has it 3.0 to 3.85)
+HORN_SCREW_HEAD = 0.3                     # its screw's head, proud of the plate (3 mm across,
+                                          # inside the disc's outline)
 HORN_ARM_TIP = -7.7                       # z
 HORN_HOLES = (-4.3, -5.9)                 # z
 

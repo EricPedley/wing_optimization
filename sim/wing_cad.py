@@ -2,7 +2,7 @@
 or a sim/wings/*.json variant): solids you can print or import into Onshape,
 with the hardware it carries placed in it and checked for fit.
 
-    uv run --with build123d --with shapely python -m sim.wing_cad sim/as_built.json [out_dir]
+    uv run --with build123d --with shapely python -m sim.wing_cad sim/as_built.json [out_dir] [--fillet mm]
 
 (default out_dir: sim/cad_out/<config name>/, not committed)
 
@@ -139,6 +139,12 @@ SPAN_GAP = 0.4            # elevon end gaps
 PIVOT = (2.5, 0.5, 2.2)   # hinge cone: base radius, tip radius, length past the gap
 PIVOT_CLEAR = 0.15
 TE_THICKNESS = 0.15       # printable trailing edge
+# The fillet where the wing's lofts meet at an angle: the centre section's
+# flank into the panel at rootHalfWidth, and the break.  0: the sharp crease
+# (pod_abs cracked along it in crashes).  main's --fillet sets it.
+LOFT_FILLET = 10.0        # radius
+FILLET_STEPS = 8          # sections across a fillet
+LOFT_STEP = 3.0           # spanwise between the ruled sections elsewhere, with a fillet
 CLEAR = 0.3               # pocket clearance round each component
 BOOM_D = 11.0             # airfoil_model.BOOM_DIAMETER
 SPIGOT_CLEAR = 0.15       # round the motor mount's keyed spigot
@@ -160,7 +166,24 @@ RADIAL_CBORE = (1.3, 1.0) # counterbore for the radial screws' heads: radius, de
 # the keyed spigot the socket is cut from.
 MOUNT_PILOT = (0.7, 1.0)  # the radial screws' pilots in the spigot: radius, from this radius out
 MOUNT_BORE = 1.75         # the flange's centre hole, radius
+MOUNT_FLANGE_TRIM = 0.5   # the flange this much thinner than as built (2.03 mm): the
+                          # motor where the design puts it, the nacelle's front forward
+# The flange is a cup round the motor's back, the bell's diameter: its floor
+# a rounded triangle pocket the motor's base plate drops into (its corners
+# about the screws), so it lines up before the screws go in, and its wall
+# round the stator up to just short of the spinning bell, with a notch where
+# the leads leave the pads
+BASE_PLATE = (1.5, 1.0)   # the base plate: its corners' radius about the screws, thickness
+BASE_CLEAR = 0.1          # round it in the pocket
+CUP_WALL = 1.0            # the cup's wall round the stator
+CUP_GAP = 0.5             # between the cup's rim and the bell's rear edge
+PADS = ((2.7, 6.3), (-2.25, 2.25))   # the leads' pads, motor y, z: mid-edge on the base
+                          # plate, opposite a screw (the drawing) -- inboard
+PAD_CLEAR = 0.3
 MOTOR_SCREW_GROW = 0.05   # the motor's screw holes in the flange, 0.1 mm more across
+NACELLE_FILLET = 9.5      # where the nacelle meets the wing's surfaces: no more, or
+                          # the round runs off the nacelle's front (5.9 mm ahead
+                          # of pod_abs's leading edge) on to the mount's seat
 FAIRING = 30.0            # nacelle fairing: how far aft of the leading edge it
                           # tapers into the wing
 # Lead channels are narrow slots the wires stack in on edge: width, depth
@@ -256,6 +279,10 @@ HORN_DISC_CLEAR = 0.2     # ...and this more round its disc, about the output: t
                           # alone holds the elevon on the horn, and in ABS the disc
                           # bound in its pocket
 HORN_TURN = 90.0          # deg about the output from the servo's own pose: arm aft
+HORN_POCKET_SLACK = 0.55  # the pocket's floor this much past the horn screw's head:
+                          # pod_abs's elevons came out 0.7 mm outboard (1.4 mm room at
+                          # their inboard ends, none at their outboard), 0.15 of it the
+                          # horn and head (measured) proud of the pocket's floor
 # The wing joint: flush faces, one slot across it, half in either part, and a
 # separately printed key that fills it (it used to be two tongues on the panel,
 # one for a spar that is gone, which printed poorly in their slots)
@@ -337,21 +364,177 @@ def _section_wire(d, ay, u=None):
     return bd.Wire([spline, bd.Line(pts[-1], pts[0])])
 
 
-def wing_solid(d):
+def _outline_grid(n=40):
+    """The outline parameter u of _section_points' points: TE upper (-1) ->
+    LE (0) -> TE lower (+1), |u| the root of the chord fraction (finite
+    derivatives round the nose and at the trailing edge)."""
+    xs = 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, n)))
+    return np.concatenate([-np.sqrt(xs[::-1]), np.sqrt(xs[1:])])
+
+
+def _surface(d, ay, u):
+    """Outline points (CAD mm) at |y| = ay[i] (m) and outline parameter u[i]
+    on the right wing, the trailing edge opened as _section_points does.
+    Inboard of rootHalfWidth the centre section is the ruled loft between
+    the root's section and that one."""
+    from sim import wing_mesh
+    th, cb = wing_mesh._section_fns()
+    rhw = d["rootHalfWidth"]
+    ay, u = np.broadcast_arrays(np.asarray(ay, float), np.asarray(u, float))
+
+    def at(a, uu):
+        up, lo = wing_mesh.station(d, a, np.array([min(uu * uu, 1.0)]), th, cb)
+        p = (up if uu < 0 else lo)[0] * 1e3
+        if abs(uu) >= 1.0:                         # the trailing edge, opened
+            mid = 0.5 * (up[0] + lo[0]) * 1e3
+            p = mid + np.array([0.0, 0.0, -np.sign(uu) * TE_THICKNESS / 2])
+        return p
+
+    out = np.empty(ay.shape + (3,))
+    for i in np.ndindex(ay.shape):
+        a, uu = float(ay[i]), float(u[i])
+        if a < rhw:
+            w = a / rhw
+            out[i] = (1 - w) * at(0.0, uu) + w * at(rhw, uu)
+            out[i][1] = -a * 1e3
+        else:
+            out[i] = at(a, uu)
+    return out
+
+
+def _fillet_rows(d, yk, r, n):
+    """The fillet across the kink at |y| = yk (m), radius r (mm): rows of
+    (points, or None) and their (ay, u) on the surface at each end.  At each
+    point B of the kink's section the two surfaces leave square to it (in
+    each one's tangent plane) at an angle theta: the fillet's ends are
+    r tan(theta / 2) from B along them (A inboard, C outboard), and between
+    them the quadratic Bezier on A, B, C, n - 1 rows, as near a round as a
+    conic is.  Over the aft half r is no more than the section's thickness.  Toward the trailing edge the ends' shift along the outline
+    fades out, so the rows keep their order there."""
+    u = _outline_grid()
+    h, du = 1e-5, 1e-3
+    B = _surface(d, yk, u)
+    T = _surface(d, yk, np.clip(u + du, -1, 1)) - _surface(d, yk, np.clip(u - du, -1, 1))
+    span = np.clip(u + du, -1, 1) - np.clip(u - du, -1, 1)
+    Pu = T / span[:, None]                                       # mm per u
+    That = T / np.linalg.norm(T, axis=1, keepdims=True)
+    sides = []
+    for sgn in (-1.0, 1.0):                                       # inboard, outboard
+        Py = sgn * (_surface(d, yk + sgn * h, u) - B) / h           # mm per m, outboard
+        perp = Py - np.sum(Py * That, 1, keepdims=True) * That
+        sides.append((Py, perp, np.linalg.norm(perp, axis=1)))
+    (_, p1, n1), (_, p2, n2) = sides
+    cos_t = np.clip(np.sum(p1 * p2, 1) / (n1 * n2), -1.0, 1.0)
+    # over the aft half no larger than the section is thick there: toward the
+    # trailing edge the upper surface's round would cross the lower's (round
+    # the nose, where it is thin too, the round is the planform's corner)
+    thick = np.where(u * u > 0.5, np.linalg.norm(B - B[::-1], axis=1), np.inf)
+    want = np.minimum(r, thick) * np.tan(0.5 * np.arccos(cos_t))   # mm, each side
+    t = np.maximum(want, 0.05 * r)                                 # rows never touch
+    fade = np.clip((1.0 - np.abs(u)) / 0.1, 0.0, 1.0)
+    ends = []
+    for sgn, (Py, perp, nrm) in zip((-1.0, 1.0), sides):
+        # P_y dy + P_u du = sgn t perp / |perp|: dy = sgn t / |perp|, du the
+        # part of P_y dy along the outline, taken back off
+        dy = sgn * t / nrm
+        duu = -dy * np.sum(Py * That, 1) / np.linalg.norm(Pu, axis=1) * fade
+        # smoothed along the outline: round a swept nose each millimetre
+        # along the span is several along x, and an end that jinks there
+        # folds the section through itself
+        dy, duu = _smoothed(dy), _smoothed(duu) * fade
+        # and the trailing edge's two corners as far along the span as each
+        # other, or its short face skews and the surfaces cross there
+        dy = fade * dy + (1.0 - fade) * 0.5 * (dy[0] + dy[-1])
+        ends.append((yk + dy, _in_order(u, np.clip(u + duu, -1.0, 1.0))))
+    A, C = _surface(d, *ends[0]), _surface(d, *ends[1])
+    # where the ends stand off further than the round wants (the floor), the
+    # control point drawn in toward their chord: no more round than wanted
+    M = 0.5 * (A + C)
+    K = M + (B - M) * (want / t)[:, None]
+    rows = []
+    for lam in np.linspace(0.0, 1.0, n + 1)[1:-1]:
+        rows.append((1 - lam) ** 2 * A + 2 * lam * (1 - lam) * K + lam ** 2 * C)
+    return ends[0], rows, ends[1]
+
+
+def _smoothed(v, half=4, passes=2):
+    """v averaged over a triangular window of 2 half + 1 points along the
+    outline, ``passes`` times, its ends held."""
+    w = np.concatenate([np.arange(1, half + 2), np.arange(half, 0, -1)]).astype(float)
+    w /= w.sum()
+    for _ in range(passes):
+        v = np.convolve(np.pad(v, half, mode="edge"), w, mode="valid")
+    return v
+
+
+def _in_order(u, v, keep=0.25):
+    """Outline parameters v (u's points, shifted) kept in u's order, each
+    step at least ``keep`` of u's: a step back folds the section's spline
+    into a loop."""
+    v = v.copy()
+    for i in range(1, len(v)):
+        v[i] = max(v[i], v[i - 1] + keep * (u[i] - u[i - 1]))
+    for i in range(len(v) - 2, -1, -1):
+        v[i] = min(v[i], v[i + 1] - keep * (u[i + 1] - u[i]))
+    return v
+
+
+def _filleted_half(bd, d, r):
+    """The right half (without its winglet) as one ruled loft through
+    sections on the wing's own surface, each kink (rootHalfWidth, and the
+    break) rounded to radius r by _fillet_rows.  Between the fillets the
+    sections step LOFT_STEP along the span, their outline parameters moving
+    from one fillet's end to the next's: every point is on the surface."""
+    semi, rhw = 0.5 * d["span"], d["rootHalfWidth"]
+    kinks = [rhw] if rhw > 0 else []
+    if "break" in d:
+        kinks.append(rhw + d["break"]["t"] * (semi - rhw))
+    u = _outline_grid()
+    rows = []
+    start = (np.zeros_like(u), u)
+    for yk in kinks + [None]:
+        if yk is None:
+            a, rows_k, c = (np.full_like(u, semi), u), [], None
+        else:
+            a, rows_k, c = _fillet_rows(d, yk, r, FILLET_STEPS)
+        y0, y1 = float(np.max(start[0])), float(np.min(a[0]))
+        if y1 <= y0:
+            raise ValueError(f"fillet {r} mm: the fillets overlap at |y| {1e3 * y0:.1f} mm")
+        k = max(int(np.ceil(1e3 * (y1 - y0) / LOFT_STEP)), 1)
+        for w in np.linspace(0.0, 1.0, k + 1):
+            rows.append(_surface(d, (1 - w) * start[0] + w * a[0], (1 - w) * start[1] + w * a[1]))
+        rows += rows_k
+        start = c
+    # the end sections exactly _section_wire's: the halves and the winglet
+    # fuse on them
+    rows[0], rows[-1] = (np.vstack(_section_points(d, ay)) for ay in (0.0, semi))
+    wires = []
+    for pts in rows:
+        pts = [tuple(p) for p in pts]
+        wires.append(bd.Wire([bd.Spline(*pts), bd.Line(pts[-1], pts[0])]))
+    return bd.Solid.make_loft(wires, ruled=True)
+
+
+def wing_solid(d, fillet=None):
     """Both halves, lofted through stations (root section, root-section edge,
     then along the taper -- each panel on its own when there is a break, so
-    the loft keeps the kink), and mirrored."""
+    the loft keeps the kink), and mirrored.  With a ``fillet`` (default
+    LOFT_FILLET) each kink is rounded to that radius (_filleted_half)."""
     bd = _bd()
     semi, rhw = 0.5 * d["span"], d["rootHalfWidth"]
     wire = lambda ays: [_section_wire(d, ay) for ay in ays]
-    right = bd.Solid.make_loft(wire([0.0, rhw]), ruled=True)
-    if "break" in d:
-        yb = rhw + d["break"]["t"] * (semi - rhw)
-        right = (right + bd.Solid.make_loft(wire(np.linspace(rhw, yb, 4)))
-                 + bd.Solid.make_loft(wire(np.linspace(yb, semi, 5))))
+    fillet = LOFT_FILLET if fillet is None else fillet
+    if fillet > 0:
+        right = _filleted_half(bd, d, fillet)
     else:
-        ays = [rhw] + list(rhw + (semi - rhw) * np.linspace(0.12, 1.0, 7))
-        right = right + bd.Solid.make_loft(wire(ays))
+        right = bd.Solid.make_loft(wire([0.0, rhw]), ruled=True)
+        if "break" in d:
+            yb = rhw + d["break"]["t"] * (semi - rhw)
+            right = (right + bd.Solid.make_loft(wire(np.linspace(rhw, yb, 4)))
+                     + bd.Solid.make_loft(wire(np.linspace(yb, semi, 5))))
+        else:
+            ays = [rhw] + list(rhw + (semi - rhw) * np.linspace(0.12, 1.0, 7))
+            right = right + bd.Solid.make_loft(wire(ays))
     # the winglet, lofted on from the tip through sections square to its
     # curve, ~2 mm apart and ruled between them: a smooth loft through them
     # bulges past the sections (25% over in volume) and will not fuse
@@ -376,24 +559,35 @@ def _with_winglets(bd, d, right, semi):
     apart, and the fuse comes back as the winglet alone.  So fewer stations
     are tried in turn, the blend's last: those at least WINGLET_MIN_GAP
     apart, then only those past the blend, then the fin's end.  The first
-    that makes one solid at least the bare wing's volume (both measured the
-    same way: OCC's volume of these lofts is off by several percent) is
-    kept."""
+    that makes one solid reaching as far as the bare wing and the winglets
+    both is kept (not its volume against the bare wing's: OCC's volume of
+    these lofts is off by several percent, and by more with a fillet's
+    many faces)."""
     from sim import wing_mesh
     us = list(wing_mesh.winglet_us(d))
     blend = float(wing_mesh.winglet_stations(d)["u"][-2])     # the blend's end
     tries = (us, _spaced(us), [u for u in us if u > blend + WINGLET_MIN_GAP] or us[-1:], us[-1:])
     tip = _section_wire(d, semi)
-    bare = _mirrored(bd, right).volume
+    bare = _mirrored(bd, right).bounding_box()
     for t in tries:
-        half = right + bd.Solid.make_loft([tip] + [_section_wire(d, None, u) for u in t], ruled=True)
+        fin = bd.Solid.make_loft([tip] + [_section_wire(d, None, u) for u in t], ruled=True)
+        half = right + fin
         out = half + half.mirror(bd.Plane.XZ)
-        if len(out.solids()) == 1 and out.volume >= bare:
+        if len(out.solids()) == 1 and all(_reaches(out.bounding_box(), b)
+                                          for b in (bare, fin.bounding_box())):
             return out
     raise RuntimeError("the winglet will not fuse on to the wing")
 
 
 WINGLET_MIN_GAP = 0.0005    # m along the curve between ruled sections
+
+
+def _reaches(box, inner, tol=0.05):
+    """Whether bounding box ``box`` takes in ``inner`` (mm)."""
+    return all(tuple(box.min)[i] <= tuple(inner.min)[i] + tol and
+               tuple(box.max)[i] >= tuple(inner.max)[i] - tol for i in range(3))
+
+
 
 
 def _spaced(us, gap=WINGLET_MIN_GAP):
@@ -758,13 +952,14 @@ def dd_parts(d, L, T, side):
         pilots.append(at(0.1, -PILOT[1], PILOT[0]))
     # the horn's pocket in the elevon: its outline square to the output (hub,
     # disc and arm), turned with it, from past the elevon's inboard face (it
-    # slides on along the axis) to the horn's outer face
+    # slides on along the axis) past the horn's outer face (HORN_PLATE, measured:
+    # the mesh's outline, not its faces) and its screw's head
     Th = np.diag([1.0, sgn, 1.0, 1.0]) @ T["servo_horn"]
     hv = comp.read_stl(os.path.join(comp.DIR, "servo_horn.stl")).reshape(-1, 3) * 1e3
     xz = _horn_outline(hv)
     o = _servo_point(Th, (0.0, 0.0, 0.0))
     ex, ey = _servo_point(Th, (1.0, 0.0, 0.0)) - o, _servo_point(Th, (0.0, 1.0, 0.0)) - o
-    y0, y1 = -1.0, float(hv[:, 1].max())
+    y0, y1 = -1.0, comp.HORN_PLATE[1] + comp.HORN_SCREW_HEAD + HORN_POCKET_SLACK
     plane = bd.Plane(origin=tuple(_servo_point(Th, (0.0, y0, 0.0))), x_dir=tuple(ex), z_dir=tuple(ey))
     ez = _servo_point(Th, (0.0, 0.0, 1.0)) - o
     sz = float(np.dot(ez, np.array(tuple(plane.y_dir))))
@@ -977,25 +1172,66 @@ def _wire(bd, d, pts, zb, width, depth, start_top, exits=False, boxes=None):
     return out
 
 
+def with_nacelles(d, L, wing, r=None):
+    """The wing with both motor nacelles fused on, and the crease where each
+    meets the wing's surfaces filleted to ``r`` (default NACELLE_FILLET),
+    before anything is cut from it (the motor leads' slot among them)."""
+    bd = _bd()
+    r = NACELLE_FILLET if r is None else r
+    m, sp = L["motor"], spigot()
+    front = m["mountX"] - sp["flange"]
+    le = -surface_le(d, abs(m["y"]))
+    body = wing
+    for sgn in (1.0, -1.0):
+        body = body + _nacelle(bd, d, front, le, sgn * m["y"], m["z"])
+    if r <= 0:
+        return body
+    # the junction: what the fuse made round each nacelle, short of its front
+    # (a circle at one x) and its loft's seam (a line at one y), as the wing's
+    # own section edges are
+    reach = nacelle_max_radius() + 1.0
+
+    def junction(e):
+        b = e.bounding_box()
+        return (b.max.X - b.min.X > 0.01 and b.max.Y - b.min.Y > 0.01
+                and le - FAIRING - 1.0 < b.min.X and b.max.X < front - 0.01
+                and abs(abs(0.5 * (b.min.Y + b.max.Y)) - abs(m["y"])) < reach)
+
+    edges = [e for e in body.edges() if junction(e)]
+    return body.fillet(r, edges)
+
+
+def nacelle_radius(x, x_front, x_le):
+    """The nacelle's radius at x: the mount's cup's (the bell's diameter) at
+    its front, the mount flange's seat, falling smoothly all the way back,
+    past the leading edge, to nothing FAIRING behind it."""
+    t = np.clip((x_front - np.asarray(x, float)) / max(x_front - (x_le - FAIRING), 1e-9), 0.0, 1.0)
+    return nacelle_max_radius() * (1.0 - t ** 2) ** 1.5
+
+
+def nacelle_max_radius():
+    """The nacelle's radius at its front: the mount's cup's, or BOOM_D's."""
+    import airfoil.airfoil_model as am
+    return max(0.5 * BOOM_D, 0.5 * am.MOTOR_BELL_DIAMETER * 1e3)
+
+
 def _nacelle(bd, d, x_front, x_le, y, z):
-    """A motor nacelle: BOOM_D from its front (the mount flange's seat) to the
-    leading edge, then tapering into the wing over FAIRING, its radius
-    falling smoothly to nothing as its axis bends to the wing's mid depth --
-    instead of a cylinder stopping dead in the wing's surface."""
-    r = 0.5 * BOOM_D
-    ts = np.linspace(0.0, 1.0, 6)
-    xs = x_le - FAIRING * ts
-    lo, up = surface_z(d, xs, np.full_like(xs, y))
-    mid = 0.5 * (lo + up)
+    """A motor nacelle: from its front (the mount flange's seat), the mount's
+    diameter, narrowing smoothly (nacelle_radius) past the leading edge into
+    the wing to nothing FAIRING behind it, its axis bending to the wing's mid
+    depth behind the leading edge -- instead of a cylinder stopping dead in
+    the wing's surface."""
+    xs = np.linspace(x_front, x_le - FAIRING, 10)
     wires = []
-    for t, x, zm in zip(ts, xs, mid):
-        rr = max(r * (1.0 - t ** 2) ** 1.5, 0.4)
-        zc = z + (zm - z) * t ** 2
+    for x in xs:
+        zc = z
+        if x < x_le:
+            lo, up = surface_z(d, [x], [y])
+            tf = (x_le - x) / FAIRING
+            zc = z + (0.5 * (lo[0] + up[0]) - z) * tf ** 2
+        rr = max(float(nacelle_radius(x, x_front, x_le)), 0.4)
         wires.append(bd.Wire(bd.Edge.make_circle(rr, bd.Plane(origin=(x, y, zc), z_dir=(-1, 0, 0)))))
-    fairing = bd.Solid.make_loft(wires)
-    if x_front > x_le:
-        fairing = fairing + _between(bd, (x_front, y, z), (x_le - 0.01, y, z), r)
-    return fairing
+    return bd.Solid.make_loft(wires)
 
 
 def linkage(d, L, T, side):
@@ -1254,25 +1490,67 @@ def bay_cover(d, L, T, wing):
     return (part & w) - t["cell"]
 
 
+def spigot():
+    """The motor mount's profile (sim.components' "spigot": the keyed spigot,
+    the flange, the motor's screws in it, mm), its flange MOUNT_FLANGE_TRIM
+    thinner than as built."""
+    from sim import components as comp
+    sp = dict(comp.profiles()["spigot"])
+    sp["flange"] -= MOUNT_FLANGE_TRIM
+    return sp
+
+
+def base_outline(screws, r, n=24):
+    """The motor's base plate in plan (motor y, z about the shaft, mm): the
+    rounded triangle (or square, for four screws) round circles of radius r
+    on its screws."""
+    from shapely.geometry import Point
+    from shapely.ops import unary_union
+    hull = unary_union([Point(sy, sz).buffer(r, n) for sy, sz in screws]).convex_hull
+    return [tuple(p) for p in np.array(hull.exterior.coords)[:-1]]
+
+
+def cup_rim(m):
+    """x of the mount cup's rim: CUP_GAP short of the bell's rear edge."""
+    import airfoil.airfoil_model as am
+    return m["mountX"] + am.MOTOR_BELL_REAR * 1e3 - CUP_GAP
+
+
 def motor_mount(d, L, side):
     """The printed motor mount for one side (1: right, y < 0), placed: the
-    flange on the motor's face, the spigot in the nacelle's socket, and its
-    radial pilots on the nacelle's screw axes (body_cuts_and_adds)."""
+    flange a cup round the motor's back, the spigot in the nacelle's socket,
+    and its radial pilots on the nacelle's screw axes (body_cuts_and_adds)."""
+    import airfoil.airfoil_model as am
     from sim import components as comp
     bd = _bd()
-    sp = comp.profiles()["spigot"]
+    sp = spigot()
     m = L["motor"]
     sgn = 1.0 if side > 0 else -1.0
     y, z = sgn * m["y"], m["z"]
     boom_front = m["mountX"] - sp["flange"]
     sh = sp["shaft"]
     yz = [(y + sgn * (yy - sh[0]), z + (zz - sh[1])) for yy, zz in sp["yz"]]
-    mount = (_between(bd, (boom_front, y, z), (m["mountX"], y, z), 0.5 * BOOM_D)
+    face = m["mountX"]                                 # the base plate's back
+    floor, rim = face + BASE_PLATE[1], cup_rim(m)
+    r_cup = 0.5 * am.MOTOR_BELL_DIAMETER * 1e3
+    mount = (_between(bd, (boom_front, y, z), (rim, y, z), r_cup)
              + _prism(bd, bd.Plane.YZ.offset(boom_front - sp["depth"]), yz, sp["depth"] + 0.01))
-    mount = mount - _between(bd, (boom_front - 0.01, y, z), (m["mountX"] + 0.01, y, z), MOUNT_BORE)
+    # the cup round the stator, the base plate's pocket in its floor, and the
+    # notch the leads leave by, through the wall from the pads
+    mount = mount - _between(bd, (floor, y, z), (rim + 0.01, y, z), r_cup - CUP_WALL)
+    tri = [(y + sgn * py, z + pz) for py, pz in base_outline(sp["screws"], BASE_PLATE[0] + BASE_CLEAR)]
+    mount = mount - _prism(bd, bd.Plane.YZ.offset(face), tri, floor - face + 0.01)
+    (py0, py1), (pz0, pz1) = PADS
+    g = PAD_CLEAR
+    # out through the wall from the pads, on the side they are
+    py0, py1 = (py0, r_cup + 1.0) if py0 > 0 else (py0, py1)
+    pz0, pz1 = (-r_cup - 1.0, pz1) if pz1 < 0 else (pz0, pz1)
+    mount = mount - (bd.Pos(0.5 * (face + rim + 0.01), y + sgn * 0.5 * (py0 + py1), z + 0.5 * (pz0 + pz1))
+                     * bd.Box(rim + 0.01 - face, py1 - py0 + 2 * g, pz1 - pz0 + 2 * g))
+    mount = mount - _between(bd, (boom_front - 0.01, y, z), (rim + 0.01, y, z), MOUNT_BORE)
     for dy, dz in sp["screws"]:
         c = (y + sgn * dy, z + dz)
-        mount = mount - _between(bd, (boom_front - 0.01, *c), (m["mountX"] + 0.01, *c),
+        mount = mount - _between(bd, (boom_front - 0.01, *c), (rim + 0.01, *c),
                                  sp["screw_r"] + MOTOR_SCREW_GROW)
     r_p, r_in = MOUNT_PILOT
     _, back, angles = RADIAL_HOLE
@@ -1343,7 +1621,7 @@ def body_cuts_and_adds(d, L, T, boxes=None):
     # behind the bay
     cuts += bay_cover_tools(d, L, T, boxes)["body_cuts"]
 
-    sp = prof["spigot"]
+    sp = spigot()
     for sgn in (1.0, -1.0):                        # 1 = right (y < 0), -1 = left
         side_ = 1 if sgn > 0 else -1
         flip = np.array([1.0, sgn, 1.0])
@@ -1353,7 +1631,6 @@ def body_cuts_and_adds(d, L, T, boxes=None):
         face = m["mountX"]
         boom_front = face - sp["flange"]
         le = -surface_le(d, abs(m["y"]))
-        adds.append(_nacelle(bd, d, boom_front, le, y, m["z"]))
         sh = sp["shaft"]
         # the key as built is the right motor's; the left one is its mirror
         yz = [(y + sgn * (yy - sh[0]), m["z"] + (zz - sh[1])) for yy, zz in sp["yz"]]
@@ -1364,7 +1641,7 @@ def body_cuts_and_adds(d, L, T, boxes=None):
         # standoff is shorter than the mount, so face it off, wider than the
         # flange so no lip is left round the motor's back
         cuts.append(_between(bd, (boom_front, y, m["z"]), (boom_front + SEAT_FWD, y, m["z"]),
-                             0.5 * BOOM_D + CLEAR))
+                             nacelle_max_radius() + CLEAR))
         for dy, dz in sp["screws"]:
             c = (boom_front + 0.01, y + sgn * dy, m["z"] + dz)
             cuts.append(_between(bd, c, (c[0] - SCREW_HEAD[1], c[1], c[2]), SCREW_HEAD[0]))
@@ -1373,10 +1650,11 @@ def body_cuts_and_adds(d, L, T, boxes=None):
             # inboard is +y on the right, -y on the left
             u = np.array([0.0, -sgn * np.cos(np.radians(ang)), np.sin(np.radians(ang))])
             c = np.array([boom_front - back, y, m["z"]])
-            cuts.append(_between(bd, c + u * 1.0, c + u * (0.5 * BOOM_D + 1.0), r_h))
+            r_n = nacelle_radius(c[0], boom_front, le)       # the skin there
+            cuts.append(_between(bd, c + u * 1.0, c + u * (r_n + 1.0), r_h))
             # the head's counterbore, so it sits flush
             rc, dc = RADIAL_CBORE
-            cuts.append(_between(bd, c + u * (0.5 * BOOM_D - dc), c + u * (0.5 * BOOM_D + 2.0), rc))
+            cuts.append(_between(bd, c + u * (r_n - dc), c + u * (r_n + 2.0), rc))
 
         mirror = np.diag([1.0, sgn, 1.0, 1.0])
         Ts, Tl = mirror @ T["servo"], mirror @ T["servo_level"]
@@ -1451,7 +1729,9 @@ def motor_lead_path(d, L, sgn):
     x_le = lambda ay: -surface_le(d, ay)
     t_break = d.get("break", {}).get("t", 0.0)
     y_break = (d["rootHalfWidth"] + t_break * (0.5 * d["span"] - d["rootHalfWidth"])) * 1e3
-    y_out = abs(m["y"]) - 0.5 * BOOM_D - SLOT_NACELLE_WALL - 0.5 * w
+    le_m = -surface_le(d, abs(m["y"]))
+    r_le = float(nacelle_radius(le_m, m["mountX"] - spigot()["flange"], le_m))   # at the leading edge
+    y_out = abs(m["y"]) - r_le - SLOT_NACELLE_WALL - 0.5 * w
     behind = lambda ay: x_le(ay) - SLOT_LE_WALL - 0.5 * w
     y_knee = min(max(y_break + 2.0, 30.0), y_out)
     pad = (fc["x"] - ps * am.FC_MOTOR_PAD[1] * 1e3, wing_y(am.FC_MOTOR_PAD[0] * 1e3))
@@ -1759,9 +2039,9 @@ def joint_key(bd, d, L, side, R):
     x_socket = (p + a * s)[0] + (R + HINGE_GAP)       # the socket's forward reach
     ln, dp, ht = TONGUE
     c = TONGUE_CLEAR
-    sp = comp.profiles()["spigot"]
+    sp = spigot()
     x_mount = L["motor"]["mountX"] - sp["flange"] - sp["depth"] - SOCKET_DEPTH_CLEAR
-    if abs(abs(L["motor"]["y"]) - yj) > 0.5 * BOOM_D + dp + TONGUE_SOCKET_WALL + c:
+    if abs(abs(L["motor"]["y"]) - yj) > nacelle_max_radius() + dp + TONGUE_SOCKET_WALL + c:
         x_mount = x_le                                # the nacelle is not at the joint
     x_fwd = min(x_mount, x_le) - TONGUE_SOCKET_WALL - c - 0.5 * ln
     path = np.array(motor_lead_path(d, L, sgn))
@@ -1812,7 +2092,7 @@ def build(d, L=None, R=None, cavities=None):
     wing = wing_solid(d)
     chan = []
     cuts, adds = body_cuts_and_adds(d, L, T, chan)
-    body = wing
+    body = with_nacelles(d, L, wing)
     for a in adds:
         body = body + a
     parts = {}
@@ -1912,7 +2192,7 @@ def motor_socket_box(L, side):
     """The motor mount's keyed socket in its nacelle, with the screw heads'
     pockets behind the flange, as an oriented box (body_cuts_and_adds)."""
     from sim import components as comp
-    sp = comp.profiles()["spigot"]
+    sp = spigot()
     m = L["motor"]
     sgn = 1.0 if side > 0 else -1.0
     y = sgn * m["y"]
@@ -1946,7 +2226,7 @@ def motor_solid(side=1):
     import airfoil.airfoil_model as am
     from sim import components as comp
     bd = _bd()
-    sp = comp.profiles()["spigot"]
+    sp = spigot()
     ax = bd.Plane.YZ                                   # normal +x
     cyl = lambda r, x0, x1: bd.Pos(x0, 0, 0) * bd.Rot(0, 90, 0) * bd.Cylinder(
         r, x1 - x0, align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN))
@@ -1954,12 +2234,14 @@ def motor_solid(side=1):
     length = am.MOTOR_LENGTH * 1e3
     rear = am.MOTOR_BELL_REAR * 1e3
     proud = am.MOTOR_SHAFT_PROUD * 1e3
-    # base: a 1 mm triangle with a lobe round each screw, and the lead pads' tab
-    base = cyl(3.6, 0.0, 1.0)
+    # base: the rounded triangle round the screws, and the lead pads' tab
+    flip = -1.0 if side < 0 else 1.0
+    base = _prism(bd, ax, [(flip * py, pz) for py, pz in base_outline(sp["screws"], BASE_PLATE[0])],
+                  BASE_PLATE[1])
     for dy, dz in sp["screws"]:
-        y = -dy if side < 0 else dy
-        base = base + bd.Pos(0, y, dz) * cyl(1.5, 0.0, 1.0) - bd.Pos(0, y, dz) * cyl(0.7, -0.1, 1.1)
-    base = base + bd.Pos(0.5, 0.0, -4.5) * bd.Box(1.0, 4.5, 3.6)
+        base = base - bd.Pos(0, flip * dy, dz) * cyl(0.7, -0.1, 1.1)
+    (py0, py1), (pz0, pz1) = PADS
+    base = base + bd.Pos(0.5, flip * 0.5 * (py0 + py1), 0.5 * (pz0 + pz1)) * bd.Box(1.0, py1 - py0, pz1 - pz0)
     stator = cyl(5.0, 1.0, rear)
     bell = cyl(bell_r, rear, length)
     shaft = cyl(0.75, -0.8, length + proud)
@@ -2000,7 +2282,7 @@ def motor_clearance(d, L, loft=None):
             # edge, at its most forward across the nacelle
             "radial_screws_ahead_of_le": round(
                 m0["mountX"] - am.MOTOR_RADIAL_SCREW_AFT * 1e3
-                + min(surface_le(d, abs(m0["y"]) + dy) for dy in (-0.5 * BOOM_D, 0.0, 0.5 * BOOM_D)), 2),
+                + min(surface_le(d, abs(m0["y"]) + dy) for dy in (-nacelle_max_radius(), 0.0, nacelle_max_radius())), 2),
         }
     return out
 
@@ -2166,8 +2448,15 @@ def bay_test(parts):
 
 
 def main():
-    src = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "sim", "as_built.json")
-    out = sys.argv[2] if len(sys.argv) > 2 else os.path.join(
+    global LOFT_FILLET
+    args = sys.argv[1:]
+    if "--fillet" in args:
+        i = args.index("--fillet")
+        LOFT_FILLET = float(args[i + 1])
+        del args[i:i + 2]
+    src = args[0] if len(args) > 0 else os.path.join(ROOT, "sim", "as_built.json")
+    out = args[1] if len(args) > 1 else os.path.join(
+
         ROOT, "sim", "cad_out", os.path.splitext(os.path.basename(src))[0])
     with open(src) as f:
         d = json.load(f)

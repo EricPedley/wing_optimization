@@ -220,10 +220,11 @@ MOTOR_SHAFT_PROUD = 0.00375      # m, shaft beyond the bell, the prop's hub
 MOTOR_BODY_LENGTH = MOTOR_LENGTH + 0.5 * MOTOR_SHAFT_PROUD   # m, face to disk mid-plane
 # The mount's three radial screws, into the spigot from the nacelle's skin:
 # the back of their head's counterbore behind the mount face (the flange's
-# 2.03 mm, then sim/wing_cad RADIAL_HOLE and RADIAL_CBORE), and the bare nacelle
-# kept between that and the leading edge.  Inside the leading edge the holes
-# break through the wing's nose and a driver cannot reach them.
-MOTOR_RADIAL_SCREW_AFT = 0.00623      # m
+# 1.53 mm -- as built 2.03, less sim/wing_cad MOUNT_FLANGE_TRIM -- then
+# RADIAL_HOLE and RADIAL_CBORE), and the bare nacelle kept between that and
+# the leading edge.  Inside the leading edge the holes break through the
+# wing's nose and a driver cannot reach them.
+MOTOR_RADIAL_SCREW_AFT = 0.00573      # m
 MOTOR_RADIAL_SCREW_CLEARANCE = 0.001  # m
 # The motor's mass centre ahead of its mount face: bell, stator and base
 # (3.0 g) at the middle of the 8.25 mm body, the prop (0.5 g) on the disk.
