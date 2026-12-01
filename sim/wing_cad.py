@@ -2,7 +2,7 @@
 or a sim/wings/*.json variant): solids you can print or import into Onshape,
 with the hardware it carries placed in it and checked for fit.
 
-    uv run --with build123d python -m sim.wing_cad sim/as_built.json [out_dir]
+    uv run --with build123d --with shapely python -m sim.wing_cad sim/as_built.json [out_dir]
 
 (default out_dir: sim/cad_out/<config name>/, not committed)
 
@@ -14,12 +14,12 @@ edge -- the frame the Onshape model uses):
                  the printed airframe in the as-built pieces: a centre piece
                  out to the motor nacelles, and a wing panel either side
                  joined to it by two tongues
-  motor_mount_left/right.stl, fc_plate.stl, battery_clip.stl
+  motor_mount_left/right.stl, fc_plate.stl, bay_cover.stl
                  the printed hardware: the FC plate as built (sim.components),
                  moved to this design's stations; the motor mounts rebuilt
                  with their radial pilots on the nacelle's screw axes
-                 (motor_mount); the battery clip a bowed spring in the
-                 as-built strap's slot (clip_spring)
+                 (motor_mount); the cover over the FC pocket and the
+                 battery bay (bay_cover)
   servo_cover_left/right.stl
                  the panels over the servos
   joint_key_left/right.stl
@@ -74,9 +74,16 @@ Features, after the Onshape "Flying Wing" part studio:
                    nose relieved along that path in the elevon's own frame.
                    sim.wing_motion steps all of it through the stroke
   battery bay      a slot from the belly for the cell, the as-built length,
-                   open underneath, with slots in its sides for the clip
-                   strap's flanges, and a pocket across the cell's lead end
-                   with a channel down each side of it to the FC pocket
+                   open underneath, and a pocket across the cell's lead end
+                   with a channel down each side of it to the FC pocket.  The
+                   cell's aft end is lifted for the cover under it
+                   (_lift_cell)
+  bay cover        one plate over the FC pocket and the bay, flush with the
+                   belly: a lip along each of the pocket's forward edges
+                   reaches into a groove in the wall, and aft a block stands
+                   up behind the cell with a tab off its top into a slot in
+                   the wall, a nail's chamfer behind it to push it forward,
+                   the plate bowing, and free the tab (latch_profile)
   FC pocket        the board's 45-degree square, open to the belly and closed
                    above, with the recess for the lid it hangs from in its
                    ceiling; on the cell it opens into the battery bay.  The
@@ -169,23 +176,35 @@ LEAD_CHANNEL_W = 4.0      # battery lead channel along the bay's side
 # The as-built bay is 71 mm for the 65 mm cell: room for its connector
 BAY_FWD = 4.58            # past the cell's forward end
 BAY_AFT = 1.41            # past its aft end
-# The clip strap's flanges are cut off at this |y|: as built they reach 24 mm,
-# 12.5 mm into the body past the strap's side, and their slots are blind
-# tunnels the support printed into could not be got out of.  5.5 mm past the
-# side holds it; the flange is still its full 10 mm long there (its outline
-# chamfers in from 18 mm).
-CLIP_FLANGE_REACH = 17.0
-# The printed clip is a bowed leaf spring, not the as-built U: its ends tuck
-# into the flat bottom of the U's slot just past the bay's walls, and it
-# arches up between them into the cell, CLIP_PRELOAD past the cell's
-# underside in its free state.  Bent further to shorten it, it goes in
-# through the bay's opening, and springs out into the slot.  (The U could not
-# go in at all: its slot is closed every way but the bay, which is narrower
-# than it.)  To be revisited: it could close more of the opening.
-CLIP_END = 11.0           # |y| the ends reach, mm, short of the slot's corner
-CLIP_ARCH = 8.5           # |y| the arch rises from, inside the bay's wall
-CLIP_THICK = 1.5          # the strap's, as the slot's flat bottom fits it
-CLIP_PRELOAD = 1.0        # mm into the cell at the middle, free
+# The bay cover (bay_cover), in place of the clip: one plate over the FC
+# pocket and the battery bay, flush with the lower surface, which holds the
+# cell in.  At the front a lip along each of the pocket's forward edges turns
+# up inside it and reaches forward into a groove in the wall; at the back a
+# block stands up from the plate behind the cell, a tab off its top into a
+# slot in the wall behind it.  The plate is the spring: a fingernail in the
+# chamfer behind the block pushes it forward (the plate bows), the tab comes
+# out of its slot; pressed home, the tab's chamfer rides the wall and it
+# snaps back in.  The cell's aft end is lifted for the plate under it
+# (_lift_cell).
+COVER_T = 1.1             # the plate, up from the lower surface, its full
+                          # thickness everywhere (the cell is lifted clear of it)
+COVER_AFT = (1.8, 10.0)   # ...and this thick over its aft end, this far forward of
+                          # the bay's aft end: the root the latch's block stands on
+COVER_GAP = 0.15          # round its outline in the opening
+HOOK = (0.9, 3.5, 1.5, 0.9)   # the front lip: the upright's thickness, the tip's top
+                          # over the plate, its reach into the wall, its thickness
+HOOK_END = (3.0, 5.0)     # the lip stops short of its edge's forward and aft ends
+GROOVE_CLEAR = (0.2, 0.4) # round the lip's tip in its groove: below and out, over it
+LATCH_W = 8.0             # the block and its tab, across y; the bay's aft wall
+                          # stays either side, the cell's landing stop
+LATCH_TRAVEL = 1.5        # the block's room forward, the cell's CLEAR past that
+BLOCK_T = 1.3             # the block, along the skin
+TAB = (2.2, 1.3, 1.2)     # the tab: its underside over the skin, thick, into the wall
+LATCH_ROUND = (1.2, 0.3, 0.6)  # the latch's corners rounded: where the block
+                          # stands up off the plate, under the tab, and outside
+                          # ones (the tab's nose cams it in)
+LATCH_GAP = 0.2           # round the block and the tab in the body
+NAIL = 0.7                # the chamfer on the wall's corner behind the block
 PRESS = 0.05              # the servo's press fit in its pocket
 FLANGE_SLOT = 0.6         # servo flange slot, for the 0.5 mm flange
 # The panel over a servo: its outline in the servo's frame, and the screws,
@@ -645,6 +664,8 @@ def layout(d):
     L["source"] = lay.get("source", "")
     if d.get("layout") and not direct_drive(L):
         _seat_servo(d, L)
+    if d:                                         # a wing, not the as-built reference
+        _lift_cell(d, L)
     return L
 
 
@@ -1022,22 +1043,216 @@ def _pitched_box(center, half, pivot, deg):
     return _obb(P[:3, :3] @ np.asarray(center, float) + P[:3, 3], P[:3, :3].T, half)
 
 
-def clip_solid(d, L, T, grow=0.0):
-    """The battery clip strap as placed, its flanges cut at
-    CLIP_FLANGE_REACH: its mid-section profile along x (inside 18 mm the
-    flanges are that section's full length), ``grow`` all round."""
+def fc_pocket_outline(L, T):
+    """The FC pocket in plan, in the board's own (unpitched) frame: the
+    outline of the board and of the lid below its flat (the arms end in
+    wider tips than the square through their corners, and the lid's stand
+    past its flat), counter-clockwise; the lid's bottom and top; and the
+    lid's own outline."""
     from sim import components as comp
-    bd = _bd()
+    fc = L["fc"]
     pv = _pivots(L)
+    prof = comp.profiles()
+    unpitch = np.linalg.inv(_pitch(pv["fc"], fc["pitchDeg"]))
+    tp = unpitch @ T["fc_plate"]
+    lid_top = prof["lid"]["top_z"] + tp[2, 3]
+    lid_bottom = lid_top - prof["lid"]["thickness"]
+    verts = lambda name, t: comp.transform(
+        comp.read_stl(os.path.join(comp.DIR, f"{name}.stl")), t).reshape(-1, 3)
+    board, plate = verts("fc", unpitch @ T["fc"]), verts("fc_plate", tp)
+    hull = lambda v: v[ConvexHull(v[:, :2]).vertices, :2]
+    return hull(np.vstack([board, plate[plate[:, 2] < lid_bottom]])), lid_bottom, lid_top, hull(plate)
+
+
+def cover_thickness(b, x):
+    """The bay cover's plate at x (mm): COVER_AFT's over the aft end of the
+    bay (layout battery ``b``), COVER_T elsewhere."""
+    x0 = b["xAft"] - BAY_AFT + COVER_AFT[1]
+    return np.where(np.asarray(x, float) < x0, COVER_AFT[0], COVER_T)
+
+
+def _lift_cell(d, L):
+    """Turn the cell nose-down about its forward bottom edge until the bay
+    cover has its full thickness under it (COVER_T, COVER_AFT at the aft
+    end), and CLEAR over that, everywhere along it:
+    as laid out its aft end can all but touch the skin.  The CAD's alone: a
+    degree's turn moves the cell's centre of mass a fraction of a mm."""
+    import airfoil.airfoil_model as am
     b = L["battery"]
-    prof = comp.profiles()["clip"]
-    tc = np.linalg.inv(_pitch(pv["battery"], b["pitchDeg"])) @ T["battery_clip"]
-    yz = [(y + tc[1, 3], z + tc[2, 3]) for y, z in prof["yz"]]
-    cx0, cx1 = (x + tc[0, 3] for x in prof["x"])
-    strap = _prism(bd, bd.Plane.YZ.offset(cx0 - grow), yz, cx1 - cx0 + 2 * grow, grow=grow)
-    reach = CLIP_FLANGE_REACH + grow
-    strap = strap & bd.Pos(0.5 * (cx0 + cx1), tc[1, 3], 0.0) * bd.Box(100.0, 2 * reach, 100.0)
-    return _pitched(bd, strap, pv["battery"], b["pitchDeg"])
+    xm = 0.5 * (b["xFwd"] + b["xAft"])
+    s0 = np.sin(np.radians(b["pitchDeg"]))
+    z_front = b["zFloor"] + s0 * (b["xFwd"] - xm)
+    bw = 0.5 * am.BATTERY_WIDTH * 1e3
+    xy = np.array([(x, y) for x in np.linspace(b["xAft"], b["xFwd"] - 5.0, 13) for y in (-bw, 0.0, bw)])
+    lo, _ = surface_z(d, xy[:, 0], xy[:, 1])
+    t = cover_thickness(b, xy[:, 0])
+    s = min(s0, float(np.min((z_front - (lo + t + CLEAR)) / (b["xFwd"] - xy[:, 0]))))
+    # ...unless that tilts its aft end up through the roof (the cell rests
+    # where the belly is high near its front, and the turn to clear it there
+    # is steep): then lift it level instead, at the layout's own pitch
+    _, up = surface_z(d, xy[:, 0], xy[:, 1])
+    top = lambda zf, s_: zf + s_ * (xy[:, 0] - b["xFwd"]) + am.BATTERY_THICKNESS * 1e3
+    roof = lambda zf, s_: float(np.min(up - top(zf, s_) - CLEAR))
+    lift = max(0.0, float(np.max(lo + t + CLEAR - (z_front + s0 * (xy[:, 0] - b["xFwd"])))))
+    if roof(z_front, s) < 0.0 and roof(z_front + lift, s0) > roof(z_front, s):
+        s, z_front = s0, z_front + lift
+    b["pitchDeg"] = float(np.degrees(np.arcsin(s)))
+    b["zFloor"] = z_front - s * (b["xFwd"] - xm)
+
+
+def _xz_prism(bd, poly, half):
+    """A shapely polygon (or several) in the XZ plane, across y = -half..half."""
+    out = None
+    for p in getattr(poly, "geoms", [poly]):
+        s = _prism(bd, bd.Plane.XZ.offset(-half), np.asarray(p.exterior.coords)[:-1], 2 * half)
+        out = s if out is None else out + s
+    return out
+
+
+def _cell_aft_face(L):
+    """The cell's aft face at y = 0, CAD mm (x, z): its bottom and top."""
+    import airfoil.airfoil_model as am
+    b = L["battery"]
+    P = _pitch(_pivots(L)["battery"], b["pitchDeg"])
+    return [(P @ [b["xAft"], 0.0, z, 1.0])[[0, 2]] for z in (b["zFloor"], b["zFloor"] + am.BATTERY_THICKNESS * 1e3)]
+
+
+def latch_profile(d, L):
+    """The bay cover's latch in its section (x, z, mm; shapely), drawn along
+    the skin's tangent at the block's heel (aft, s; up off the skin, h), the
+    way the cover's aft end slides: {"block": the block, the tab off its top
+    into the wall and the plate's aft thickness carried back under it, its
+    corners rounded (LATCH_ROUND); "cavity": its room in the body, the block
+    swept LATCH_TRAVEL forward and LATCH_GAP round, with the nail's chamfer
+    on the wall's corner behind it; "heel": the block's aft face at the
+    skin}.  The heel goes as far forward as leaves the cell CLEAR from the
+    block at the end of its travel."""
+    from shapely import affinity
+    from shapely.geometry import Polygon, box
+    from shapely.ops import unary_union
+    Pb, Pt = _cell_aft_face(L)
+    lo = lambda x: float(surface_z(d, x, 0.0)[0][0])
+    zb, th, reach = TAB
+    rroot, rtab, rout = LATCH_ROUND
+    g = LATCH_GAP
+    block = box(-BLOCK_T, -2.0, 0.0, zb + th)
+    tab = box(-BLOCK_T, zb, reach + g, zb + th)
+    sharp = unary_union([block, tab])
+    floor = box(-BLOCK_T - 4.0, -2.0, 0.0, COVER_AFT[0])                # the plate under it
+    nail = Polygon([(g, -3.0), (g + NAIL, -3.0), (g + NAIL, 0.0), (g, NAIL)])
+    cell = Polygon([Pb, Pt, Pt + (60.0, 0.0), Pb + (60.0, 0.0)])
+
+    def frame(xh):
+        sl = (lo(xh - 0.5) - lo(xh + 0.5))                             # rise per mm aft
+        t = np.array([-1.0, sl]) / np.hypot(1.0, sl)                   # aft along the skin
+        n = np.array([-t[1], -t[0]])                                    # up off it
+        n = n if n[1] > 0 else -n
+        return t, n, lambda geom: affinity.affine_transform(geom, [t[0], n[0], t[1], n[1], xh, lo(xh)])
+    xh = float(Pb[0]) - BLOCK_T
+    while True:
+        t, n, put = frame(xh)
+        fwd = affinity.translate(put(sharp), *(-t * LATCH_TRAVEL))
+        if not fwd.intersects(cell.buffer(CLEAR)):
+            break
+        xh -= 0.05
+    close = lambda geom, r: geom.buffer(r, 16).buffer(-r, 16)
+    shape = close(unary_union([close(unary_union([block, floor]), rroot), tab]), rtab)
+    shape = shape.buffer(-rout, 16).buffer(rout, 16)
+    swept = unary_union([affinity.translate(shape, -k, 0.0) for k in np.linspace(0.0, LATCH_TRAVEL, 7)])
+    return {"block": put(shape), "cavity": unary_union([put(swept.buffer(g, 16)), put(nail)]),
+            "heel": (xh, lo(xh))}
+
+
+def bay_cover_tools(d, L, T, boxes=None):
+    """The bay cover's pieces, CAD mm: {"region": the opening it fills (the
+    bay's box and the FC pocket's outline, COVER_GAP in), "adds": its front
+    lips and its V, "cell": the cell grown CLEAR (cut from it), "body_cuts":
+    the lips' grooves and the latch's cavity}.  ``boxes``, a list, gets the
+    latch's cavity as an oriented box (it prints bridged across y)."""
+    import airfoil.airfoil_model as am
+    from shapely.geometry import Polygon
+    bd = _bd()
+    b, fc = L["battery"], L["fc"]
+    pv = _pivots(L)
+    deep = _belly_z(d) - 3.0
+    bw = 0.5 * am.BATTERY_WIDTH * 1e3 + CLEAR
+    top_b = b["zFloor"] + am.BATTERY_THICKNESS * 1e3 + CLEAR
+    bay_fwd, bay_aft = b["xFwd"] + BAY_FWD, b["xAft"] - BAY_AFT
+    g = COVER_GAP
+    region = _pitched(bd, bd.Pos(0.5 * (bay_fwd + bay_aft), 0.0, deep) * bd.Box(
+        bay_fwd - bay_aft - 2 * g, 2 * (bw - g), top_b - deep,
+        align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN)), pv["battery"], b["pitchDeg"])
+    outline, lid_bottom, _, _ = fc_pocket_outline(L, T)
+    region = region + _pitched(bd, _prism(bd, bd.Plane.XY.offset(deep), outline, lid_bottom - deep,
+                                          grow=CLEAR - g), pv["fc"], fc["pitchDeg"])
+    cell = _pitched(bd, bd.Pos(0.5 * (b["xFwd"] + b["xAft"]), 0.0, b["zFloor"] - CLEAR) * bd.Box(
+        b["xFwd"] - b["xAft"] + 2 * CLEAR, 2 * bw, am.BATTERY_THICKNESS * 1e3 + 2 * CLEAR,
+        align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN)), pv["battery"], b["pitchDeg"])
+    adds, cuts = [], []
+    # the lips: along each forward-facing edge of the pocket (its wall
+    # CLEAR out from the outline), in the board's frame, pitched with it
+    P = _pitch(pv["fc"], fc["pitchDeg"])
+    wall = np.asarray(Polygon(outline).buffer(CLEAR, 16).exterior.coords)[:-1]
+    wall = wall if Polygon(wall).exterior.is_ccw else wall[::-1]
+    hw, rise, reach, ht = HOOK
+    for p0, p1 in zip(wall, np.roll(wall, -1, axis=0)):
+        e = p1 - p0
+        le = float(np.linalg.norm(e))
+        t = e / le
+        nrm = np.array([t[1], -t[0]])                   # outward, ccw
+        if nrm[0] < 0.3 or le < sum(HOOK_END) + 4.0:
+            continue
+        s0, s1 = (HOOK_END[1], le - HOOK_END[0]) if p1[0] > p0[0] else (HOOK_END[0], le - HOOK_END[1])
+        ss = np.linspace(s0, s1, 7)
+        world = np.array([(P @ [*(p0 + t * s_ - nrm * (g + hw)), 0.0, 1.0])[:3] for s_ in ss])
+        lo, _ = surface_z(d, world[:, 0], world[:, 1])
+        unp = np.linalg.inv(P)
+        zlo = max(float((unp @ [x, y, z, 1.0])[2]) for (x, y, _), z in zip(world, lo))
+        top = zlo + COVER_T + rise
+        mid = p0 + t * 0.5 * (s0 + s1)
+        ang = float(np.degrees(np.arctan2(t[1], t[0])))
+        def box(r0, r1, z0, z1, ext=0.0):
+            c = mid + nrm * 0.5 * (r0 + r1)
+            return bd.Location((float(c[0]), float(c[1]), 0.5 * (z0 + z1)), (0, 0, ang)) * bd.Box(
+                s1 - s0 + 2 * ext, r1 - r0, z1 - z0)
+        lip = box(-g - hw, -g, zlo - 2.0, top) + box(-g - hw, reach, top - ht, top)
+        groove = box(-0.5, reach + GROOVE_CLEAR[1], top - ht - GROOVE_CLEAR[0], top + GROOVE_CLEAR[1], 0.3)
+        adds.append(_pitched(bd, lip, pv["fc"], fc["pitchDeg"]))
+        cuts.append(_pitched(bd, groove, pv["fc"], fc["pitchDeg"]))
+    # the latch, across the middle of the bay's aft wall
+    lp = latch_profile(d, L)
+    adds.append(_xz_prism(bd, lp["block"], 0.5 * LATCH_W))
+    cuts.append(_xz_prism(bd, lp["cavity"], 0.5 * LATCH_W + LATCH_GAP))
+    if boxes is not None:
+        x0, z0, x1, z1 = lp["cavity"].bounds
+        z0 = max(z0, float(lp["heel"][1]) - 1.0)
+        boxes.append(_obb((0.5 * (x0 + x1), 0.0, 0.5 * (z0 + z1)), np.eye(3),
+                          (0.5 * (x1 - x0), 0.5 * LATCH_W + LATCH_GAP, 0.5 * (z1 - z0))))
+    return {"region": region, "adds": adds, "cell": cell, "body_cuts": cuts}
+
+
+def bay_cover(d, L, T, wing):
+    """The printed bay cover: the wing's lowest COVER_T over the opening
+    (COVER_AFT's over its aft end), with its lips and its V, inside the wing
+    (so flush with it, the foot too), clear of the cell."""
+    bd = _bd()
+    t = bay_cover_tools(d, L, T)
+    bb = t["region"].bounding_box()
+    w = wing & bd.Pos(0.5 * (bb.min.X + bb.max.X), 0.5 * (bb.min.Y + bb.max.Y), 0.0) * bd.Box(
+        bb.max.X - bb.min.X + 20.0, bb.max.Y - bb.min.Y + 20.0, 200.0)
+    part = (w & t["region"]) - bd.Pos(0, 0, COVER_T) * w
+    b = L["battery"]
+    x0 = b["xAft"] - BAY_AFT + COVER_AFT[1]
+    ramp = 2.0                                          # 1.1 to 1.8 over this, no step
+    aft = t["region"] & bd.Pos(x0 + ramp - 50.0, 0.0, 0.0) * bd.Box(100.0, 200.0, 200.0)
+    lo = lambda x: float(surface_z(d, x, 0.0)[0][0])
+    from shapely.geometry import Polygon
+    over = Polygon([(x0, lo(x0) + COVER_AFT[0]), (x0 + ramp, lo(x0 + ramp) + COVER_T),
+                    (x0 + ramp, 60.0), (x0, 60.0)])
+    part = part + ((w & aft) - bd.Pos(0, 0, COVER_AFT[0]) * w - _xz_prism(bd, over, 100.0))
+    for a in t["adds"]:
+        part = part + a
+    return (part & w) - t["cell"]
 
 
 def motor_mount(d, L, side):
@@ -1070,49 +1285,9 @@ def motor_mount(d, L, side):
     return mount
 
 
-def clip_spring(d, L, T):
-    """The printed battery clip: the bowed spring (CLIP_END...), its ends in
-    the U strap's slot, along the slot's length, placed and pitched as the
-    strap was."""
-    from sim import components as comp
-    bd = _bd()
-    pv = _pivots(L)
-    b = L["battery"]
-    prof = comp.profiles()["clip"]
-    tc = np.linalg.inv(_pitch(pv["battery"], b["pitchDeg"])) @ T["battery_clip"]
-    yz = np.array(prof["yz"])
-    z0 = float(yz[:, 1].min())                          # the strap's underside
-    cell = z0 + CLIP_THICK + CLEAR                     # the cell's underside (as placed)
-    rise = cell + CLIP_PRELOAD - (z0 + CLIP_THICK)
-    ys = np.linspace(-CLIP_END, CLIP_END, 89)
-    bow = np.where(np.abs(ys) < CLIP_ARCH, rise * np.cos(0.5 * np.pi * ys / CLIP_ARCH) ** 2, 0.0)
-    lower = [(y + tc[1, 3], z0 + h + tc[2, 3]) for y, h in zip(ys, bow)]
-    upper = [(y + tc[1, 3], z0 + CLIP_THICK + h + tc[2, 3]) for y, h in zip(ys[::-1], bow[::-1])]
-    cx0, cx1 = (x + tc[0, 3] for x in prof["x"])
-    strap = _prism(bd, bd.Plane.YZ.offset(cx0), lower + upper, cx1 - cx0)
-    return _pitched(bd, strap, pv["battery"], b["pitchDeg"])
-
-
-def clip_slot_boxes(L, T, bw):
-    """The clip strap's slots each side of the bay (its side and flange, out
-    of the bay's wall), as oriented boxes."""
-    from sim import components as comp
-    pv = _pivots(L)
-    b = L["battery"]
-    prof = comp.profiles()["clip"]
-    tc = np.linalg.inv(_pitch(pv["battery"], b["pitchDeg"])) @ T["battery_clip"]
-    yz = np.array(prof["yz"]) + tc[1:3, 3]
-    cx0, cx1 = (x + tc[0, 3] for x in prof["x"])
-    z0, z1 = yz[:, 1].min() - 0.2, yz[:, 1].max() + 0.2
-    y0, y1 = bw, CLIP_FLANGE_REACH + 0.2
-    return [_pitched_box((0.5 * (cx0 + cx1), sg * 0.5 * (y0 + y1), 0.5 * (z0 + z1)),
-                         (0.5 * (cx1 - cx0) + 0.2, 0.5 * (y1 - y0), 0.5 * (z1 - z0)),
-                         pv["battery"], b["pitchDeg"]) for sg in (1.0, -1.0)]
-
-
 def body_cuts_and_adds(d, L, T, boxes=None):
     """(cuts, adds) for the airframe before it is split, CAD mm.  ``boxes``, a
-    list, gets the wire channels and the clip's slots as oriented boxes."""
+    list, gets the wire channels and the cover latch's cavity as oriented boxes."""
     boxes = [] if boxes is None else boxes
     import airfoil.airfoil_model as am
     from sim import components as comp
@@ -1154,29 +1329,20 @@ def body_cuts_and_adds(d, L, T, boxes=None):
     boxes.append(_pitched_box((0.5 * (x_end + x_in), 0.0, top_b + 0.5 * lead_h),
                               (0.5 * (lead_l + CLEAR), bw, 0.5 * lead_h), pv["battery"], b["pitchDeg"]))
     cuts.append(_pitched(bd, bay, pv["battery"], b["pitchDeg"]))
-    # slots for the clip strap: its own outline, moved with it, the flanges
-    # cut at CLIP_FLANGE_REACH as the clip itself is
-    cuts.append(clip_solid(d, L, T, grow=0.2))
-    boxes += clip_slot_boxes(L, T, bw)
 
     # FC pocket: the board's square at 45 degrees, open to the belly (the board
     # goes in from below) up to the lid it hangs from, the lid's recess over
     # it -- closed under the top skin everywhere
     # (the outlines are the parts' own: the arms end in wider tips than the
     # square through their corners, and the lid's stand past its flat)
-    unpitch = np.linalg.inv(_pitch(pv["fc"], fc["pitchDeg"]))
-    tp = unpitch @ T["fc_plate"]
-    lid_top = prof["lid"]["top_z"] + tp[2, 3]
-    lid_bottom = lid_top - prof["lid"]["thickness"]
-    verts = lambda name, t: comp.transform(
-        comp.read_stl(os.path.join(comp.DIR, f"{name}.stl")), t).reshape(-1, 3)
-    board, plate = verts("fc", unpitch @ T["fc"]), verts("fc_plate", tp)
-    hull = lambda v: v[ConvexHull(v[:, :2]).vertices, :2]
-    pocket = _prism(bd, bd.Plane.XY.offset(deep), hull(np.vstack([board, plate[plate[:, 2] < lid_bottom]])),
-                    lid_bottom - deep + 0.01, grow=CLEAR)
-    pocket = pocket + _prism(bd, bd.Plane.XY.offset(lid_bottom - 0.1), hull(plate),
+    outline, lid_bottom, lid_top, lid = fc_pocket_outline(L, T)
+    pocket = _prism(bd, bd.Plane.XY.offset(deep), outline, lid_bottom - deep + 0.01, grow=CLEAR)
+    pocket = pocket + _prism(bd, bd.Plane.XY.offset(lid_bottom - 0.1), lid,
                              lid_top + CLEAR - lid_bottom + 0.1, grow=0.2)
     cuts.append(_pitched(bd, pocket, pv["fc"], fc["pitchDeg"]))
+    # the bay cover's grooves at the pocket's front, and its latch's cavity
+    # behind the bay
+    cuts += bay_cover_tools(d, L, T, boxes)["body_cuts"]
 
     sp = prof["spigot"]
     for sgn in (1.0, -1.0):                        # 1 = right (y < 0), -1 = left
@@ -1267,8 +1433,8 @@ def lead_channels(bd, d, L, T, sgn, deep, fc_top, lead_top, bw, Ts, boxes=None):
 
 
 def _servo_lead_join(T):
-    """x where the servo's lead leaves the bay's side channel: just aft of the
-    battery clip, so it never meets the clip's flanges."""
+    """x where the servo's lead leaves the bay's side channel: just aft of
+    where the as-built battery clip was (its station, placements)."""
     from sim import components as comp
     clip = comp.transform(comp.read_stl(os.path.join(comp.DIR, "battery_clip.stl")),
                           T["battery_clip"]).reshape(-1, 3)
@@ -1699,9 +1865,9 @@ def build(d, L=None, R=None, cavities=None):
     yj = joint_y(d, L)
     big = 1000.0
     parts["fuselage"] = body & bd.Box(big, 2 * yj, big)
-    parts["battery_clip"] = clip_spring(d, L, T)
+    parts["bay_cover"] = bay_cover(d, L, T, wing)
     parts["motor_mount_right"], parts["motor_mount_left"] = motor_mount(d, L, 1), motor_mount(d, L, -1)
-    # the wire channels and the clip's slots, to whichever pieces they reach
+    # the wire channels and the latch's cavity, to whichever pieces they reach
     for box in chan:
         c_, ax_, h_ = (np.asarray(box[k]) for k in ("center", "axes", "half"))
         ey = float(np.abs(ax_[:, 1]) @ h_)
@@ -1854,7 +2020,7 @@ def hardware_meshes(d, L=None):
     L = layout(d) if L is None else L
     T = placements(d, L)
     out = {}
-    for name in ("battery", "battery_clip", "fc", "fc_plate"):
+    for name in ("battery", "fc", "fc_plate"):
         out[name] = comp.transform(comp.read_stl(os.path.join(comp.DIR, f"{name}.stl")), T[name])
     for name, t in (("motor_mount", T["motor_mount"]), ("servo", T["servo"]),
                     ("servo_horn", T["servo_horn"])):
@@ -1954,9 +2120,9 @@ def export(parts, out_dir, hardware=None, fit=None, L=None, d=None, cavities=Non
     ref = os.path.join(out_dir, "reference")
     if hardware:
         os.makedirs(ref, exist_ok=True)
-        printed = {"battery_clip", "fc_plate", "motor_mount_left", "motor_mount_right"}
+        printed = {"fc_plate", "motor_mount_left", "motor_mount_right"}
         for name, tris in hardware.items():
-            if name in parts:                       # built here (the clip, its flanges cut)
+            if name in parts:                       # built here
                 continue
             sub = "" if name in printed else "reference"
             comp.write_stl(os.path.join(out_dir, sub, f"{name}.stl"), tris)
@@ -1988,6 +2154,21 @@ def export(parts, out_dir, hardware=None, fit=None, L=None, d=None, cavities=Non
             json.dump(cavities, f, indent=1)
 
 
+BAY_TEST_MARGIN = 4.0     # mm of the centre piece kept round the bay cover
+
+
+def bay_test(parts):
+    """A test print of the bay alone: the centre piece cut down to
+    BAY_TEST_MARGIN round the bay cover (the FC pocket, the battery bay, the
+    lips' grooves and the latch), and the cover to fit to it."""
+    bd = _bd()
+    bb = parts["bay_cover"].bounding_box()
+    m = BAY_TEST_MARGIN
+    crop = bd.Pos(0.5 * (bb.min.X + bb.max.X), 0.5 * (bb.min.Y + bb.max.Y), 0.0) * bd.Box(
+        bb.max.X - bb.min.X + 2 * m, bb.max.Y - bb.min.Y + 2 * m, 200.0)
+    return {"bay_test_body": parts["fuselage"] & crop, "bay_cover": parts["bay_cover"]}
+
+
 def main():
     src = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "sim", "as_built.json")
     out = sys.argv[2] if len(sys.argv) > 2 else os.path.join(
@@ -2007,6 +2188,9 @@ def main():
                       else linkage_report(d, L, placements(d, L)))
     fit["leads"] = lead_report(d, L)
     export(parts, out, hardware_meshes(d, L), fit, L, d, cavities)
+    os.makedirs(os.path.join(out, "bay_test"), exist_ok=True)
+    for name, s in bay_test(parts).items():
+        export_closed_stl(_bd(), s, os.path.join(out, "bay_test", f"{name}.stl"))
     for name, s in parts.items():
         print(f"{name:13s} volume {s.volume / 1e3:7.1f} cm3  valid {s.is_valid}")
     print(f"layout: {L['source']}   elevon nose radius {R:.2f} mm")
@@ -2021,7 +2205,7 @@ def main():
               f"radial screws {r['radial_screws_ahead_of_le']:.1f} mm ahead of it")
     print(f"linkage: {fit['linkage']}")
     print(f"motor leads: {fit['leads']}")
-    print(f"wrote {out}/")
+    print(f"wrote {out}/ (bay_test/: the bay alone, to test the cover)")
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ Fly it in the sim:
 
 Regenerate the CAD into `sim/cad_out/pod_abs/` (gitignored):
 
-    uv run --with build123d python -m sim.wing_cad sim/wings/pod_abs.json
+    uv run --with build123d --with shapely python -m sim.wing_cad sim/wings/pod_abs.json
 
 Check it, with sections written to `sections/` there:
 
@@ -39,7 +39,7 @@ All fit the 256 mm bed. Sizes are as the parts stand on the plate.
 | `elevon_left.stl`, `elevon_right.stl` | 50 x 16 x 88 | ABS |
 | `wing_left.stl`, `wing_right.stl` (the panel ahead of the elevon, 62 to 131 mm out, with the motor nacelle) | 67 x 20 x 69 | ABS |
 | `wingtip_left.stl`, `wingtip_right.stl` (beyond the elevon's outboard end, with the winglet and the outboard cone's recess) | 71 x 13 x 25 | ABS |
-| `servo_cover_*`, `fc_plate`, `battery_clip`, `motor_mount_*`, `joint_key_*`, `tip_key_*` | | ABS |
+| `servo_cover_*`, `fc_plate`, `bay_cover`, `motor_mount_*`, `joint_key_*`, `tip_key_*` | | ABS |
 
 The motor mounts are built by `wing_cad.motor_mount`, not moved from the as-built mesh, their
 pilots for the three radial screws (1.4 mm, from 1 mm off the axis out) drilled along the
@@ -86,7 +86,7 @@ writes `sim/cad_out/pod_abs/pod_abs.3mf`. The airframe is on two new presets, in
 
 | Plate | Parts | Time | Orientation |
 |---|---|---|---|
-| 1 (by layer) | everything: centre piece, elevons, wing panels, tips, servo covers, FC plate, battery clip, motor mounts, joint and tip keys, prime tower | 7 h 09 | centre piece span vertical on a joint face; elevons on their inboard end face (servo side), hinge vertical, outboard pivot cone up; wing panels span vertical on the joint face; tips on the face against the elevon's outboard end, square to the hinge, the cone's recess opening on the bed; the servo covers, FC plate and motor mounts on their biggest flat face, gyroid 25%, 3 walls; the battery clip on an end, its bow standing up (no support); the keys on a long side at the process's own settings, so they are mostly wall. Some parts are turned 90 deg on the plate to fit it |
+| 1 (by layer) | everything: centre piece, elevons, wing panels, tips, servo covers, FC plate, bay cover, motor mounts, joint and tip keys, prime tower | 7 h 09 | centre piece span vertical on a joint face; elevons on their inboard end face (servo side), hinge vertical, outboard pivot cone up; wing panels span vertical on the joint face; tips on the face against the elevon's outboard end, square to the hinge, the cone's recess opening on the bed; the servo covers, FC plate and motor mounts on their biggest flat face, gyroid 25%, 3 walls; the bay cover span vertical as the centre piece is; the keys on a long side at the process's own settings, so they are mostly wall. Some parts are turned 90 deg on the plate to fit it |
 
 One plate, the ABS on extruder 4 and the support interface in PETG on extruder 3, as the
 toolheads are loaded (`orca_project.AIRFRAME`, `SUPPORT_INTERFACE`): PETG hardly bonds to ABS, so the trees part cleanly from
@@ -120,16 +120,19 @@ of them. They print as overhangs instead:
 - the wire channels: the motor and servo lead slots in the belly (1.8 mm wide, their roofs
   bridged), and the battery lead's channels along the bay's sides and its pocket over the
   cell's end,
-- the battery clip's slots each side of the bay.
+- the bay cover's latch slot behind the bay.
 
-The slot is the as-built U strap's, its flanges cut at 17 mm off the centreline
-(`wing_cad.CLIP_FLANGE_REACH`; as built they reach 24). The U itself could not go in: its slot
-is closed every way but the bay, which is narrower than it. The printed clip is a bowed spring
-instead (`wing_cad.clip_spring`): 1.5 mm thick, its ends flat in the slot's bottom out to 11 mm
-off the centreline, arching up between the bay's walls 1 mm into the cell in its free shape.
-Bow it further to shorten it, put it up through the bay's opening under the cell, and let its
-ends spring out into the slot. Its shape is to be revisited (it could close more of the
-opening). The support left inside the centre piece is in the bays open to the belly: the battery
+The battery clip is gone: the bay cover (`wing_cad.bay_cover`) closes the FC pocket and the
+battery bay in one plate flush with the belly, and holds the cell in. Its front edges turn up
+inside the FC pocket into lips that reach forward into grooves in the pocket's walls; aft, a
+block stands up behind the cell with a tab off its top, along the cover's own slope, 1.2 mm
+into a slot in the wall. The plate is the spring. To fit it, hook the front lips in and press
+the aft end home: the tab's rounded nose rides the wall and snaps into its slot. To take it
+off, push a fingernail into the chamfer behind the block: the block slides forward, the plate
+bows, the tab comes out, and the aft end drops. The cell's aft end is lifted about 2 mm (CAD
+only, `wing_cad._lift_cell`) so the plate keeps its full thickness under it.
+`sim/cad_out/pod_abs/bay_test/` has the bay alone, the centre piece cut down round it, and the
+cover, to test the fit. The support left inside the centre piece is in the bays open to the belly: the battery
 bay, the FC pocket and the servo pockets.
 
 For the ABS:
@@ -249,8 +252,8 @@ Known from the CAD:
 - Every STL is closed. The winglet's 15 mm, 20% thick end tessellated with a gap at
   build123d's default, so `wing_cad` re-exports a part that comes out open at 1e-4 mm.
 - The only part overlaps are the FC on its plate's standoffs, as in the as-built assembly.
-- Thin walls: 5 mm2 under the battery clip's pocket 49 to 60 mm aft, 10 mm off the centreline
-  (the clip covers it); 3.2 mm2 by the servo pocket 48 to 56 mm out; under 2 mm2 elsewhere.
+- Thin walls: 3.2 mm2 by the servo pocket 48 to 56 mm out; under 2 mm2 elsewhere (checked
+  with the battery clip, before the bay cover replaced it).
 - Skin is 0.7 mm over the servos and 3.8 mm over the FC.
 
 Not settled by the sim:

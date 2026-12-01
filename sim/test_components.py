@@ -111,10 +111,10 @@ def test_generated_cad_builds_with_the_hardware_in_it(tmp_path):
     R = wing_cad.knuckle_radius(d)
     assert R == pytest.approx(wing_cad.KNUCKLE_R, abs=0.6)       # as built: 5.25 mm
     parts = wing_cad.build(d, L, R)
-    assert set(parts) == {"fuselage", "wing_left", "wing_right", "elevon_left", "elevon_right"}
+    assert {"fuselage", "wing_left", "wing_right", "elevon_left", "elevon_right", "bay_cover"} <= set(parts)
     assert all(s.is_valid for s in parts.values())
     hw = wing_cad.hardware_meshes(d, L)
-    assert {"battery", "fc", "fc_plate", "battery_clip", "servo_left", "servo_right",
+    assert {"battery", "fc", "fc_plate", "servo_left", "servo_right",
             "motor_mount_left", "motor_mount_right"} <= set(hw)
     fit = wing_cad.fit_report(d, L)
     assert fit["battery"]["roof"] > 0.0 and fit["servo"]["roof"] > 0.0

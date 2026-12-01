@@ -31,7 +31,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 STRUCTURE = ("fuselage", "wing_left", "wing_right", "wingtip_left", "wingtip_right",
              "elevon_left", "elevon_right")
-PRINTED = ("fc_plate", "battery_clip", "motor_mount_left", "motor_mount_right",
+PRINTED = ("fc_plate", "bay_cover", "motor_mount_left", "motor_mount_right",
            "servo_cover_left", "servo_cover_right", "joint_key_left", "joint_key_right",
            "tip_key_left", "tip_key_right")
 PARTS = {

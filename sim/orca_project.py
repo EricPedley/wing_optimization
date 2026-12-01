@@ -160,7 +160,9 @@ PARTS = {
     "wingtip_right": (3, INBOARD_DOWN, LATERAL, True),
     "wingtip_left": (3, INBOARD_DOWN, LATERAL, True),
     "servo_cover_right": (4, None, HARDWARE, False), "servo_cover_left": (4, None, HARDWARE, False),
-    "fc_plate": (4, None, HARDWARE, False), "battery_clip": (4, END_DOWN, HARDWARE, False),
+    "fc_plate": (4, None, HARDWARE, False),
+    # span-up as the centre piece is: the latch's block and tab lie in the layers
+    "bay_cover": (4, LEFT_UP, HARDWARE, False),
     "motor_mount_right": (4, None, HARDWARE, False), "motor_mount_left": (4, None, HARDWARE, False),
     # the keys only line the parts up: the process's own settings
     "joint_key_right": (4, SIDEWAYS, {}, False), "joint_key_left": (4, SIDEWAYS, {}, False),

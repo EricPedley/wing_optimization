@@ -40,7 +40,7 @@ def test_cad_builds_valid_solids():
     from sim import wing_cad
     with open(AS_BUILT) as f:
         parts = wing_cad.build(json.load(f))
-    assert set(parts) == {"fuselage", "wing_left", "wing_right", "elevon_left", "elevon_right"}
+    assert {"fuselage", "wing_left", "wing_right", "elevon_left", "elevon_right", "bay_cover"} <= set(parts)
     for name, s in parts.items():
         assert s.is_valid, name
     # the elevons are mirror images; the as-built CAD's is 25.8 cm^3 (the
