@@ -622,7 +622,12 @@ SECTION_AREA_CENTROID = ((0.2969 * 2.0 / 5.0 - 0.1260 / 3.0 - 0.3516 / 4.0
 # source of error in the control-authority numbers, so it is deliberately
 # pessimistic: an elevon sized against it will be adequate, one sized against
 # inviscid theory may not be.
-FLAP_EFFECTIVENESS_FACTOR = 0.65
+#
+# Calibrated to flight: the pod_abs blackbox logs (2026-11-26..28, forward
+# flight at 8-13 m/s and hover) put the real elevons' authority at about half
+# the sim's at 0.65 (the fitted pitch model and the reproduced 2 Hz pitch mode),
+# so 0.65 x 0.5.  The fit only sees small deflections about trim.
+FLAP_EFFECTIVENESS_FACTOR = 0.325
 
 # Past some deflection the flow separates over the deflected surface and
 # further deflection buys much less than theory says.  A plain flap in free

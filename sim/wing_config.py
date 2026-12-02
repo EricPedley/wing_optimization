@@ -96,7 +96,7 @@ class Params:
         self.cl_max_re_gain = a.get("clMaxReGain", 0.12)
         self.cl_max_re_ref = a.get("clMaxReRef", 40000.0)
         self.cl_max_ceiling = a.get("clMaxCeiling", 1.35)
-        self.flap_effectiveness = a.get("flapEffectiveness", 0.65)
+        self.flap_effectiveness = a.get("flapEffectiveness", 0.325)   # airfoil_model.FLAP_EFFECTIVENESS_FACTOR
         self.flap_stall_deg = a.get("flapStallDeg", 15.0)
         self.flap_sat_deg = a.get("flapSaturationDeg", 30.0)
         # share of the flap's lift kept through the section stall, and the
