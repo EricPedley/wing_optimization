@@ -24,6 +24,10 @@ edge -- the frame the Onshape model uses):
                  the panels over the servos
   joint_key_left/right.stl
                  the keys that line each wing panel up with the centre piece
+  nose.stl, body.stl, nose_pin_left/right.stl
+                 (a config's "printSplit": "nose") in place of the centre
+                 piece and the panels: the nose ahead of the nacelles' front,
+                 the rest in one piece, and the dowels that line them up
   wingtip_left/right.stl, tip_key_left/right.stl
                  (direct drive) each panel's tip beyond the elevon, and the
                  keys that line it up with the panel
@@ -57,7 +61,12 @@ Features, after the Onshape "Flying Wing" part studio:
                    is cut again on the face the elevon's outboard end turns
                    against, square to the hinge: the tip, with the outboard
                    cone's recess, prints on that face and slides on along the
-                   hinge axis, with its own key
+                   hinge axis, with its own key.  With "printSplit": "nose"
+                   the centre and the panels are one piece, cut across the
+                   chord from the nose at the nacelles' front: it prints
+                   standing on that face and the nacelles' fronts, lined up
+                   with the nose by a dowel through each of the FC pocket's
+                   side walls (nose_pins); the tips as above
   hinge            the elevon split off along the physics' hinge line: its
                    nose an arc about the hinge axis covering the whole depth
                    (5.25 mm as built), in a socket 0.43 mm clear; it turns on
@@ -94,7 +103,9 @@ Features, after the Onshape "Flying Wing" part studio:
                    faired into the wing over 30 mm; the keyed socket for the
                    mount's spigot, pockets for the motor screws' heads behind
                    the flange, and the three radial screw holes into the
-                   spigot, counterbored so their heads sit flush
+                   spigot, counterbored so their heads sit flush; the
+                   spigot's arms reach out under them to leave RADIAL_GRIP
+                   of nacelle for the short screws to pass
   servo pockets    from the belly, turned with the stroke square to the
                    hinge: a press fit for the body, gearbox end and flange,
                    and room beyond the output face for the horn on its slider
@@ -151,12 +162,51 @@ SPIGOT_CLEAR = 0.15       # round the motor mount's keyed spigot
 SOCKET_DEPTH_CLEAR = 0.3  # the socket's depth past the spigot's end
 SEAT_FWD = 6.0            # the flange's seat: cut this far ahead of it, clear of the bell
 SCREW_HEAD = (1.45, 1.2)  # motor screw head pockets behind the flange: radius, depth
+# A config's own motor (its "components": "motorMount", from the FPV cruiser):
+# its screw pattern in place of the as-built motor's, the heads' pockets for
+# its screws, and BOOM_D from its "constants" (main sets these).
+MOTOR_MOUNT = None
+M2_HEAD = (2.0, 2.1)      # pockets for M2 heads (3.8 mm, 2 mm tall): radius, depth
+# The keyed spigot for such a motor, in place of the as-built's three lobes:
+# four, matching the motor's 4 screws (between them) and four radial screws
+# (one into each lobe), so the mount goes in any of four ways round.
+SPIGOT_4 = (1.95, 3.35)   # its radius between the lobes and at them (the as-built's)
+RADIAL_4 = (0.0, 90.0, 180.0, 270.0)  # deg about the boom from outboard toward up
+# The FPV payload, for a layout with a "vtx" (payload()), mm.  The camera, the
+# VTX, the cell and the board share one cavity open to the belly, no walls
+# between them: everything is wired up before it goes in.
+# The camera (Onshape "Protos": Camera, 14 across, 15.5 long, 12 tall) sits in
+# the nose where the layout puts it (airfoil_model.CAMERA_*), goes in from the
+# belly and turns, level to straight down, on two M2 screws driven in through
+# deep counterbores in the nose's sides.
+CAMERA_VIEW = 12.0        # its line of sight kept clear ahead of the lens face
+CAMERA_VIEW_FLARE = 35.0  # deg, the window's sides opening out from the lens face
+M2_CLEAR_R = 1.1          # M2 clearance hole, radius
+CAMERA_SCREW_WALL = 1.2   # the wall the screw's head bears on, beside the camera
+CAMERA_CBORE_R = 2.2      # the counterbore down to it, radius (M2 head 3.8 mm)
+VTX_CLEAR = 0.3           # round the VTX in its pocket
+VTX_COVER_GAP = 0.15      # round the (placeholder) cover in the pocket's mouth
+GPS = (15.0, 15.0, 4.0)
+GPS_WALL = 1.5            # between the GPS's recess (and its lead) and any other channel
+LOLLIPOP = (13.0, 3.62)   # the lollipop's head in its sleeve: diameter, thick; it stands
+                          # in an alcove off the cavity's left side, its axis across the span
+BELLY_CLEAR = 0.3         # round the GPS and the lollipop
+DIPOLE_HALF = 30.0        # the T's arms, out from its centre
+DIPOLE_AFT = 3.0          # its line ahead of the VTX pocket's aft end
+DIPOLE_SLOT = (1.2, 1.6)  # the groove the arms press into: width, depth (tune on prints)
+LEAD_SLOT = (1.8, 2.0)    # the GPS's lead: width, depth
 RADIAL_HOLE = (0.9, 2.9, (60.0, 180.0, 300.0))  # radius, behind the flange, and
                           # angles about the boom from outboard toward up (right motor;
                           # the left mirrors it): inboard and 60 deg either side of
                           # outboard, on the spigot's three arms, as the as-built
                           # mount's pilots were (0, 120, 240 put them down its Vs)
 RADIAL_CBORE = (1.3, 1.0) # counterbore for the radial screws' heads: radius, depth
+RADIAL_GRIP = 1.5         # the most nacelle a radial screw passes, counterbore floor
+                          # to socket: they are tinywhoop motor screws, so short that
+                          # past this too little thread is left in the spigot
+SPIGOT_ARM = 1.5          # the spigot's arms out to RADIAL_GRIP's reach, under the
+                          # radial screws: their half width (square ended, so the
+                          # screw meets it across its whole width at once)
 # The printed motor mount, built here rather than moved from the as-built
 # mesh, its pilots for the radial screws drilled along the nacelle's own
 # screw axes (RADIAL_HOLE), so the two cannot disagree: the nacelle's holes
@@ -199,9 +249,19 @@ SLOT_STEP = 2.0           # how often the slot's roof is sampled along it
 LEAD_CHANNEL_W = 4.0      # battery lead channel along the bay's side
 SERVO_LEAD_JOIN = 41.7    # where the servo's lead leaves it, aft of the cell's forward
                           # end (where it left aft of the battery clip, now gone)
-# The as-built bay is 71 mm for the 65 mm cell: room for its connector
-BAY_FWD = 4.58            # past the cell's forward end
+# The bay is 67.5 mm for the 65 mm cell (71 as first built had ~4 mm of
+# play fore and aft): room for its connector
+BAY_FWD = 1.08            # past the cell's forward end
 BAY_AFT = 1.41            # past its aft end
+BAY_W = 15.6              # across, round the cell, 15.5 mm as measured (its nominal
+                          # 17, airfoil_model.BATTERY_WIDTH, is the bag's); prints
+                          # ~0.1 mm narrower in ABS (16.5 printed 16.4)
+# A ridge along each of the bay's side walls, fore and aft, aft of the FC
+# pocket, so the cell press-fits on its own: a cos^2 bump across the wall,
+# its crest level with the cell's underside, so it bears on the cell's
+# bottom corners; the cover is cut clear of it.
+CELL_RIDGE = (0.55, 2.4)  # proud of the wall (14.5 mm between the crests: 14.9
+                          # did not quite hold the 15.5 mm cell), tall
 # The bay cover (bay_cover), in place of the clip: one plate over the FC
 # pocket and the battery bay, flush with the lower surface, which holds the
 # cell in.  At the front a lip along each of the pocket's forward edges turns
@@ -216,6 +276,7 @@ COVER_T = 1.1             # the plate, up from the lower surface, its full
                           # thickness everywhere (the cell is lifted clear of it)
 COVER_AFT = (1.8, 10.0)   # ...and this thick over its aft end, this far forward of
                           # the bay's aft end: the root the latch's block stands on
+COVER_RAMP = 2.0          # ...ramped up to over this, forward of that, not stepped
 COVER_GAP = 0.15          # round its outline in the opening
 HOOK = (0.9, 3.5, 1.5, 0.9)   # the front lip: the upright's thickness, the tip's top
                           # over the plate, its reach into the wall, its thickness
@@ -588,8 +649,6 @@ def _reaches(box, inner, tol=0.05):
                tuple(box.max)[i] >= tuple(inner.max)[i] - tol for i in range(3))
 
 
-
-
 def _spaced(us, gap=WINGLET_MIN_GAP):
     """The winglet's stations at least ``gap`` apart, the last kept."""
     out = []
@@ -651,6 +710,25 @@ def knuckle_radius(d):
     return float(max(np.max(up - pts[:, 2]), np.max(pts[:, 2] - lo))) + 0.25
 
 
+def elevon_end_exit(d):
+    """Where the right elevon's inboard end (the plane square to the hinge
+    through its inboard end, elevon_tools) leaves the wing, followed aft in
+    plan: ("trailing edge" or "centreline", (x, y) mm).  Through the
+    centreline, the elevons each take a wedge of the centre piece's trailing
+    edge and overlap there (airfoil_model.elevon_end_slack)."""
+    from sim import wing_mesh
+    p, a, aft, s0, _ = hinge_frame(d, 1)
+    e0 = p + a * s0
+    for t in np.linspace(0.0, 300.0, 1201):
+        q = e0 + aft * t
+        if q[1] >= 0.0:
+            return "centreline", (round(float(q[0]), 1), 0.0)
+        chord, *_, le, _ = wing_mesh.section_geom(d, abs(q[1]) / 1e3)
+        if -q[0] / 1e3 > le + chord:
+            return "trailing edge", (round(float(q[0]), 1), round(float(q[1]), 1))
+    return "trailing edge", None
+
+
 def elevon_tools(d, side, R=None, s_in=None):
     """(elevon region, socket region) for the right (side=+1 -> y<0 in CAD)
     or left elevon: aft of the hinge plane or within the knuckle, between the
@@ -673,7 +751,17 @@ def elevon_tools(d, side, R=None, s_in=None):
         slab = bd.Location(bd.Plane(origin=tuple(p + a * s0), z_dir=tuple(a))) * slab
         return (cyl + half) & slab
 
-    return region(R, 0.0), region(R + HINGE_GAP, SPAN_GAP)
+    # behind an aft-swept hinge the end plane runs inboard as it goes aft:
+    # the elevon stops where it leaves through the trailing edge
+    # (elevon_end_exit), not wherever else further in the plane meets the
+    # wing (a pod's tail).  Clear of the knuckle round its inboard end.
+    exit_, at = elevon_end_exit(d)
+    y_clip = d["elevonInboardY"] * 1e3
+    if exit_ == "trailing edge" and at is not None:
+        y_clip = min(y_clip, abs(at[1]))
+    y_clip -= R + HINGE_GAP + 1.0
+    keep = bd.Pos(0, -np.sign(side) * (y_clip + 500.0), 0) * bd.Box(1000.0, 1000.0, 1000.0)
+    return region(R, 0.0) & keep, region(R + HINGE_GAP, SPAN_GAP) & keep
 
 
 def _cone(bd, base, axis, r0, r1, h):
@@ -1198,7 +1286,19 @@ def with_nacelles(d, L, wing, r=None):
                 and abs(abs(0.5 * (b.min.Y + b.max.Y)) - abs(m["y"])) < reach)
 
     edges = [e for e in body.edges() if junction(e)]
-    return body.fillet(r, edges)
+    # a boom sloping off the leading edge (motor_dz) meets the skin at a
+    # sharper angle on one side, where the full radius may not fit: the
+    # largest of a few steps down that does
+    for rr in (r, 0.75 * r, 0.5 * r, 0.3 * r):
+        try:
+            out = body.fillet(rr, edges)
+        except ValueError:
+            continue
+        if rr < r:
+            print(f"nacelle fillet {rr:.1f} mm (the {r:.1f} mm one did not fit)")
+        return out
+    print("nacelle fillet: none fit, left sharp")
+    return body
 
 
 def nacelle_radius(x, x_front, x_le):
@@ -1218,17 +1318,28 @@ def nacelle_max_radius():
 def _nacelle(bd, d, x_front, x_le, y, z):
     """A motor nacelle: from its front (the mount flange's seat), the mount's
     diameter, narrowing smoothly (nacelle_radius) past the leading edge into
-    the wing to nothing FAIRING behind it, its axis bending to the wing's mid
-    depth behind the leading edge -- instead of a cylinder stopping dead in
-    the wing's surface."""
-    xs = np.linspace(x_front, x_le - FAIRING, 10)
+    the wing to nothing FAIRING behind it -- instead of a cylinder stopping
+    dead in the wing's surface.  Its axis stays on the motor's through the
+    mount's socket and radial screws, then tapers toward the section's
+    vertical centre (the leading edge point ahead of the wing, the mid depth
+    behind it), so a motor carried above or below the leading edge
+    (airfoil_model's motor_dz) is met by a boom sloping into the section's
+    middle, not one running straight back into a surface."""
+    sp = spigot()
+    x_hold = x_front - (sp["depth"] + SOCKET_DEPTH_CLEAR + 1.0)
+    x_end = x_le - FAIRING
+    lo, up = surface_z(d, [x_le - 0.05], [y])
+    z_le_mid = 0.5 * (lo[0] + up[0])
+    xs = np.unique(np.r_[np.linspace(x_front, x_end, 14), min(x_hold, x_front)])[::-1]
     wires = []
     for x in xs:
-        zc = z
         if x < x_le:
             lo, up = surface_z(d, [x], [y])
-            tf = (x_le - x) / FAIRING
-            zc = z + (0.5 * (lo[0] + up[0]) - z) * tf ** 2
+            z_mid = 0.5 * (lo[0] + up[0])
+        else:
+            z_mid = z_le_mid
+        t = np.clip((x_hold - x) / max(x_hold - x_end, 1e-9), 0.0, 1.0)
+        zc = z + (z_mid - z) * t * t * (3.0 - 2.0 * t)     # smoothstep: no kink at either end
         rr = max(float(nacelle_radius(x, x_front, x_le)), 0.4)
         wires.append(bd.Wire(bd.Edge.make_circle(rr, bd.Plane(origin=(x, y, zc), z_dir=(-1, 0, 0)))))
     return bd.Solid.make_loft(wires)
@@ -1410,7 +1521,7 @@ def bay_cover_tools(d, L, T, boxes=None):
     b, fc = L["battery"], L["fc"]
     pv = _pivots(L)
     deep = _belly_z(d) - 3.0
-    bw = 0.5 * am.BATTERY_WIDTH * 1e3 + CLEAR
+    bw = 0.5 * BAY_W
     top_b = b["zFloor"] + am.BATTERY_THICKNESS * 1e3 + CLEAR
     bay_fwd, bay_aft = b["xFwd"] + BAY_FWD, b["xAft"] - BAY_AFT
     g = COVER_GAP
@@ -1466,6 +1577,29 @@ def bay_cover_tools(d, L, T, boxes=None):
     return {"region": region, "adds": adds, "cell": cell, "body_cuts": cuts}
 
 
+def cell_ridges(L, T, bw, grow=0.0):
+    """The bay's side ridges (CELL_RIDGE), in the cell's own (unpitched)
+    frame: material left in the bay's cut, its walls at |y| = bw, from where
+    the FC pocket's walls give way to the bay's own to its aft end; ``grow``
+    proud of that (the cover's room round them)."""
+    bd = _bd()
+    b, fc = L["battery"], L["fc"]
+    pv = _pivots(L)
+    h, t = CELL_RIDGE
+    P = np.linalg.inv(_pitch(pv["battery"], b["pitchDeg"])) @ _pitch(pv["fc"], fc["pitchDeg"])
+    x0 = min((P @ [x, y, 0.0, 1.0])[0] for x, y in fc_pocket_outline(L, T)[0]) - CLEAR
+    x1 = b["xAft"] - BAY_AFT - 0.5
+    t += 2 * grow
+    z0 = b["zFloor"] - 0.5 * t                          # its crest at the cell's underside
+    zs = np.linspace(z0, z0 + t, 33)
+    out = []
+    for sg in (1.0, -1.0):
+        yz = [(sg * (bw - (h + grow) * np.sin(np.pi * (z - z0) / t) ** 2), z) for z in zs]
+        yz += [(sg * (bw + 0.5), zs[-1]), (sg * (bw + 0.5), zs[0])]
+        out.append(_prism(bd, bd.Plane.YZ.offset(x1), yz, x0 - x1))
+    return out
+
+
 def bay_cover(d, L, T, wing):
     """The printed bay cover: the wing's lowest COVER_T over the opening
     (COVER_AFT's over its aft end), with its lips and its V, inside the wing
@@ -1478,26 +1612,68 @@ def bay_cover(d, L, T, wing):
     part = (w & t["region"]) - bd.Pos(0, 0, COVER_T) * w
     b = L["battery"]
     x0 = b["xAft"] - BAY_AFT + COVER_AFT[1]
-    ramp = 2.0                                          # 1.1 to 1.8 over this, no step
+    ramp = COVER_RAMP
     aft = t["region"] & bd.Pos(x0 + ramp - 50.0, 0.0, 0.0) * bd.Box(100.0, 200.0, 200.0)
     lo = lambda x: float(surface_z(d, x, 0.0)[0][0])
     from shapely.geometry import Polygon
-    over = Polygon([(x0, lo(x0) + COVER_AFT[0]), (x0 + ramp, lo(x0 + ramp) + COVER_T),
+    # its forward end 0.2 mm into the plate's top, which the loft puts a
+    # tenth under surface_z's
+    over = Polygon([(x0, lo(x0) + COVER_AFT[0]), (x0 + ramp, lo(x0 + ramp) + COVER_T - 0.2),
                     (x0 + ramp, 60.0), (x0, 60.0)])
     part = part + ((w & aft) - bd.Pos(0, 0, COVER_AFT[0]) * w - _xz_prism(bd, over, 100.0))
     for a in t["adds"]:
         part = part + a
-    return (part & w) - t["cell"]
+    part = (part & w) - t["cell"]
+    pv = _pivots(L)
+    for r in cell_ridges(L, T, 0.5 * BAY_W, grow=COVER_GAP):    # clear of the bay's ridges
+        part = part - _pitched(bd, r, pv["battery"], L["battery"]["pitchDeg"])
+    return part
 
 
 def spigot():
     """The motor mount's profile (sim.components' "spigot": the keyed spigot,
-    the flange, the motor's screws in it, mm), its flange MOUNT_FLANGE_TRIM
-    thinner than as built."""
+    the flange, the motor's screws in it, mm), with MOTOR_MOUNT's screw
+    pattern in place of the as-built motor's if a config set one, and
+    ``head``, the pockets behind the flange for the screws' heads."""
     from sim import components as comp
-    sp = dict(comp.profiles()["spigot"])
+    sp = dict(comp.profiles()["spigot"], head=SCREW_HEAD, radial=RADIAL_HOLE[2])
     sp["flange"] -= MOUNT_FLANGE_TRIM
+    if MOTOR_MOUNT is not None:
+        r = 0.5e3 * MOTOR_MOUNT["circle"]
+        a0 = MOTOR_MOUNT["angleDeg"]
+        n = MOTOR_MOUNT["holes"]
+        sp["screws"] = [(r * np.cos(np.radians(a0 + 360.0 * i / n)),
+                         r * np.sin(np.radians(a0 + 360.0 * i / n))) for i in range(n)]
+        sp["screw_r"] = 0.5e3 * MOTOR_MOUNT["screwDiameter"]
+        sp["head"] = M2_HEAD
+        # four lobes on the screws' bisectors, between the motor's screws
+        r0, r1 = SPIGOT_4
+        q = np.radians(np.arange(0.0, 360.0, 5.0))
+        r = r0 + (r1 - r0) * np.abs(np.cos(2.0 * (q - np.radians(a0 + 45.0)))) ** 3
+        sp["yz"] = [(sp["shaft"][0] + ri * np.cos(qi), sp["shaft"][1] + ri * np.sin(qi))
+                    for ri, qi in zip(r, q)]
+        sp["radial"] = tuple(a0 + 45.0 + 90.0 * i for i in range(4))
+    sp["yz"] = _armed(sp["yz"], sp["shaft"], sp["radial"])
     return sp
+
+
+def _armed(yz, shaft, radial):
+    """The spigot's profile with an arm out along each radial screw's axis,
+    as far as leaves RADIAL_GRIP of nacelle between the counterbore's floor
+    and the socket (taking the nacelle's radius at its front, a little more
+    than at the screws, so the grip comes out a little less)."""
+    from shapely.geometry import LineString, Polygon
+    reach = nacelle_max_radius() - RADIAL_CBORE[1] - RADIAL_GRIP - SPIGOT_CLEAR
+    sh = np.asarray(shaft, float)
+    prof = Polygon(yz)
+    for ang in radial:
+        # the right motor's profile, as the socket's: inboard is +y
+        u = np.array([-np.cos(np.radians(ang)), np.sin(np.radians(ang))])
+        prof = prof.union(LineString([tuple(sh), tuple(sh + u * reach)])
+                          .buffer(SPIGOT_ARM, cap_style="flat"))
+    # without the doubled and in-line points the union leaves where an arm
+    # runs into the profile's own flat (they make degenerate edges)
+    return [tuple(p) for p in np.array(prof.simplify(1e-3).exterior.coords)[:-1]]
 
 
 def base_outline(screws, r, n=24):
@@ -1552,8 +1728,12 @@ def motor_mount(d, L, side):
         c = (y + sgn * dy, z + dz)
         mount = mount - _between(bd, (boom_front - 0.01, *c), (rim + 0.01, *c),
                                  sp["screw_r"] + MOTOR_SCREW_GROW)
+        # the head behind the flange, where it would meet the spigot
+        mount = mount - _between(bd, (boom_front + 0.01, *c), (boom_front - sp["depth"] - 0.01, *c),
+                                 sp["head"][0])
     r_p, r_in = MOUNT_PILOT
-    _, back, angles = RADIAL_HOLE
+    _, back, _ = RADIAL_HOLE
+    angles = sp["radial"]
     reach = max(np.hypot(yy - sh[0], zz - sh[1]) for yy, zz in sp["yz"]) + 1.0
     for ang in angles:
         u = np.array([0.0, -sgn * np.cos(np.radians(ang)), np.sin(np.radians(ang))])
@@ -1577,12 +1757,14 @@ def body_cuts_and_adds(d, L, T, boxes=None):
     deep = zb - 3.0                                # below the belly, room for a pitch
 
     # battery bay, open to the belly
-    bw = 0.5 * am.BATTERY_WIDTH * 1e3 + CLEAR
+    bw = 0.5 * BAY_W
     top_b = b["zFloor"] + am.BATTERY_THICKNESS * 1e3 + CLEAR
     bay_fwd, bay_aft = b["xFwd"] + BAY_FWD, b["xAft"] - BAY_AFT
     bay = bd.Pos(0.5 * (bay_fwd + bay_aft), 0.0, deep) * bd.Box(
         bay_fwd - bay_aft, 2 * bw, top_b - deep,
         align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN))
+    for r in cell_ridges(L, T, bw):                 # left standing in the cut
+        bay = bay - r
     # the lead leaves the end nearer the board, up into a pocket over the
     # cell, and along the bay's side to the board's pocket (as built: aft);
     # a channel down each side, so the board can face either way
@@ -1644,9 +1826,9 @@ def body_cuts_and_adds(d, L, T, boxes=None):
                              nacelle_max_radius() + CLEAR))
         for dy, dz in sp["screws"]:
             c = (boom_front + 0.01, y + sgn * dy, m["z"] + dz)
-            cuts.append(_between(bd, c, (c[0] - SCREW_HEAD[1], c[1], c[2]), SCREW_HEAD[0]))
-        r_h, back, angles = RADIAL_HOLE
-        for ang in angles:
+            cuts.append(_between(bd, c, (c[0] - sp["head"][1], c[1], c[2]), sp["head"][0]))
+        r_h, back, _ = RADIAL_HOLE
+        for ang in sp["radial"]:
             # inboard is +y on the right, -y on the left
             u = np.array([0.0, -sgn * np.cos(np.radians(ang)), np.sin(np.radians(ang))])
             c = np.array([boom_front - back, y, m["z"]])
@@ -1690,17 +1872,17 @@ def body_cuts_and_adds(d, L, T, boxes=None):
 
 def lead_channels(bd, d, L, T, sgn, deep, fc_top, lead_top, bw, Ts, boxes=None):
     """One side's lead channels (sgn = 1: y < 0).  The motor's leaves the FC
-    pocket forward of the battery clip and runs behind the leading edge,
-    turning out through it just inboard of the nacelle.  The servo's starts
+    pocket and runs straight to the nacelle's base, out through the leading
+    edge just inboard of it.  The servo's starts
     from the bay's lead channel (_servo_lead_join) and runs to the corner of
     the body's end face the lead leaves from, the last SERVO_LEAD_RUNOUT
     square to that face."""
     from sim import components as comp
     side_y = -sgn                                      # y sign of this side
     wing_y = lambda ay: side_y * ay
-    start, knee, turn, _ = motor_lead_path(d, L, sgn)
+    start, turn, _ = motor_lead_path(d, L, sgn)
     leave = (-surface_le(d, abs(turn[1])) + 3.0, turn[1])
-    out = _wire(bd, d, [start, knee, turn, leave], deep, *MOTOR_SLOT, fc_top, exits=True, boxes=boxes)
+    out = _wire(bd, d, [start, turn, leave], deep, *MOTOR_SLOT, fc_top, exits=True, boxes=boxes)
     a = (_servo_lead_join(L), wing_y(bw - 0.5 * LEAD_CHANNEL_W))
     # the lead leaves the end face square to it: straight out before it turns
     ex, ey = comp.SERVO_WIRE_EXIT
@@ -1716,27 +1898,23 @@ def _servo_lead_join(L):
 
 
 def motor_lead_path(d, L, sgn):
-    """The motor leads' path in plan (sgn = 1: y < 0), CAD mm, as
-    airfoil_model.motor_lead_route measures it: from the pad on the motor's
-    side of the board's motor arm, across behind the leading edge at the
-    panel's break, along it to just inboard of the nacelle, and to the mount
-    face."""
+    """The motor leads' path in plan (sgn = 1: y < 0), CAD mm: from the pad
+    on the motor's side of the board's motor arm straight to just behind the
+    leading edge beside the nacelle's base, and to the mount face.  (Shorter
+    than airfoil_model.motor_lead_route, which still goes by the leading edge
+    and so errs long.)"""
     import airfoil.airfoil_model as am
     fc, m = L["fc"], L["motor"]
     w = MOTOR_SLOT[0]
     wing_y = lambda ay: -sgn * ay
     ps = float(fc.get("plugSide", 1))
     x_le = lambda ay: -surface_le(d, ay)
-    t_break = d.get("break", {}).get("t", 0.0)
-    y_break = (d["rootHalfWidth"] + t_break * (0.5 * d["span"] - d["rootHalfWidth"])) * 1e3
     le_m = -surface_le(d, abs(m["y"]))
     r_le = float(nacelle_radius(le_m, m["mountX"] - spigot()["flange"], le_m))   # at the leading edge
     y_out = abs(m["y"]) - r_le - SLOT_NACELLE_WALL - 0.5 * w
     behind = lambda ay: x_le(ay) - SLOT_LE_WALL - 0.5 * w
-    y_knee = min(max(y_break + 2.0, 30.0), y_out)
     pad = (fc["x"] - ps * am.FC_MOTOR_PAD[1] * 1e3, wing_y(am.FC_MOTOR_PAD[0] * 1e3))
-    return (pad, (behind(y_knee), wing_y(y_knee)), (behind(y_out), wing_y(y_out)),
-            (m["mountX"], wing_y(abs(m["y"]))))
+    return (pad, (behind(y_out), wing_y(y_out)), (m["mountX"], wing_y(abs(m["y"]))))
 
 
 def lead_report(d, L):
@@ -2076,6 +2254,304 @@ def joint_key(bd, d, L, side, R):
     return box(KEY_GROW), box(c), _obb((xc, y_mid, zc), np.eye(3), (0.5 * ln + c, 0.5 * (dp + dp_in) + c, 0.5 * h + c))
 
 
+# The nose split (a config's "printSplit": "nose"): the airframe is cut
+# across the chord at the nacelles' front, the motor mounts' seat, into the
+# nose ahead of it and the rest -- the centre and both panels in one piece,
+# which prints standing on that face and on both nacelles' fronts -- and the
+# tips beyond the elevons as ever.  The cut face is mostly the FC pocket and
+# the bay's mouth, the walls either side of them too thin to take a key's
+# slot, so the two are lined up by a round dowel through each of the
+# pocket's side walls: a hole in either part opening on its face (on the bed
+# as both print), and a separate dowel.
+NOSE_PIN = (2.0, 6.0)     # the dowel: radius, and how far into either part
+NOSE_PIN_CLEAR = 0.15     # round the dowel in its holes, and past its ends
+NOSE_PIN_WALL = 1.5       # the least material round a hole and past its end
+NOSE_PIN_CHAMFER = 0.4    # on the dowel's ends and the holes' mouths
+
+
+def nose_split(d):
+    """Whether the airframe splits into the nose and the rest (the config's
+    "printSplit": "nose") rather than into the centre piece and the panels."""
+    return d.get("printSplit") == "nose"
+
+
+def nose_x(L):
+    """x of the cut between the nose and the rest, mm: the nacelles' front,
+    where the motor mount's flange seats."""
+    return L["motor"]["mountX"] - spigot()["flange"]
+
+
+def _x_section(bd, solid, x):
+    """The solid's section at x as a shapely (multi)polygon in (y, z)."""
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    sec = solid & (bd.Pos(x, 0, 0) * bd.Box(0.01, 2000.0, 2000.0))
+    ring = lambda w: [(p.Y, p.Z) for e in w.edges()
+                      for p in (e.position_at(t) for t in np.linspace(0.0, 1.0, 13)[:-1])]
+    out = [Polygon(ring(f.outer_wire()), [ring(w) for w in f.inner_wires()]).buffer(0)
+           for f in sec.faces() if abs(f.normal_at().X) > 0.9]
+    return unary_union(out)
+
+
+def nose_pins(bd, d, L, body):
+    """The dowels across the nose cut and their holes: [(dowel, hole, the
+    hole's oriented box in the rest, in the nose)], the right one then the
+    left (its mirror), or [] where no spot leaves NOSE_PIN_WALL round them.
+    Each where the material through both holes' depth, either side of the
+    cut, is deepest round it: in the FC pocket's side wall, clear of the
+    bay's mouth aft of the cut, which the bay cover's outline widens."""
+    from shapely.geometry import box as sbox
+    from shapely.ops import polylabel
+    x0 = nose_x(L)
+    r, dp = NOSE_PIN
+    c = NOSE_PIN_CLEAR
+    reach = dp + c + NOSE_PIN_WALL
+    slab = body & (bd.Pos(x0, 0, 0) * bd.Box(2 * reach + 1.0, 2000.0, 2000.0))
+    region = None
+    for t in np.linspace(0.2, reach, 8):
+        for sg in (-1.0, 1.0):
+            s_ = _x_section(bd, slab, x0 + sg * t)
+            region = s_ if region is None else region.intersection(s_)
+    room = region.intersection(sbox(-1000.0, -1000.0, 0.0, 1000.0)).buffer(-(r + c + NOSE_PIN_WALL))
+    if room.is_empty:
+        print("nose split: no room for the dowels, none made")
+        return []
+    room = max(getattr(room, "geoms", [room]), key=lambda g: g.area)
+    p = polylabel(room, 0.05)
+    out = []
+    for sgn in (1.0, -1.0):
+        y, z = sgn * p.x, p.y
+        ch = NOSE_PIN_CHAMFER
+        rh = r + c
+        # the hole, either way from the cut, with a chamfer at each mouth
+        hole = _between(bd, (x0 - dp - c, y, z), (x0 + dp + c, y, z), rh)
+        for sg in (-1.0, 1.0):
+            hole = hole + _cone(bd, (x0 - sg * 0.01, y, z), (sg, 0.0, 0.0), rh + ch + 0.01, rh - 0.01, ch + 0.02)
+        ln = dp - c
+        dowel = _between(bd, (x0 - ln + ch, y, z), (x0 + ln - ch, y, z), r)
+        for sg in (-1.0, 1.0):
+            dowel = dowel + _cone(bd, (x0 + sg * (ln - ch), y, z), (sg, 0.0, 0.0), r, r - ch, ch)
+        h = (0.5 * (dp + c), rh, rh)
+        out.append((dowel, hole, _obb((x0 - 0.5 * (dp + c), y, z), np.eye(3), h),
+                    _obb((x0 + 0.5 * (dp + c), y, z), np.eye(3), h)))
+    return out
+
+
+def _belly_box(bd, d, x0, x1, y0, y1, depth, below=2.0):
+    """A pocket open to the belly over x0..x1, y0..y1 (mm), ``depth`` up
+    from the highest point of the lower surface over it, and from ``below``
+    under its lowest point."""
+    xs, ys = np.meshgrid(np.linspace(x0, x1, 4), np.linspace(y0, y1, 4))
+    lo, _ = surface_z(d, xs.ravel(), ys.ravel())
+    z0, z1 = float(lo.min()) - below, float(lo.max()) + depth
+    return bd.Pos(0.5 * (x0 + x1), 0.5 * (y0 + y1), 0.5 * (z0 + z1)) * bd.Box(
+        x1 - x0, y1 - y0, z1 - z0)
+
+
+def _belly_groove(bd, d, pts, width, depth, step=2.0):
+    """A groove ``width`` wide and ``depth`` deep into the belly along the
+    plan polyline ``pts`` (mm), following the lower surface in steps."""
+    out = None
+    for p0, p1 in zip(pts[:-1], pts[1:]):
+        p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
+        n = max(1, int(np.ceil(np.linalg.norm(p1 - p0) / step)))
+        for t0, t1 in zip(np.linspace(0, 1, n + 1)[:-1], np.linspace(0, 1, n + 1)[1:]):
+            a, b = p0 + t0 * (p1 - p0), p0 + t1 * (p1 - p0)
+            lo, _ = surface_z(d, [a[0], b[0]], [a[1], b[1]])
+            z0, z1 = float(lo.min()) - 2.0, float(lo.max()) + depth
+            v = b - a
+            ln = float(np.linalg.norm(v)) + 0.5 * width     # overlap the next step
+            seg = (bd.Pos(*(0.5 * (a + b)), 0.5 * (z0 + z1))
+                   * bd.Rot(0, 0, float(np.degrees(np.arctan2(v[1], v[0]))))
+                   * bd.Box(ln, width, z1 - z0))
+            out = seg if out is None else out + seg
+    return out
+
+
+def camera_frame(L):
+    """The camera's pose from the layout (CAD mm): {"pivot": (x, z), "sweep":
+    its swept outline in the XZ plane, level to straight down, with its
+    clearance (airfoil_model.camera_sweep, the outline the optimizer fits
+    under the skin), "level": its outline level, "view": the window ahead of
+    its lens at every tilt, "half": its pocket's half width}."""
+    import airfoil.airfoil_model as am
+    px, pz = (1e3 * v for v in L["camera"]["pivot"])
+    sw = am.camera_sweep() * 1e3
+    pts = [(px - a, pz + u) for a, u in sw]
+    w, c = am.CAMERA_SIZE[0] * 1e3, am.CAMERA_CLEAR * 1e3
+    fp = am.CAMERA_PIVOT * 1e3
+    outline = np.array(am.camera_outline()) * 1e3
+    level = [(px + u, pz + z) for u, z in outline]
+    # the lens face, carried CAMERA_VIEW out along its axis, at every tilt
+    hf = float(np.max(outline[outline[:, 0] > fp, 1]))      # the face's half height
+    fl = CAMERA_VIEW * np.tan(np.radians(CAMERA_VIEW_FLARE))
+    face = np.array([(fp + c, -hf), (fp + c, hf), (fp + c + CAMERA_VIEW, hf + fl),
+                     (fp + c + CAMERA_VIEW, -hf - fl)])
+    view = []
+    for deg in np.linspace(*am.CAMERA_TILT, 19):
+        a = np.radians(deg)
+        R = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+        view += [tuple(R @ q + (px, pz)) for q in face]
+    return {"pivot": (px, pz), "sweep": _hull(pts), "level": level, "view": _hull(view),
+            "half": 0.5 * w + c, "width": w}
+
+
+def _gps_spot(bd, d, L, cuts, cavity_side, x_pref):
+    """Where the GPS's recess and its lead's groove into the cavity miss every
+    other cut by GPS_WALL (the motors' and servos' channels and pockets, the
+    dipole's groove), right of the centreline: the spot nearest the
+    centreline, then nearest ``x_pref``.  (x, y), mm, or None."""
+    gx, gy, gz = GPS
+    c, w = BELLY_CLEAR, GPS_WALL
+    hinge_p, hinge_a, _, _, _ = hinge_frame(d, 1)
+    for y in np.arange(-(cavity_side + 0.5 * gy + c + w), -80.0, -1.0):
+        for dx in sorted(np.arange(-30.0, 30.1, 2.0), key=abs):
+            x = x_pref + dx
+            xs, ys = np.meshgrid([x - 0.5 * gx - c - w, x + 0.5 * gx + c + w],
+                                 [y - 0.5 * gy - c - w, y + 0.5 * gy + c + w])
+            lo, up = surface_z(d, xs.ravel(), ys.ravel())
+            if float(np.min(up - lo)) < gz + c + SKIN_MIN_MM + 1.0:
+                continue
+            # ahead of the hinge's socket
+            s_ = (ys.ravel() - hinge_p[1]) / hinge_a[1]
+            if np.any(xs.ravel() < (hinge_p + np.outer(s_, hinge_a))[:, 0] + 8.0):
+                continue
+            probe = (_belly_box(bd, d, x - 0.5 * gx - c - w, x + 0.5 * gx + c + w,
+                                y - 0.5 * gy - c - w, y + 0.5 * gy + c + w, gz + c + w)
+                     + _belly_groove(bd, d, [(x, y + 0.5 * gy), (x, -cavity_side + 1.0)],
+                                     LEAD_SLOT[0] + 2 * w, LEAD_SLOT[1] + w))
+            pb = probe.bounding_box()
+            hit = False
+            for k in cuts:
+                kb = k.bounding_box()
+                if (kb.max.X < pb.min.X or kb.min.X > pb.max.X or kb.max.Y < pb.min.Y
+                        or kb.min.Y > pb.max.Y or kb.max.Z < pb.min.Z or kb.min.Z > pb.max.Z):
+                    continue
+                if (probe & k).volume > 1e-3:
+                    hit = True
+                    break
+            if not hit:
+                return (float(x), float(y))
+    return None
+
+
+SKIN_MIN_MM = 0.8
+LAST_PAYLOAD = None       # build()'s payload(), for main's report
+
+
+def payload(d, L, wing, others=()):
+    """The FPV payload's pockets, for a layout with a "vtx": {"cuts",
+    "adds", "parts", "report", "reference"}.  ``others``: the body's other
+    cuts, which the GPS keeps clear of.
+
+      cavity   the camera's, the VTX's and the cell's pockets as one, open to
+               the belly: no walls between them.
+      camera   its swept path, level to straight down, across its width (the
+               layout fits it under the top skin: no blister), a window ahead
+               of its lens at every tilt, the belly open under it all for it
+               to go in by, and on the pivot either side an M2 clearance hole
+               through CAMERA_SCREW_WALL and a counterbore out through the side
+               of the nose for the screw's head.
+      VTX      a pocket in the cavity, the layout's box with VTX_CLEAR, a
+               plate in its mouth flush with the belly (vtx_cover: a
+               placeholder until the bay cover takes it in).
+      lollipop an alcove off the cavity's left side beside the VTX, the head
+               standing with its axis across the span.
+      dipole   a groove either side across the span, from the cavity's sides
+               out to the arms' ends, DIPOLE_AFT ahead of the VTX pocket's aft
+               end: the T's middle crosses the cavity.
+      GPS      a recess in the belly right of the cavity, and its lead's groove
+               into it, where they miss every other channel by GPS_WALL
+               (_gps_spot), nearest the centreline (the lollipop's 2 g on the
+               left wants its 3 g at 2/3 of its distance)."""
+    from shapely.geometry import Polygon
+    import airfoil.airfoil_model as am
+    bd = _bd()
+    v, b = L["vtx"], L["battery"]
+    cuts, adds, parts, ref = [], [], {}, {}
+    belly = _belly_z(d)
+    # --- camera
+    cf = camera_frame(L)
+    px, pz = cf["pivot"]
+    half = cf["half"]
+    cuts.append(_xz_prism(bd, Polygon(cf["sweep"]), half))
+    cuts.append(_xz_prism(bd, Polygon(cf["view"]), half))
+    xs = [p[0] for p in cf["sweep"]]
+    cuts.append(bd.Pos(0.5 * (min(xs) + max(xs)), 0, 0.5 * (belly + pz))
+                * bd.Box(max(xs) - min(xs), 2 * half, pz - belly))
+    cam_back = min(xs)
+    for s_ in (1.0, -1.0):
+        wall = half + CAMERA_SCREW_WALL
+        cuts.append(_between(bd, (px, s_ * (half - 0.5), pz), (px, s_ * (wall + 0.5), pz), M2_CLEAR_R))
+        cuts.append(_between(bd, (px, s_ * wall, pz), (px, s_ * 200.0, pz), CAMERA_CBORE_R))
+    # --- VTX, and the cavity joined up from the camera to the cell's bay
+    vs = vtx_size_mm()
+    vx0, vx1 = v["xAft"] - VTX_CLEAR, v["xFwd"] + VTX_CLEAR
+    vy = 0.5 * vs[1] + VTX_CLEAR
+    vtop = v["zFloor"] + vs[2] + VTX_CLEAR
+    cuts.append(bd.Pos(0.5 * (vx0 + vx1), 0, 0.5 * (belly + vtop))
+                * bd.Box(vx1 - vx0, 2 * vy, vtop - belly))
+    bay_fwd = b["xFwd"] + BAY_FWD
+    for x0_, x1_, hw in ((bay_fwd - 1.0, vx0 + 1.0, min(vy, 0.5 * am.BATTERY_WIDTH * 1e3 + CLEAR)),
+                         (vx1 - 1.0, cam_back + 1.0, half)):
+        if x1_ > x0_:
+            cuts.append(bd.Pos(0.5 * (x0_ + x1_), 0, 0.5 * (belly + vtop))
+                        * bd.Box(x1_ - x0_, 2 * hw, vtop - belly))
+    g = VTX_COVER_GAP
+    if v.get("onCell", 0.0) < 0.5:        # on the cell, the bay's cover is under it
+        parts["vtx_cover"] = wing & (bd.Pos(0.5 * (vx0 + vx1), 0, 0.5 * (belly + v["zFloor"]))
+                                     * bd.Box(vx1 - vx0 - 2 * g, 2 * (vy - g), v["zFloor"] - belly))
+    # --- lollipop: an alcove off the cavity's left side, the head standing
+    ld, lt = LOLLIPOP
+    c = BELLY_CLEAR
+    xl = 0.5 * (vx0 + vx1)
+    yl = vy + 0.5 * lt + c
+    lo, _ = surface_z(d, [xl - 0.5 * ld, xl, xl + 0.5 * ld], [yl] * 3)
+    zl = float(lo.max())
+    cuts.append(bd.Pos(xl, yl, 0.5 * (belly + zl + ld + 2 * c))
+                * bd.Box(ld + 2 * c, lt + 2 * c + 1.0, zl + ld + 2 * c - belly))
+    ref["lollipop"] = (bd.Pos(xl, yl, zl + c + 0.5 * ld) * bd.Rot(90, 0, 0)
+                       * bd.Cylinder(0.5 * ld, lt))
+    # --- dipole: grooves out from the cavity's sides
+    xd = vx0 + DIPOLE_AFT
+    w_, dp = DIPOLE_SLOT
+    for s_ in (1.0, -1.0):
+        cuts.append(_belly_groove(bd, d, [(xd, s_ * (vy - 0.5)), (xd, s_ * (DIPOLE_HALF + 1.0))], w_, dp))
+    # --- GPS
+    spot = _gps_spot(bd, d, L, list(others) + cuts, max(vy, 0.5 * am.BATTERY_WIDTH * 1e3 + CLEAR),
+                     0.5 * (vx0 + bay_fwd))
+    gx, gy, gz = GPS
+    if spot is not None:
+        xg, yg = spot
+        cuts.append(_belly_box(bd, d, xg - 0.5 * gx - c, xg + 0.5 * gx + c,
+                               yg - 0.5 * gy - c, yg + 0.5 * gy + c, gz + c))
+        cuts.append(_belly_groove(bd, d, [(xg, yg + 0.5 * gy), (xg, -vy + 1.0)], *LEAD_SLOT))
+        glo, _ = surface_z(d, xg, yg)
+        ref["gps"] = bd.Pos(xg, yg, float(glo[0]) + 0.5 * gz + 0.2) * bd.Box(gx, gy, gz)
+    # --- what goes in, for the sections
+    cam = _xz_prism(bd, Polygon(cf["level"]), 0.5 * cf["width"])
+    ref["camera"] = cam
+    ref["camera_down"] = _pitched(bd, cam, (px, 0.0, pz), am.CAMERA_TILT[1])
+    ref["vtx"] = bd.Pos(0.5 * (v["xAft"] + v["xFwd"]), 0, v["zFloor"] + 0.5 * vs[2]) * bd.Box(*vs)
+    _, up = surface_z(d, [p[0] for p in cf["sweep"]], 0.0)
+    report = {"camera_pivot": [round(px, 2), round(pz, 2)],
+              "camera_skin_left": round(float(np.min(up - SKIN_MIN_MM - np.array([p[1] for p in cf["sweep"]]))), 2),
+              "dipole_x": round(xd, 2),
+              "gps": None if spot is None else [round(spot[0], 2), round(spot[1], 2)],
+              "lollipop": [round(xl, 2), round(yl, 2)]}
+    return {"cuts": cuts, "adds": adds, "parts": parts, "report": report, "reference": ref}
+
+
+def am_const(name):
+    import airfoil.airfoil_model as am
+    return getattr(am, name)
+
+
+def vtx_size_mm():
+    """airfoil_model.VTX_SIZE, mm."""
+    return tuple(1e3 * v for v in am_const("VTX_SIZE"))
+
+
 def build(d, L=None, R=None, cavities=None):
     """{part name: solid}, CAD frame, mm: the centre piece, the two wing
     panels (and their tips, tip_split) and the two elevons, and the hardware
@@ -2092,6 +2568,11 @@ def build(d, L=None, R=None, cavities=None):
     wing = wing_solid(d)
     chan = []
     cuts, adds = body_cuts_and_adds(d, L, T, chan)
+    global LAST_PAYLOAD
+    pl = payload(d, L, wing, cuts) if "vtx" in L else None
+    LAST_PAYLOAD = pl
+    if pl is not None:
+        cuts, adds = cuts + pl["cuts"], adds + pl["adds"]
     body = with_nacelles(d, L, wing)
     for a in adds:
         body = body + a
@@ -2137,15 +2618,35 @@ def build(d, L=None, R=None, cavities=None):
         parts[name] = servo_cover(d, L, T, side, wing, _covers_slots(d, L, T, side)
                                   + [rod_groove(d, L, T, side)[0]])
     # the pieces: the centre, a panel either side, and with tip_split a tip
-    # beyond each panel
+    # beyond each panel; or with nose_split the nose, the rest (the centre
+    # and both panels in one: "body") and the tips
+    nose = nose_split(d)
     yj = joint_y(d, L)
     big = 1000.0
-    parts["fuselage"] = body & bd.Box(big, 2 * yj, big)
+    if nose:
+        x0 = nose_x(L)
+        ahead = bd.Pos(x0 + 0.5 * big, 0, 0) * bd.Box(big, big, big)
+        rest = body - ahead
+        parts["nose"] = body & ahead
+        for (dowel, hole, b_rest, b_nose), lr in zip(nose_pins(bd, d, L, body), ("right", "left")):
+            rest, parts["nose"] = rest - hole, parts["nose"] - hole
+            parts[f"nose_pin_{lr}"] = dowel
+            hold("body", b_rest)
+            hold("nose", b_nose)
+    else:
+        parts["fuselage"] = body & bd.Box(big, 2 * yj, big)
     parts["bay_cover"] = bay_cover(d, L, T, wing)
     parts["motor_mount_right"], parts["motor_mount_left"] = motor_mount(d, L, 1), motor_mount(d, L, -1)
     # the wire channels and the latch's cavity, to whichever pieces they reach
     for box in chan:
         c_, ax_, h_ = (np.asarray(box[k]) for k in ("center", "axes", "half"))
+        if nose:
+            ex = float(np.abs(ax_[:, 0]) @ h_)
+            if c_[0] - ex < x0:
+                hold("body", box)
+            if c_[0] + ex > x0:
+                hold("nose", box)
+            continue
         ey = float(np.abs(ax_[:, 1]) @ h_)
         if abs(c_[1]) - ey < yj:
             hold("fuselage", box)
@@ -2154,16 +2655,19 @@ def build(d, L=None, R=None, cavities=None):
     for name, side in (("wing_right", 1), ("wing_left", -1)):
         sgn = 1.0 if side > 0 else -1.0
         lr = name.split("_")[1]
-        panel = body & (bd.Pos(0, -sgn * (yj + 0.5 * big), 0) * bd.Box(big, big, big))
-        key, slot, box = joint_key(bd, d, L, side, R)
-        if key is not None:
-            panel = panel - slot
-            parts["fuselage"] = parts["fuselage"] - slot
-            parts[f"joint_key_{lr}"] = key
-            hold("fuselage", box)
-            hold(name, box)
+        if nose:
+            name, panel = "body", rest
+        else:
+            panel = body & (bd.Pos(0, -sgn * (yj + 0.5 * big), 0) * bd.Box(big, big, big))
+            key, slot, box = joint_key(bd, d, L, side, R)
+            if key is not None:
+                panel = panel - slot
+                parts["fuselage"] = parts["fuselage"] - slot
+                parts[f"joint_key_{lr}"] = key
+                hold("fuselage", box)
+                hold(name, box)
         # the motor mount's socket and the screw heads' pockets behind it
-        hold(name if abs(L["motor"]["y"]) > yj else "fuselage", motor_socket_box(L, side))
+        hold(name if nose or abs(L["motor"]["y"]) > yj else "fuselage", motor_socket_box(L, side))
         o, a, aft, up = tip_plane(d, side)
         r0, _, h_ = PIVOT
         cone = _obb(o + a * 0.5 * (h_ + PIVOT_CLEAR - SPAN_GAP), (a, aft, up),
@@ -2184,7 +2688,14 @@ def build(d, L=None, R=None, cavities=None):
             hold(name, cone)
         if dd:
             hold(f"elevon_{lr}", dd_parts(d, L, T, side)["horn_box"])
-        parts[name] = panel
+        if nose:
+            rest = panel
+        else:
+            parts[name] = panel
+    if nose:
+        parts["body"] = rest
+    if pl is not None:
+        parts.update(pl["parts"])
     return parts
 
 
@@ -2199,7 +2710,7 @@ def motor_socket_box(L, side):
     boom_front = m["mountX"] - sp["flange"]
     sh = sp["shaft"]
     yz = np.array([(y + sgn * (yy - sh[0]), m["z"] + (zz - sh[1])) for yy, zz in sp["yz"]])
-    yz = np.vstack([yz] + [[(y + sgn * dy + e * SCREW_HEAD[0], m["z"] + dz + f * SCREW_HEAD[0])
+    yz = np.vstack([yz] + [[(y + sgn * dy + e * sp["head"][0], m["z"] + dz + f * sp["head"][0])
                             for e in (-1, 1) for f in (-1, 1)] for dy, dz in sp["screws"]])
     lo = np.array([boom_front - sp["depth"] - SOCKET_DEPTH_CLEAR, *(yz.min(0) - SPIGOT_CLEAR)])
     hi = np.array([boom_front, *(yz.max(0) + SPIGOT_CLEAR)])
@@ -2213,7 +2724,7 @@ def _covers_slots(d, L, T, side):
     sgn = 1.0 if side > 0 else -1.0
     Ts = np.diag([1.0, sgn, 1.0, 1.0]) @ T["servo"]
     import airfoil.airfoil_model as am
-    bw = 0.5 * am.BATTERY_WIDTH * 1e3 + CLEAR
+    bw = 0.5 * BAY_W
     top = L["battery"]["zFloor"] + am.BATTERY_THICKNESS * 1e3 + CLEAR + am.BATTERY_LEAD_HEIGHT * 1e3
     return lead_channels(bd, d, L, T, sgn, _belly_z(d) - 3.0, top, top, bw, Ts)
 
@@ -2387,10 +2898,20 @@ def export_closed_stl(bd, solid, path):
             print(f"warning: {os.path.basename(path)} is not closed even at {STL_FINE_TOLERANCE} mm")
 
 
+SPLIT_PIECES = {"fuselage", "wing_left", "wing_right", "joint_key_left", "joint_key_right",
+                "nose", "body", "nose_pin_left", "nose_pin_right"}
+
+
 def export(parts, out_dir, hardware=None, fit=None, L=None, d=None, cavities=None):
     bd = _bd()
     from sim import components as comp
     os.makedirs(out_dir, exist_ok=True)
+    # the other split's pieces, from an earlier run (sim.orca_project takes
+    # every piece it finds)
+    for name in SPLIT_PIECES - set(parts):
+        path = os.path.join(out_dir, f"{name}.stl")
+        if os.path.exists(path):
+            os.remove(path)
     for name, solid in parts.items():
         export_closed_stl(bd, solid, os.path.join(out_dir, f"{name}.stl"))
     bd.export_step(bd.Compound(children=list(parts.values())),
@@ -2432,7 +2953,9 @@ def export(parts, out_dir, hardware=None, fit=None, L=None, d=None, cavities=Non
             json.dump(cavities, f, indent=1)
 
 
-BAY_TEST_MARGIN = 4.0     # mm of the centre piece kept round the bay cover
+BAY_TEST_MARGIN = (4.0, 2.0)  # mm of the centre piece kept round the bay cover: fore
+                          # and aft, and either side (more cuts into the fillet where
+                          # the lofts meet, and its tessellation comes out open)
 
 
 def bay_test(parts):
@@ -2441,10 +2964,82 @@ def bay_test(parts):
     lips' grooves and the latch), and the cover to fit to it."""
     bd = _bd()
     bb = parts["bay_cover"].bounding_box()
-    m = BAY_TEST_MARGIN
+    mx, my = BAY_TEST_MARGIN
     crop = bd.Pos(0.5 * (bb.min.X + bb.max.X), 0.5 * (bb.min.Y + bb.max.Y), 0.0) * bd.Box(
-        bb.max.X - bb.min.X + 2 * m, bb.max.Y - bb.min.Y + 2 * m, 200.0)
+        bb.max.X - bb.min.X + 2 * mx, bb.max.Y - bb.min.Y + 2 * my, 200.0)
+    if "fuselage" not in parts:                     # nose_split: the bay spans the cut
+        return {"bay_test_body": (parts["nose"] & crop) + (parts["body"] & crop),
+                "bay_cover": parts["bay_cover"]}
     return {"bay_test_body": parts["fuselage"] & crop, "bay_cover": parts["bay_cover"]}
+
+
+def use_components(d):
+    """A config's own hardware (its "components", which the FPV cruiser
+    writes): its cell, motor and payload sizes set on airfoil_model, which
+    the pockets are cut from, its motor's screw pattern (MOTOR_MOUNT) and
+    its nacelle (BOOM_D).  The as-built's without one."""
+    global MOTOR_MOUNT, BOOM_D
+    import airfoil.airfoil_model as am
+    c = d.get("components", {})
+    for k, v in c.get("constants", {}).items():
+        setattr(am, k, tuple(v) if isinstance(v, list) else v)
+    MOTOR_MOUNT = c.get("motorMount")
+    BOOM_D = am.BOOM_DIAMETER * 1e3
+
+
+TEST_MARGIN = 4.0         # mm of airframe kept round a feature in its test print
+BELLY_SLAB = 6.0          # the belly test's slab, up from the lower surface
+
+
+def mount_tests(d, L, parts, fit):
+    """Test prints of the FPV build's mounts, each the airframe cut down
+    round one feature, with the part that goes in it: {test: {name: solid}}.
+
+      motor    the right nacelle with its socket, and its mount
+      camera   the nose round the camera's pocket, its screws' counterbores
+               out through its sides
+      vtx      the cavity's front: the VTX's pocket, the lollipop's alcove and
+               the dipole's grooves to their ends; and the VTX's cover
+      gps      a slab of the belly BELLY_SLAB thick round the GPS's recess and
+               its lead's groove into the cavity"""
+    bd = _bd()
+    m, v, pl = TEST_MARGIN, L["vtx"], fit["payload"]
+    box = lambda x0, x1, y0, y1, z0=-100.0, z1=100.0: bd.Pos(
+        0.5 * (x0 + x1), 0.5 * (y0 + y1), 0.5 * (z0 + z1)) * bd.Box(x1 - x0, y1 - y0, z1 - z0)
+    yj = joint_y(d, L)
+    mo, sp = L["motor"], spigot()
+    if "fuselage" in parts:
+        body = parts["fuselage"]
+        nac = body if abs(mo["y"]) < yj else parts["wing_right"]
+    else:                                          # nose_split
+        body = parts["nose"] + parts["body"]
+        nac = parts["body"]
+    r = nacelle_max_radius() + m
+    x_back = mo["mountX"] - sp["flange"] - sp["depth"] - SOCKET_DEPTH_CLEAR - FAIRING
+    out = {"motor": {"nacelle": nac & box(x_back, mo["mountX"] + 1.0, mo["y"] - r, mo["y"] + r),
+                     "motor_mount_right": parts["motor_mount_right"]}}
+    cf = camera_frame(L)
+    cam_back = min(p[0] for p in cf["sweep"])
+    hw = cf["half"] + CAMERA_SCREW_WALL + 8.0
+    out["camera"] = {"camera_nose": body & box(cam_back - m, 10.0, -hw, hw)}
+    vs = vtx_size_mm()
+    out["vtx"] = {"vtx_body": body & box(v["xAft"] - VTX_CLEAR - m, v["xFwd"] + VTX_CLEAR + m,
+                                         -DIPOLE_HALF - m, DIPOLE_HALF + m),
+                  **({"vtx_cover": parts["vtx_cover"]} if "vtx_cover" in parts else {})}
+    if pl["gps"] is not None:
+        xg, yg = pl["gps"]
+        x0, x1 = xg - 0.5 * GPS[0] - m, xg + 0.5 * GPS[0] + m
+        y0, y1 = yg - 0.5 * GPS[1] - m, -0.5 * vs[1] + m
+        # in bands across the span, each BELLY_SLAB over its own belly
+        slab = None
+        edges = np.linspace(y0, y1, 9)
+        for ya, yb in zip(edges[:-1], edges[1:]):
+            xs, ys = np.meshgrid(np.linspace(x0, x1, 7), np.linspace(ya, yb, 3))
+            lo, _ = surface_z(d, xs.ravel(), ys.ravel())
+            band = box(x0, x1, ya, yb, -100.0, float(lo.max()) + BELLY_SLAB)
+            slab = band if slab is None else slab + band
+        out["gps"] = {"gps_body": body & slab}
+    return out
 
 
 def main():
@@ -2456,12 +3051,12 @@ def main():
         del args[i:i + 2]
     src = args[0] if len(args) > 0 else os.path.join(ROOT, "sim", "as_built.json")
     out = args[1] if len(args) > 1 else os.path.join(
-
         ROOT, "sim", "cad_out", os.path.splitext(os.path.basename(src))[0])
     with open(src) as f:
         d = json.load(f)
     import airfoil.airfoil_model as am
     am.PROP_DIAMETER = d.get("propDiameter", am.PROP_DIAMETER)    # the wing's own prop
+    use_components(d)
     L = layout(d)
     R = knuckle_radius(d)
     cavities = {}
@@ -2472,10 +3067,37 @@ def main():
     fit["linkage"] = ("direct drive" if direct_drive(L)
                       else linkage_report(d, L, placements(d, L)))
     fit["leads"] = lead_report(d, L)
+    fit["elevon_end_exit"] = elevon_end_exit(d)
+    if fit["elevon_end_exit"][0] == "centreline":
+        print(f"WARNING: the elevons' inboard ends reach the centreline at x "
+              f"{fit['elevon_end_exit'][1][0]} mm: each takes a wedge of the centre "
+              "piece's trailing edge and they overlap (an aft-swept hinge; "
+              "airfoil_model.elevon_end_slack)")
+    if "vtx" in L:
+        pl = LAST_PAYLOAD                 # build's: the GPS's spot depends on the other cuts
+        fit["payload"] = pl["report"]
+        os.makedirs(os.path.join(out, "reference"), exist_ok=True)
+        for name, s in pl["reference"].items():
+            _bd().export_stl(s, os.path.join(out, "reference", f"{name}.stl"))
     export(parts, out, hardware_meshes(d, L), fit, L, d, cavities)
+    if d.get("components"):
+        # the config's own cell in place of the as-built one's mesh
+        bd, b = _bd(), L["battery"]
+        bl, bw, bt = (am.BATTERY_LENGTH * 1e3, am.BATTERY_WIDTH * 1e3, am.BATTERY_THICKNESS * 1e3)
+        xm = 0.5 * (b["xFwd"] + b["xAft"])          # zFloor is at its middle
+        cell = bd.Pos(xm, 0, b["zFloor"] + 0.5 * bt) * bd.Box(bl, bw, bt)
+        bd.export_stl(_pitched(bd, cell, (xm, 0.0, b["zFloor"]), b["pitchDeg"]),
+                      os.path.join(out, "reference", "battery.stl"))
     os.makedirs(os.path.join(out, "bay_test"), exist_ok=True)
     for name, s in bay_test(parts).items():
         export_closed_stl(_bd(), s, os.path.join(out, "bay_test", f"{name}.stl"))
+    if "vtx" in L:
+        import shutil
+        shutil.rmtree(os.path.join(out, "test_prints"), ignore_errors=True)
+        for test, ps in mount_tests(d, L, parts, fit).items():
+            os.makedirs(os.path.join(out, "test_prints", test), exist_ok=True)
+            for name, s in ps.items():
+                export_closed_stl(_bd(), s, os.path.join(out, "test_prints", test, f"{name}.stl"))
     for name, s in parts.items():
         print(f"{name:13s} volume {s.volume / 1e3:7.1f} cm3  valid {s.is_valid}")
     print(f"layout: {L['source']}   elevon nose radius {R:.2f} mm")

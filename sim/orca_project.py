@@ -26,7 +26,10 @@ from the STLs sim.wing_cad wrote to sim/cad_out/<name>/, written beside them as
               support (SUPPORT).  Where the panel is cut again at the
               elevon's outboard end (direct drive), the tip stands on that
               face, square to the hinge like the elevon's inboard end, the
-              recess opening on the bed.
+              recess opening on the bed.  With the nose split ("printSplit":
+              "nose") the nose stands on its aft face and the rest on the
+              same cut, nose down, and on the nacelles' fronts, turned about
+              the vertical as little as fits it across the bed.
   support     an ABS airframe's support interface (top and bottom) in the
               PETG on extruder 4 (SUPPORT_INTERFACE), the trees' body in ABS.
   no support  a support blocker over each cavity wing_cad lists in
@@ -49,6 +52,15 @@ from the STLs sim.wing_cad wrote to sim/cad_out/<name>/, written beside them as
               direction to model" is on, so a part turned on the plate keeps
               it.  The hardware is PETG on extruder 4 with a solid infill.
 
+  layout      a plate arranged by hand in OrcaSlicer can be learned and
+              reused: --learn SAVED.3mf finds each part's turn and bed position
+              in the saved project (its mesh against the one generated here)
+              and keeps them in sim/orca_layouts/<material>.json, which every
+              later run for that material applies -- the turns always (so the
+              infill and blockers follow the part), the positions and the
+              prime tower's where every part still fits where it was, the
+              packing otherwise.  --no-layout ignores it.
+
 The settings are your presets, resolved through their inheritance from the
 OrcaSlicer configuration directory (the printer, the LW-PLA process and the
 four filaments, as your last wing project had them); everything they do not
@@ -59,11 +71,14 @@ import argparse
 import glob
 import json
 import os
+import re
 import uuid
 import zipfile
+import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
 import numpy as np
+from scipy.spatial import ConvexHull
 
 from sim import components as comp
 
@@ -142,6 +157,10 @@ def _frame(x_to, y_to):
 # up, which puts the right wing's joint face down
 LEFT_UP = _frame((1, 0, 0), (0, 0, 1))
 RIGHT_UP = _frame((1, 0, 0), (0, 0, -1))
+# (the nose split) the rest standing on its cut face and the nacelles'
+# fronts, nose down; the nose on that face, its aft one
+NOSE_DOWN = _frame((0, 0, -1), (1, 0, 0))
+AFT_DOWN = _frame((0, 0, 1), (1, 0, 0))
 INBOARD_DOWN = "inboard down"     # an elevon: its inboard end face, square to the hinge, on the bed
 SIDEWAYS = "sideways"             # a key on a long side: its faces stand as walls, not top and bottom
 
@@ -158,6 +177,10 @@ PARTS = {
     # the cone's recess opens on the bed
     "wingtip_right": (3, INBOARD_DOWN, LATERAL, True),
     "wingtip_left": (3, INBOARD_DOWN, LATERAL, True),
+    # (the config's "printSplit": "nose") the nose and the rest, each on the
+    # face between them, the rest on its nacelles' fronts too
+    "nose": (1, AFT_DOWN, LATERAL, False),
+    "body": (1, NOSE_DOWN, LATERAL, False),
     "servo_cover_right": (4, None, HARDWARE, False), "servo_cover_left": (4, None, HARDWARE, False),
     "fc_plate": (4, None, HARDWARE, False),
     # span-up as the centre piece is: the latch's block and tab lie in the layers
@@ -166,6 +189,9 @@ PARTS = {
     # the keys only line the parts up: the process's own settings
     "joint_key_right": (4, SIDEWAYS, {}, False), "joint_key_left": (4, SIDEWAYS, {}, False),
     "tip_key_right": (4, SIDEWAYS, {}, False), "tip_key_left": (4, SIDEWAYS, {}, False),
+    "nose_pin_right": (4, None, HARDWARE, False), "nose_pin_left": (4, None, HARDWARE, False),
+    # the FPV payload's (sim.wing_cad payload)
+    "vtx_cover": (4, None, HARDWARE, False),
 }
 # Support blockers over the cavities sim.wing_cad lists in cavities.json (the
 # joint keys' slots, the elevon's horn pocket, the motor mount's socket, the
@@ -437,7 +463,89 @@ def lateral_direction(R, thickness):
     return (a - 90.0) % 180.0, float(np.degrees(np.arcsin(min(1.0, abs(t[2])))))
 
 
-def parts(d, cad_dir, plating=PLATING["lwpla"]):
+LAYOUTS = os.path.join(ROOT, "sim", "orca_layouts")
+_NS3 = {"m": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02",
+        "p": "http://schemas.microsoft.com/3dmanufacturing/production/2015/06"}
+
+
+def _xform(s):
+    """A 3MF transform attribute (row-vector 3x4) as a 4x4 acting on columns."""
+    v = [float(x) for x in s.split()]
+    M = np.eye(4)
+    M[:3, :3] = np.array(v[:9]).reshape(3, 3).T
+    M[:3, 3] = v[9:12]
+    return M
+
+
+def read_saved(path):
+    """A project as OrcaSlicer saved it: {part name: (its own mesh's vertices
+    on the bed, in its file's order; its plate)}, and the prime towers'
+    positions."""
+    z = zipfile.ZipFile(path)
+    root = ET.fromstring(z.read("3D/3dmodel.model"))
+    m_, p_ = "{%s}" % _NS3["m"], "{%s}" % _NS3["p"]
+    files = {}
+
+    def verts(sub, oid):
+        if sub not in files:
+            files[sub] = {o.get("id"): o for o in ET.fromstring(z.read(sub.lstrip("/"))).iter(m_ + "object")}
+        return np.array([[float(v.get(a)) for a in "xyz"] for v in files[sub][oid].iter(m_ + "vertex")])
+    objs = {o.get("id"): o for o in root.iter(m_ + "object")}
+    cfg = z.read("Metadata/model_settings.config").decode()
+    names, plates = {}, {}
+    for m in re.finditer(r'<object id="(\d+)">(.*?)</object>', cfg, re.S):
+        n = re.search(r'key="name" value="([^"]*)"', m.group(2))
+        names[m.group(1)] = n.group(1) if n else m.group(1)
+    for m in re.finditer(r'<plate>(.*?)</plate>', cfg, re.S):
+        pid = int(re.search(r'key="plater_id" value="(\d+)"', m.group(1)).group(1))
+        for oid in re.findall(r'key="object_id" value="(\d+)"', m.group(1)):
+            plates[oid] = pid
+    out = {}
+    for it in root.iter(m_ + "item"):
+        oid = it.get("objectid")
+        Mi = _xform(it.get("transform", "1 0 0 0 1 0 0 0 1 0 0 0"))
+        c = next(objs[oid].iter(m_ + "component"))     # the part itself comes first
+        M = Mi @ _xform(c.get("transform", "1 0 0 0 1 0 0 0 1 0 0 0"))
+        v = verts(c.get(p_ + "path"), c.get("objectid"))
+        out[names.get(oid, oid)] = (v @ M[:3, :3].T + M[:3, 3], plates.get(oid, 1))
+    st = json.loads(z.read("Metadata/project_settings.config"))
+    tower = list(zip(*(map(float, st.get(k, [])) for k in ("wipe_tower_x", "wipe_tower_y"))))
+    return out, tower
+
+
+def learn(saved, items, material, source):
+    """The layout of a hand-arranged project: each part's turn from how this
+    module lays it (Kabsch on the same mesh: OrcaSlicer keeps its vertices
+    in the order written), its box's centre on the bed and its plate, and
+    the prime towers.  Written to sim/orca_layouts/<material>.json."""
+    placed, tower = read_saved(saved)
+    out = {"source": os.path.basename(source), "parts": {}, "tower": tower}
+    for it in items:
+        if it["name"] not in placed:
+            continue
+        a = _indexed(it["volumes"][0][1])[0]
+        b, plate = placed[it["name"]]
+        if len(a) != len(b):
+            print(f"{it['name']}: the saved mesh is not this one ({len(b)} vertices, {len(a)} here); skipped")
+            continue
+        ca, cb = a.mean(0), b.mean(0)
+        u, _, vt = np.linalg.svd((a - ca).T @ (b - cb))
+        R = vt.T @ np.diag([1.0, 1.0, np.sign(np.linalg.det(vt.T @ u.T))]) @ u.T
+        err = float(np.abs((a - ca) @ R.T - (b - cb)).max())
+        if err > 0.05:
+            print(f"{it['name']}: the saved part is not a turn of this one (off by {err:.2f} mm); skipped")
+            continue
+        lo, hi = b.min(0), b.max(0)
+        out["parts"][it["name"]] = {"R": np.round(R, 9).tolist(),
+                                    "xy": [float(0.5 * (lo[0] + hi[0])), float(0.5 * (lo[1] + hi[1]))],
+                                    "plate": int(plate)}
+    os.makedirs(LAYOUTS, exist_ok=True)
+    path = os.path.join(LAYOUTS, f"{material}.json")
+    json.dump(out, open(path, "w"), indent=1)
+    return path, out
+
+
+def parts(d, cad_dir, plating=PLATING["lwpla"], layout=None):
     """[{name, plate, volumes: [(subtype, triangles, settings)], settings,
     extruder}], each turned to how it prints and centred on its own box, on
     its plate by ``plating`` (a PLATING entry)."""
@@ -462,13 +570,23 @@ def parts(d, cad_dir, plating=PLATING["lwpla"]):
             R = _flat_face_down(tris)
         elif isinstance(R, str):
             R = inboard_down(d, side)
+        fixed = (layout or {}).get("parts", {}).get(name)
+        if fixed is not None:
+            # turned as it was by hand (learn); the plate's row turn is not added
+            R = np.asarray(fixed["R"]) @ R
         part = tris @ R.T
         lo, hi = part.reshape(-1, 3).min(0), part.reshape(-1, 3).max(0)
-        if plate in by_object and hi[0] - lo[0] > hi[1] - lo[1]:
+        if fixed is None and plate in by_object and hi[0] - lo[0] > hi[1] - lo[1]:
             # narrow side along X: the one-at-a-time row runs along X
             R = _rz(90.0) @ R
             part = tris @ R.T
             lo, hi = part.reshape(-1, 3).min(0), part.reshape(-1, 3).max(0)
+        if fixed is None:
+            turn = _fit_bed(part)
+            if turn is not None:
+                R = turn @ R
+                part = tris @ R.T
+                lo, hi = part.reshape(-1, 3).min(0), part.reshape(-1, 3).max(0)
         settings, tilt = dict(infill), {}
         if not hardware:
             s_, tl = honeycomb_for(R, np.array([0.0, 0.0, 1.0]))
@@ -496,8 +614,28 @@ def parts(d, cad_dir, plating=PLATING["lwpla"]):
         out.append({"name": name, "plate": plate, "volumes": vols, "size": hi - lo,
                     "blockers": sum(t == "support_blocker" for t, _, _ in vols),
                     "settings": settings, "tilt": tilt,
-                    "extruder": hw_extruder if hardware else airframe_extruder})
+                    "extruder": hw_extruder if hardware else airframe_extruder,
+                    **({"fixed": fixed} if fixed is not None else {})})
     return out
+
+
+BED_FIT_MARGIN = 10.0     # mm, left round a part that only fits the bed turned
+
+
+def _fit_bed(part):
+    """The least turn about the vertical that fits a part longer than the bed
+    on it (the nose split's rest spans more than the bed's side, and fits
+    across its diagonal), or None if it fits as it is or nowhere."""
+    xy = part.reshape(-1, 3)[:, :2]
+    xy = xy[ConvexHull(xy).vertices]
+    room = np.asarray(BED) - BED_FIT_MARGIN
+    fits = lambda p: np.all(p.max(0) - p.min(0) <= room)
+    if fits(xy):
+        return None
+    for deg in np.arange(0.5, 90.0, 0.5):
+        if fits(xy @ _rz(deg)[:2, :2].T):
+            return _rz(deg)
+    return None
 
 
 def arrange(items, spacing=SPACING):
@@ -595,15 +733,96 @@ def _orca_version(datadir=ORCA):
         return "2.4.2"
 
 
-def write(path, items, settings, name, orca_version="2.4.2", plating=PLATING["lwpla"]):
+def _overflow(items, by_object, names, airframe_extruder, brim, tower=False):
+    """A layer-by-layer plate whose parts do not pack (the ABS airframe's one
+    plate, once the panels were split at the tip) spills onto more plates:
+    the smallest parts move first, to a new plate each time the one before
+    is full, so the big airframe parts stay together.  Returns the items with
+    their plates reassigned and the plate names extended."""
+    items = [dict(it) for it in items]
+    names = dict(names)
+
+    def fits(group):
+        if tower:                        # the prime tower's room, as write packs it
+            group = group + [{"name": "prime tower", "size": np.array([*PRIME_TOWER_ROOM, 0.0]),
+                              "extruder": airframe_extruder}]
+        spacing = (2.0 * brim + AIRFRAME_GAP if all(it["extruder"] == airframe_extruder for it in group)
+                   else SPACING)
+        try:
+            arrange(group, spacing)
+            return True
+        except ValueError:
+            return False
+    for pl in sorted({it["plate"] for it in items}):
+        if pl in by_object:
+            continue
+        on = [it for it in items if it["plate"] == pl]
+        if fits(on):
+            continue
+        base = names.get(pl, f"plate {pl}")
+        moved = []                       # (the dicts hold arrays: by identity)
+        for it in sorted(on, key=lambda it: float(it["size"][0] * it["size"][1])):
+            if fits([x for x in on if all(x is not m for m in moved)]):
+                break
+            moved.append(it)
+        nxt, n = max(it["plate"] for it in items) + 1, 2
+        while moved:
+            spill, rest = [], []
+            for it in moved:
+                if fits(spill + [it]):
+                    spill.append(it)
+                else:
+                    rest.append(it)
+            if not spill:
+                raise ValueError(f"{moved[0]['name']} does not fit a plate on its own")
+            for it in spill:
+                it["plate"] = nxt
+            names[nxt] = f"{base} ({n})"
+            nxt, n, moved = nxt + 1, n + 1, rest
+    return items, names
+
+
+def _fixed_fits(items, gap):
+    """Every part has a learned position, inside the bed and no nearer
+    another's box than ``gap``."""
+    if not items or any("fixed" not in it for it in items):
+        return False
+    boxes = []
+    for it in items:
+        (x, y), (w, h) = it["fixed"]["xy"], it["size"][:2]
+        if x - 0.5 * w < -1e-6 or y - 0.5 * h < -1e-6 or x + 0.5 * w > BED[0] + 1e-6 or y + 0.5 * h > BED[1] + 1e-6:
+            return False
+        boxes.append((it["fixed"].get("plate", 1), x - 0.5 * w, y - 0.5 * h, x + 0.5 * w, y + 0.5 * h))
+    for i, a in enumerate(boxes):
+        for b in boxes[i + 1:]:
+            if a[0] == b[0] and a[1] < b[3] + gap and b[1] < a[3] + gap and a[2] < b[4] + gap and b[2] < a[4] + gap:
+                return False
+    return True
+
+
+def write(path, items, settings, name, orca_version="2.4.2", plating=PLATING["lwpla"], layout=None):
     _, by_object, names, _, airframe_extruder = plating
-    plates = sorted({it["plate"] for it in items})
-    cols = _columns(len(plates))
-    stride = (BED[0] * (1 + PLATE_GAP), BED[1] * (1 + PLATE_GAP))
     # one at a time, OrcaSlicer wants each part's outline grown by half the
     # toolhead's clearance radius and its brim clear of the others'
     brim = float(settings.get("brim_width", 0) or 0) if settings.get("brim_type", "no_brim") != "no_brim" else 0.0
     gap = float(settings.get("extruder_clearance_radius", 0) or 0) + 2.0 * brim + 2.0
+    # as arranged by hand (learn), if every part still fits where it was:
+    # boxes as close as one brim's width (the hand layout had its two joint
+    # keys 14.8 mm apart, their brims run together), not closer
+    as_learned = _fixed_fits(items, brim)
+    if as_learned:
+        items = [dict(it, plate=it["fixed"].get("plate", 1)) for it in items]
+        names = dict(names)
+        for pl in {it["plate"] for it in items}:
+            names.setdefault(pl, f"plate {pl}")
+    else:
+        if layout and layout.get("parts"):
+            print("the learned positions do not fit these parts: packed instead (the learned turns kept)")
+        items, names = _overflow(items, by_object, names, airframe_extruder, brim,
+                                 str(settings.get("enable_prime_tower", "0")) == "1")
+    plates = sorted({it["plate"] for it in items})
+    cols = _columns(len(plates))
+    stride = (BED[0] * (1 + PLATE_GAP), BED[1] * (1 + PLATE_GAP))
     placed = {}
     tower = str(settings.get("enable_prime_tower", "0")) == "1"
     tower_xy = []
@@ -614,7 +833,15 @@ def write(path, items, settings, name, orca_version="2.4.2", plating=PLATING["lw
             # its room, packed like a part (the last one in on_)
             on_ = on_ + [{"name": "prime tower", "size": np.array([*PRIME_TOWER_ROOM, 0.0]),
                           "extruder": airframe_extruder}]
-        if pl in by_object:
+        if as_learned:
+            xy = [(*it["fixed"]["xy"], False) for it in on_[:len(on)]]
+            tw_ = (layout.get("tower") or [])
+            if tower and pl not in by_object:
+                # the tower where it was (its corner, as wipe_tower_x/y keep it)
+                t = tw_[k] if k < len(tw_) else (tw_[0] if tw_ else (7.5, 86.0))
+                tw = float(settings.get("prime_tower_width", 35))
+                xy.append((t[0] + 0.5 * tw, t[1] + 0.5 * PRIME_TOWER_DEPTH, False))
+        elif pl in by_object:
             xy = arrange_row(on_, gap)
         elif all(it["extruder"] == airframe_extruder for it in on_):
             # one material layer by layer: both parts' brims and their tree
@@ -719,18 +946,27 @@ def main():
     ap.add_argument("wing", help="the sim config the CAD was made from, sim/wings/<name>.json")
     ap.add_argument("--out", default=None)
     ap.add_argument("--datadir", default=ORCA, help="OrcaSlicer's configuration directory")
+    ap.add_argument("--learn", metavar="SAVED.3mf", default=None,
+                    help="learn the layout of a project arranged by hand, for this material, then write")
+    ap.add_argument("--no-layout", action="store_true", help="ignore the material's learned layout")
     args = ap.parse_args()
     name = os.path.splitext(os.path.basename(args.wing))[0]
     d = json.load(open(args.wing))
     cad = os.path.join(ROOT, "sim", "cad_out", name)
-    plating = PLATING[d.get("material") or "lwpla"]
-    items = parts(d, cad, plating)
+    material = d.get("material") or "lwpla"
+    plating = PLATING[material]
+    if args.learn:
+        path, lay = learn(args.learn, parts(d, cad, plating), material, args.learn)
+        print(f"learned {len(lay['parts'])} parts' turns and places from {args.learn}: {os.path.relpath(path, ROOT)}")
+    lp = os.path.join(LAYOUTS, f"{material}.json")
+    layout = None if args.no_layout or not os.path.exists(lp) else json.load(open(lp))
+    items = parts(d, cad, plating, layout)
     out = args.out or os.path.join(cad, f"{name}.3mf")
     process, filaments, k_air = presets(d.get("material"))
     settings = project_settings(process=process, filaments=filaments, datadir=args.datadir)
     settings.update(SUPPORT_INTERFACE.get(d.get("material"), {}))
     settings.update(PRIME_TOWER.get(d.get("material"), {}))
-    write(out, items, settings, name, _orca_version(args.datadir), plating)
+    write(out, items, settings, name, _orca_version(args.datadir), plating, layout)
     for it in items:
         sx, sy, sz = it["size"]
         tl = "".join(f"  {k}: {s_['sparse_infill_pattern']}"
