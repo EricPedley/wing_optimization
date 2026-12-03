@@ -16,7 +16,6 @@
   "rootHalfWidth": 0.005,
   "leSweepDeg": 40.944140833462015,
   "quarterChordSweepDeg": 36.04511714383376,
-  "hingeSweepDeg": 21.20379999999999,
   "thicknessRatioRoot": 0.10439633604389978,
   "thicknessRatioTip": 0.11982921463799728,
   "camber": {
@@ -25,7 +24,8 @@
     "a1Tip": 0.08287399000180976,
     "a2Tip": 0.10172410449492407
   },
-  "xHinge": 0.6611747824430414,
+  "xHinge": 0.7423724267560151,
+  "xHingeOuter": 0.5470356189086866,
   "elevonInboardY": 0.008994017856574898,
   "elevonOutboardY": 0.14162154657321846,
   "elevonMaxDeg": 18.28730014139533,

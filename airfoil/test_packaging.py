@@ -154,17 +154,19 @@ def test_the_radial_screws_set_the_boom_on_a_straight_wing():
 
 
 def test_the_built_hinge_has_room_for_its_pivots(built):
-    """The as-built hinge (66% chord, its own elevon span) keeps the axis
-    the pivot's 2.5 mm and a wall inside the wing all along: the constraint
-    is set so the build just meets it."""
+    """The as-built hinge (the Onshape mate's line: 74% chord at the
+    elevon's inboard end, 55% at its outboard end, its own elevon span)
+    keeps the axis the pivot's 2.5 mm and a wall inside the wing all along,
+    with under a millimetre to spare at the ends."""
     import json as _json
     with open(os.path.join(ROOT, "sim", "as_built.json")) as f:
         ab = _json.load(f)
     semi = 0.5 * float(am.unpack(built)["span"])
-    q = with_vars(built, x_hinge=ab["xHinge"], elevon_inboard_frac=ab["elevonInboardY"] / semi)
+    q = with_vars(built, x_hinge=ab["xHinge"], x_hinge_out=ab["xHingeOuter"],
+                  elevon_inboard_frac=ab["elevonInboardY"] / semi)
     r = am.evaluate(q)
     ends, span = (float(v) for v in r["hinge_cover"])
-    assert am.HINGE_COVER <= ends < am.HINGE_COVER + 0.0005
+    assert am.HINGE_COVER <= ends < am.HINGE_COVER + 0.001
     assert span >= am.HINGE_COVER_SPAN
     assert float(am.constraints(q)["hinge_inside"]) == 0.0
 

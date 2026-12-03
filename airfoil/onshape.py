@@ -335,10 +335,10 @@ def derived_variables(p):
     servo_chord = float(g["servo_chord"])
     motor_y = float(g["motor_y"])
 
-    # Elevon chord, which with a constant-chord elevon is one number for the
-    # whole surface -- the reason the hinge line can be drawn parallel to the
-    # trailing edge instead of being constructed station by station.
-    elevon_chord = float(am.elevon_chord_at(mac, x_hinge, mac))
+    # Elevon chord at the mean aerodynamic chord: this sketch draws the hinge
+    # parallel to the trailing edge at that one width (the optimizer's hinge
+    # is airfoil_model.hinge_line_at, which sim.wing_cad builds).
+    elevon_chord = (1.0 - x_hinge) * mac
 
     entries = [
         ("cad_span", LENGTH, span, "Full span, tip to tip"),

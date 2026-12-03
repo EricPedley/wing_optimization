@@ -128,8 +128,6 @@ def strip_wing(am, g, r):
     pf = am.planform_of(g)
     c4_in, c4_out = am.pf_panel_sweeps(pf, 0.25)
     le_in, le_out = am.pf_panel_sweeps(pf, 0.0)
-    # hinge line: x_hinge of the local chord behind the local leading edge
-    h_in, h_out = am.pf_panel_sweeps(pf, g["x_hinge"])
     semi = 0.5 * span
     x_le, z_le = am.pf_le_point(pf, jnp.abs(g["motor_y"]) / semi)
     # the strips interpolate each section's thickness ratio linearly, so
@@ -138,7 +136,7 @@ def strip_wing(am, g, r):
     w = {
         "span": span, "root_chord": rc, "tip_chord": tc, "root_half_width": rhw,
         "le_sweep_deg": le_in,
-        "sweep_c4_deg": c4_in, "hinge_sweep_deg": h_in,
+        "sweep_c4_deg": c4_in,
         # incidence root -> break -> tip, linear in the taper fraction
         "twist_root_deg": pf.inc[0], "twist_break_deg": pf.inc[2],
         "twist_tip_deg": pf.inc[3], "twist_exponent": 1.0,
@@ -151,15 +149,16 @@ def strip_wing(am, g, r):
         "break_chord": pf.chord[2], "tc_break": tau[2],
         "a1_break": pf.a1[2], "a2_break": pf.a2[2],
         "le_sweep_outer_deg": le_out,
-        "sweep_c4_outer_deg": c4_out, "hinge_sweep_outer_deg": h_out,
+        "sweep_c4_outer_deg": c4_out,
         "z_break": pf.z[2], "z_tip": pf.z[3], "cgZ": r["cg_height"],
         "lift_cutoff_sweep_deg": am.MAX_PANEL_SWEEP_DEG,
         "parasite_cda": powertrain.PARASITE_CDA,
-        "x_hinge": g["x_hinge"],
+        # the hinge: its chord fraction at each end of the elevon
+        "x_hinge": g["x_hinge"], "x_hinge_outer": g["x_hinge_out"],
         "elevon_in": g["elevon_inboard_y"], "elevon_out": g["elevon_outboard_y"],
         # the motors on their section's leading edge (motor_z is aero, down)
         "motor_y": g["motor_y"], "motor_x_aft": x_le - g["motor_standoff"],
-        "motor_z": -z_le, "cgX": r["cg_station"], "prop_diameter": am.PROP_DIAMETER,
+        "motor_z": -(z_le + g["motor_dz"]), "cgX": r["cg_station"], "prop_diameter": am.PROP_DIAMETER,
         "cl_max_base": am.CL_MAX_BASE, "cl_max_camber_gain": am.CL_MAX_CAMBER_GAIN,
         "cl_max_tc_gain": am.CL_MAX_TC_GAIN, "cl_max_tc_ref": am.CL_MAX_TC_REF,
         "cl_max_re_gain": am.CL_MAX_RE_GAIN, "cl_max_re_ref": am.CL_MAX_RE_REF,
@@ -314,8 +313,26 @@ def evaluate(am, g, r):
         "l_beta": (M[2, 0] - M[3, 0]) / 4.0,       # N m / deg, at cruise alpha
         "n_beta": (M[2, 2] - M[3, 2]) / 4.0,
         **_closed_loop(r, (M[10, 1] - M[11, 1]) / 2.0, my_per_deg),
+        **hover_trim(w, s, r),
         **_closed_loop_lateral(am, g, r, F, M, dMp, dMr),
     }
+
+
+def hover_trim(w, s, r):
+    """The symmetric elevon deflection that holds pitch in a still-air hover,
+    degrees: thrust for the weight, the wing in its own prop wash, the thrust
+    line wherever the motors put it.  The moment is linear in the deflection
+    across the throw (the washed elevons are well below their stall), so one
+    secant across +-10 deg is the trim."""
+    T = r["mass"] * 9.81 / 2.0
+    vel = jnp.array([1e-3, 0.0, 0.0])        # still air; away from 0/0
+    M = wing_jax.forces_moments(w, s, vel, jnp.zeros(3),
+                                jnp.array([[-10.0, -10.0], [10.0, 10.0]]),
+                                jnp.stack([T, T]))[1][:, 1]
+    slope = (M[1] - M[0]) / 20.0
+    slope = jnp.where(jnp.abs(slope) > 1e-12, slope, -1e-12)
+    m0 = 0.5 * (M[0] + M[1])
+    return {"eta_hover": -m0 / slope, "hover_my0": m0}
 
 
 def _pole_margin(a2, a1, a0):

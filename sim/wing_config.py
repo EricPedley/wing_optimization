@@ -38,7 +38,6 @@ class Params:
         self.root_half_width = doc["rootHalfWidth"]
         self.le_sweep_deg = doc["leSweepDeg"]
         self.sweep_c4_deg = doc.get("quarterChordSweepDeg", 0.0)
-        self.hinge_sweep_deg = doc.get("hingeSweepDeg", 0.0)
         # geometric twist at the tip, linear from the root; washout < 0
         self.twist_tip_deg = doc.get("twistTipDeg", 0.0)
         # spanwise shape of the twist and of the root->tip camber blend: t^n
@@ -72,9 +71,12 @@ class Params:
         self.a2_break = b.get("a2", lin(self.a2_root, self.a2_tip, tbb))
         self.le_sweep_outer_deg = b.get("leSweepOuterDeg", self.le_sweep_deg)
         self.sweep_c4_outer_deg = b.get("quarterChordSweepOuterDeg", self.sweep_c4_deg)
-        self.hinge_sweep_outer_deg = b.get("hingeSweepOuterDeg", self.hinge_sweep_deg)
 
+        # the hinge: straight from xHinge of the chord at the elevon's
+        # inboard end to xHingeOuter at its outboard end (one fraction: the
+        # same at both)
         self.x_hinge = doc["xHinge"]
+        self.x_hinge_outer = doc.get("xHingeOuter", self.x_hinge)
         self.elevon_in = doc["elevonInboardY"]
         self.elevon_out = doc["elevonOutboardY"]
         self.elevon_max_deg = doc["elevonMaxDeg"]

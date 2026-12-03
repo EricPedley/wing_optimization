@@ -54,6 +54,9 @@ def use_fp32_solve(on=True):
 N_FRONT = 3
 N_AFT = 2
 N_CHORD = N_FRONT + N_AFT
+# A strip's hinge chord fraction is held inside these, so neither side of
+# the hinge loses its panels (TailsitterPhysics clamps the same).
+XH_MIN, XH_MAX = 0.05, 0.95
 WAKE_LENGTH = 1000.0      # m, how far the trailing legs run
 
 RHO = 1.225
@@ -62,9 +65,12 @@ DEG2RAD = np.pi / 180.0
 
 WING_KEYS = (
     "span", "root_chord", "tip_chord", "root_half_width", "le_sweep_deg",
-    "sweep_c4_deg", "hinge_sweep_deg", "twist_tip_deg", "twist_exponent",
+    "sweep_c4_deg", "twist_tip_deg", "twist_exponent",
     "camber_blend_exponent", "tc_root", "tc_tip",
-    "a1_root", "a2_root", "a1_tip", "a2_tip", "x_hinge", "elevon_in",
+    "a1_root", "a2_root", "a1_tip", "a2_tip",
+    # the hinge: chord fractions at the elevon's inboard and outboard ends,
+    # a straight line between them (strips)
+    "x_hinge", "x_hinge_outer", "elevon_in",
     "elevon_out", "motor_y", "motor_x_aft", "motor_z", "cgX", "prop_diameter",
     "cl_max_base", "cl_max_camber_gain", "cl_max_tc_gain", "cl_max_tc_ref",
     "cl_max_re_gain", "cl_max_re_ref", "cl_max_ceiling", "flap_effectiveness",
@@ -74,7 +80,7 @@ WING_KEYS = (
     # the break section between root and tip (wing_config.Params fills in the
     # straight line when a config has none)
     "break_t", "break_chord", "tc_break", "a1_break", "a2_break",
-    "le_sweep_outer_deg", "sweep_c4_outer_deg", "hinge_sweep_outer_deg",
+    "le_sweep_outer_deg", "sweep_c4_outer_deg",
     # incidence at the root and the break (the tip's is twist_tip_deg), on
     # the same t^n scale as the camber, and the leading-edge heights of the
     # break and tip sections above the root chord plane (m, up), and the
@@ -163,6 +169,21 @@ def strips(w, n=33):
         return (pw(tt, tb, w["root_chord"], w["break_chord"], w["tip_chord"]),
                 tan_in * jnp.minimum(at, yb) + tan_out * jnp.maximum(at - yb, 0.0),
                 pw(tt, tb, 0.0, w["z_break"], w["z_tip"]))
+    # The hinge: straight in plan from x_hinge of the chord at the elevon's
+    # inboard end to x_hinge_outer at its outboard end -- the line
+    # sim.wing_mesh draws and sim.wing_cad builds.  Each strip's elevon is
+    # what lies behind it there, so its chord fraction varies along the
+    # span; a strip off the elevon takes the nearer end's (it has no flap,
+    # the fraction only places its lattice's panel edge).
+    e_in, e_out = w["elevon_in"], w["elevon_out"]
+    c_in, le_in, _ = loft(e_in)
+    c_out, le_out, _ = loft(e_out)
+    hx_in = le_in + w["x_hinge"] * c_in
+    tan_h = (le_out + w["x_hinge_outer"] * c_out - hx_in) / jnp.maximum(e_out - e_in, 1e-9)
+    ah = jnp.clip(ay, e_in, e_out)
+    c_h, le_h, _ = loft(ah)
+    xh = jnp.clip((hx_in + tan_h * (ah - e_in) - le_h) / jnp.maximum(c_h, 1e-9),
+                  XH_MIN, XH_MAX)
     # dihedral of the strip's panel, from the leading-edge heights (0 on the
     # centre strip, which is a flat prism of the root)
     gam_in = jnp.arctan2(w["z_break"], jnp.maximum(yb, 1e-9))
@@ -180,9 +201,10 @@ def strips(w, n=33):
         # leading-edge height above the root chord plane, m (up)
         zUp=pw(t, tb, 0.0, w["z_break"], w["z_tip"]),
         gam=jnp.where(tapered, jnp.where(outer, gam_out, gam_in), 0.0),
-        # quarter-chord and hinge sweep of the strip's panel (0 on the centre strip)
+        # quarter-chord sweep of the strip's panel (0 on the centre strip),
+        # and the hinge's sweep and chord fraction there
         lam=jnp.where(tapered, jnp.where(outer, w["sweep_c4_outer_deg"], w["sweep_c4_deg"]), 0.0) * DEG2RAD,
-        lam_h=jnp.where(outer, w["hinge_sweep_outer_deg"], w["hinge_sweep_deg"]) * DEG2RAD,
+        lam_h=jnp.full(n, jnp.arctan(tan_h)), xh=xh,
         flap=flap, right=y > 0.0)
     s["lift"] = lift_scale(s["lam"], w["lift_cutoff_sweep_deg"])
     # The centre strip lifts only over the part of its chord that overlaps
@@ -227,10 +249,11 @@ def winglet_loft(wl, u):
 
 def winglet_point(w, u, side, xi):
     """Aero points about the CG xi along the winglet's chord at u (broadcast
-    over u's and xi's leading axes: u (m,), xi (k,) -> (m, k, 3))."""
+    over u's and xi's leading axes: u (m,), xi (k,) or (m, k) -> (m, k, 3))."""
     c, le, y, z = winglet_loft(w["winglet"], u)[:4]
-    u_ = lambda a: a[:, None] + 0.0 * xi[None, :]
-    return jnp.stack([w["cgX"] - (le[:, None] + xi[None, :] * c[:, None]),
+    xi = jnp.broadcast_to(xi, (u.shape[0], xi.shape[-1]))
+    u_ = lambda a: a[:, None] + 0.0 * xi
+    return jnp.stack([w["cgX"] - (le[:, None] + xi * c[:, None]),
                       u_(side * y), u_(w["cgZ"] - z)], -1)
 
 
@@ -255,7 +278,7 @@ def winglet_strips(w, side):
     return dict(
         y=side * y, dy=jnp.abs(d[:, 1]), t=full(1.0), chord=c, tc=tc, leX=le, a1=a1, a2=a2,
         twist=tw, twist0=full(w["twist_root_deg"] * DEG2RAD), zUp=z,
-        gam=jnp.arctan2(-d[:, 2], jnp.abs(d[:, 1])), lam=lam, lam_h=lam,
+        gam=jnp.arctan2(-d[:, 2], jnp.abs(d[:, 1])), lam=lam, lam_h=lam, xh=full(w["x_hinge"]),
         flap=full(0.0), right=full(side > 0), lift=lift_scale(lam, w["lift_cutoff_sweep_deg"]),
         xLift=le + 0.25 * c, camber_max=camber_max(a1, a2),
         s_hat=s_hat, z_down=z_down, c_flat=side * jnp.cross(s_hat, z_down), ds=ds, k_len=nd / ds,
@@ -295,12 +318,14 @@ def _segment(p, a, b):
 
 def chord_stations(x_hinge):
     """Chord fractions of the lattice: panel edges (N_CHORD + 1), bound legs
-    and flow-tangency points (N_CHORD each), and which panels are elevon."""
-    front = jnp.linspace(0.0, 1.0, N_FRONT + 1) * x_hinge
-    aft = x_hinge + jnp.linspace(0.0, 1.0, N_AFT + 1)[1:] * (1.0 - x_hinge)
-    edges = jnp.concatenate([front, aft])
-    d = edges[1:] - edges[:-1]
-    return (edges, edges[:-1] + 0.25 * d, edges[:-1] + 0.75 * d,
+    and flow-tangency points (N_CHORD each), and which panels are elevon.
+    x_hinge may be per strip, (n,): then each is (n, ...)."""
+    xh = jnp.asarray(x_hinge)[..., None]
+    front = jnp.linspace(0.0, 1.0, N_FRONT + 1) * xh
+    aft = xh + jnp.linspace(0.0, 1.0, N_AFT + 1)[1:] * (1.0 - xh)
+    edges = jnp.concatenate([front, aft], -1)
+    d = edges[..., 1:] - edges[..., :-1]
+    return (edges, edges[..., :-1] + 0.25 * d, edges[..., :-1] + 0.75 * d,
             jnp.arange(N_CHORD) >= N_FRONT)
 
 
@@ -318,28 +343,34 @@ def _lattice(w, s, loft):
     n = y.shape[0]
     nw = s["u0"].shape[0] // 2 if "u0" in s else 0
     nm = n - 2 * nw
-    _, xi_b, xi_c, flap_panel = chord_stations(w["x_hinge"])
+    # each strip's own chord stations: the hinge is a panel edge
+    _, xi_b, xi_c, flap_panel = chord_stations(s["xh"])
 
     def pts(yy, xi):
+        """xi (N_CHORD,) or per strip (n, N_CHORD)."""
         c, le, z = loft(jnp.abs(yy))
+        xi = jnp.broadcast_to(xi, (yy.shape[0], N_CHORD))
         return jnp.stack(jnp.broadcast_arrays(
-            w["cgX"] - (le[:, None] + xi[None, :] * c[:, None]),
-            yy[:, None] + 0.0 * xi[None, :],
-            w["cgZ"] - z[:, None] + 0.0 * xi[None, :]), -1)        # (n, N_CHORD, 3)
+            w["cgX"] - (le[:, None] + xi * c[:, None]),
+            yy[:, None] + 0.0 * xi,
+            w["cgZ"] - z[:, None] + 0.0 * xi), -1)                 # (n, N_CHORD, 3)
     one = jnp.ones(N_CHORD)
     ym, dym = y[:nm], dy[:nm]
+    xb_m, xc_m = xi_b[:nm], xi_c[:nm]
     # edges a and b of each strip's bound legs (+y on both halves), and
     # where its trailing legs leave the wing (the edges' TE)
-    edge = {"A": pts(ym - 0.5 * dym, xi_b), "B": pts(ym + 0.5 * dym, xi_b),
-            "TEa": pts(ym - 0.5 * dym, one), "TEb": pts(ym + 0.5 * dym, one), "P": pts(ym, xi_c)}
+    edge = {"A": pts(ym - 0.5 * dym, xb_m), "B": pts(ym + 0.5 * dym, xb_m),
+            "TEa": pts(ym - 0.5 * dym, one), "TEb": pts(ym + 0.5 * dym, one), "P": pts(ym, xc_m)}
     if nw:
         # (u0, u1, uc are the winglet strips' alone: right, then left)
-        for sl, side in ((slice(0, nw), 1.0), (slice(nw, 2 * nw), -1.0)):
+        for k, side in ((0, 1.0), (1, -1.0)):
+            sl = slice(k * nw, (k + 1) * nw)
             u0, u1, uc = s["u0"][sl], s["u1"][sl], s["uc"][sl]
             ua, ub = (u0, u1) if side > 0 else (u1, u0)
-            add = {"A": winglet_point(w, ua, side, xi_b), "B": winglet_point(w, ub, side, xi_b),
+            xb_w, xc_w = xi_b[nm + k * nw:nm + (k + 1) * nw], xi_c[nm + k * nw:nm + (k + 1) * nw]
+            add = {"A": winglet_point(w, ua, side, xb_w), "B": winglet_point(w, ub, side, xb_w),
                    "TEa": winglet_point(w, ua, side, one), "TEb": winglet_point(w, ub, side, one),
-                   "P": winglet_point(w, uc, side, xi_c)}
+                   "P": winglet_point(w, uc, side, xc_w)}
             edge = {k: jnp.concatenate([edge[k], add[k]]) for k in edge}
     A, B, TEa, TEb, P = (edge[k].reshape(-1, 3) for k in ("A", "B", "TEa", "TEb", "P"))
     far = jnp.array([-WAKE_LENGTH, 0.0, 0.0])
@@ -360,7 +391,7 @@ def _lattice(w, s, loft):
     G = inv @ E                                                    # (N, n)
     H = E.T @ G
     # control-point arms and the camber slope / elevon mask at each panel
-    xi_cp = jnp.broadcast_to(xi_c, (n, N_CHORD))
+    xi_cp = xi_c
     # slope of airfoil_model.camber_line, the drawn section: the Glauert
     # series plus the A2/3 ramp that puts its trailing edge on the chord line
     th_cp = jnp.arccos(jnp.clip(1.0 - 2.0 * xi_cp, -1.0, 1.0))
@@ -377,7 +408,7 @@ def _lattice(w, s, loft):
     return dict(vlm_inv=inv, vlm_H=H, vlm_G=G, vlm_P=P, vlm_slope=jnp.arctan(slope).reshape(-1),
                 **legs,
                 vlm_flap=jnp.broadcast_to(flap_panel, (n, N_CHORD)).reshape(-1),
-                vlm_w2d=_w2d(w["x_hinge"]))
+                vlm_w2d=jax.vmap(_w2d)(s["xh"]))
 
 
 def _w2d(x_hinge):
@@ -523,15 +554,23 @@ def flow(w, s, vel, omega, elevons, thrust_rl):
         excess = jnp.maximum(jnp.abs(deg) - w["flap_stall_deg"], 0.0)
         lost = excess - wid * (1.0 - jnp.exp(-excess / wid))
         eff = w["flap_effectiveness"] * (1.0 - lost / jnp.maximum(jnp.abs(deg), w["flap_stall_deg"]))
-        th = jnp.arccos(jnp.clip(1.0 - 2.0 * w["x_hinge"], -1.0 + 1e-9, 1.0 - 1e-9))
-        th_r = jnp.arccos(jnp.clip(1.0 - 2.0 * (1.0 - w["x_hinge"]), -1.0 + 1e-9, 1.0 - 1e-9))
+        th = jnp.arccos(jnp.clip(1.0 - 2.0 * s["xh"], -1.0 + 1e-9, 1.0 - 1e-9))
+        th_r = jnp.arccos(jnp.clip(1.0 - 2.0 * (1.0 - s["xh"]), -1.0 + 1e-9, 1.0 - 1e-9))
         lift_fwd = 2.0 * (jnp.pi - th + jnp.sin(th)) * eff
         mom_fwd = 0.25 * (jnp.sin(2.0 * th) - 2.0 * jnp.sin(th)) * eff
         lift_rev = -2.0 * (th_r - jnp.sin(th_r)) * eff
         fls = jnp.where(rev, lift_rev, lift_fwd)
         fms = jnp.where(rev, 0.0, mom_fwd)
-        ch = jnp.cos(s["lam_h"]) / jnp.cos(lam)
-        scale = jnp.where(lam != 0.0, ch * ch, 1.0)
+        # The section is the flow normal to the c/4 line; the elevon turns
+        # about its own hinge.  Turned delta about a hinge swept lam_h, its
+        # surface takes delta cos(lam_h) out of the onset flow (the
+        # streamwise deflection), which in the section's frame (speed
+        # V cos lam) is an angle delta cos(lam_h) / cos(lam): the factor.
+        # The lattice below turns its elevon panels about the c/4 line by
+        # the same effective angle, which puts that same normal velocity
+        # through them.  A hinge on the c/4 line gives simple sweep
+        # theory's cos^2 lam overall.
+        scale = jnp.cos(s["lam_h"]) / jnp.cos(lam)
         fls = s["flap"] * fls * scale           # s["flap"]: the strip's share on the elevon
         fms = s["flap"] * fms * scale
         delta = deg * DEG2RAD
@@ -545,7 +584,7 @@ def flow(w, s, vel, omega, elevons, thrust_rl):
         kf = jnp.where(rev, 0.0, w["flap_clmax_keep"] * fls * delta / (2.0 * jnp.pi))
         flap_m = fms * delta
         # deflected plain flap profile drag (none in reversed flow)
-        flap_cd = jnp.where(~rev, s["flap"] * w["flap_drag_k"] * (1.0 - w["x_hinge"])
+        flap_cd = jnp.where(~rev, s["flap"] * w["flap_drag_k"] * (1.0 - s["xh"])
                             * jnp.sin(delta) ** 2, 0.0)
 
         # lattice right-hand side: the onset flow through each panel's
@@ -560,7 +599,7 @@ def flow(w, s, vel, omega, elevons, thrust_rl):
         gam_lin = s["vlm_inv"] @ rhs
         gam0 = gam_lin.reshape(-1, N_CHORD).sum(1)
         # the same strip as an infinite 2D section: its angle with no 3D flow
-        a_2d = (rhs.reshape(-1, N_CHORD) @ s["vlm_w2d"]) / (jnp.pi * vfl)
+        a_2d = jnp.sum(rhs.reshape(-1, N_CHORD) * s["vlm_w2d"], -1) / (jnp.pi * vfl)
 
         # Stall: clip each strip's 2D input at its section's stall angle (all
         # of it when reversed; the share it keeps past the lift cutoff or on

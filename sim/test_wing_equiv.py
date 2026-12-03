@@ -156,8 +156,7 @@ def broken_wing(tmp_path, camber_exp=1.5):
         "thicknessRatio": 0.5 * (doc["thicknessRatioRoot"] + doc["thicknessRatioTip"]) + 0.01,
         "a1": doc["camber"]["a1Root"] - 0.02,
         "leSweepOuterDeg": doc["leSweepDeg"] - 8.0,
-        "quarterChordSweepOuterDeg": doc["quarterChordSweepDeg"] + 6.0,
-        "hingeSweepOuterDeg": doc["hingeSweepDeg"] - 4.0}
+        "quarterChordSweepOuterDeg": doc["quarterChordSweepDeg"] + 6.0}
     path = tmp_path / "broken.json"
     path.write_text(json.dumps(doc))
     return str(path)
@@ -189,6 +188,42 @@ def sectioned_wing(tmp_path):
 
 def test_cpp_python_equivalence_sections(tmp_path):
     check(compare(make_grid(), sectioned_wing(tmp_path)))
+
+
+def skewed_hinge_wing(tmp_path):
+    """The sectioned wing with its hinge off a constant chord fraction: 62%
+    at the elevon's inboard end, 80% at its outboard end, so the hinge is
+    swept less than the chord lines and each strip's elevon is its own
+    share of the chord."""
+    import json
+    with open(sectioned_wing(tmp_path)) as f:
+        doc = json.load(f)
+    doc["xHinge"] = 0.62
+    doc["xHingeOuter"] = 0.80
+    path = tmp_path / "skewed.json"
+    path.write_text(json.dumps(doc))
+    return str(path)
+
+
+def test_cpp_python_equivalence_skewed_hinge(tmp_path):
+    check(compare(make_grid(), skewed_hinge_wing(tmp_path)))
+
+
+def test_hinge_fraction_follows_line(tmp_path):
+    """On a straight-tapered wing a hinge at one chord fraction is that
+    fraction on every strip; a skewed one runs between its two ends."""
+    import json
+    with open(AS_BUILT) as f:
+        doc = json.load(f)
+    doc.pop("xHingeOuter", None)
+    s = wing_jax.strips(wing_jax.wing_from_params(wing_config.Params(doc)))
+    np.testing.assert_allclose(np.asarray(s["xh"]), doc["xHinge"], atol=1e-6)
+    doc["xHinge"], doc["xHingeOuter"] = 0.6, 0.8
+    s = wing_jax.strips(wing_jax.wing_from_params(wing_config.Params(doc)))
+    on = (np.asarray(s["flap"]) > 0.99) & (np.asarray(s["y"]) > 0.0)
+    xh = np.asarray(s["xh"])[on]
+    assert xh.min() > 0.6 - 1e-6 and xh.max() < 0.8 + 1e-6
+    assert np.all(np.diff(xh) > 0.0)
 
 
 def rounded_tip_wing(tmp_path):
