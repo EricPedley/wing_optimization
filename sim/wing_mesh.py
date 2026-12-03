@@ -223,7 +223,8 @@ def build(d):
     """(body triangles, elevon triangles, hinge dict) for a wing config."""
     th, cb = _section_fns()
     semi = 0.5 * d["span"]
-    e_in, e_out, xh = d["elevonInboardY"], d["elevonOutboardY"], d["xHinge"]
+    e_in, e_out = d["elevonInboardY"], d["elevonOutboardY"]
+    xh_in, xh_out = d["xHinge"], d.get("xHingeOuter", d["xHinge"])
     rhw = d["rootHalfWidth"]
     kinks = [rhw + d["break"]["t"] * (semi - rhw)] if "break" in d else []
     kinks += [rhw]                  # the centre strip's edge, where taper starts
@@ -232,20 +233,13 @@ def build(d):
     flap = ays[(ays >= e_in - 1e-12) & (ays <= e_out + 1e-12)]
     outer = ays[ays >= e_out - 1e-12]
 
-    # The hinge is the straight line the physics hinges on: swept at
-    # hingeSweepDeg, through the mean hinge chord fraction xHinge at the
-    # middle of the elevon -- so its chord fraction varies along the span.
+    # The hinge is the straight line the physics hinges on: through xHinge
+    # of the chord at the elevon's inboard end and xHingeOuter at its
+    # outboard end -- so its chord fraction varies along the span.
     chord = lambda ay: section_geom(d, ay)[0]
     le = lambda ay: section_geom(d, ay)[5]
-    if "break" in d:
-        # a hinge is straight: through xHinge of the chord at the elevon's
-        # two ends (the physics sweeps it panel by panel)
-        h0, h1 = le(e_in) + xh * chord(e_in), le(e_out) + xh * chord(e_out)
-        hinge_aft = lambda ay: h0 + (h1 - h0) * (ay - e_in) / max(e_out - e_in, 1e-9)
-    else:
-        mid = 0.5 * (e_in + e_out)
-        tan_h = np.tan(np.radians(d.get("hingeSweepDeg", d["leSweepDeg"])))
-        hinge_aft = lambda ay: le(mid) + xh * chord(mid) + tan_h * (ay - mid)
+    h0, h1 = le(e_in) + xh_in * chord(e_in), le(e_out) + xh_out * chord(e_out)
+    hinge_aft = lambda ay: h0 + (h1 - h0) * (ay - e_in) / max(e_out - e_in, 1e-9)
     xh_at = lambda ay: float(np.clip((hinge_aft(ay) - le(ay)) / chord(ay), 0.05, 0.98))
     zero, one = (lambda ay: 0.0), (lambda ay: 1.0)
 

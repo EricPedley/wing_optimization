@@ -31,7 +31,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 STRUCTURE = ("fuselage", "wing_left", "wing_right", "wingtip_left", "wingtip_right",
              "elevon_left", "elevon_right")
-PRINTED = ("fc_plate", "battery_clip", "motor_mount_left", "motor_mount_right",
+PRINTED = ("fc_plate", "bay_cover", "motor_mount_left", "motor_mount_right",
+           "vtx_cover",
            "servo_cover_left", "servo_cover_right", "joint_key_left", "joint_key_right",
            "tip_key_left", "tip_key_right")
 PARTS = {
@@ -45,6 +46,12 @@ PARTS = {
     "rod_right": ("reference/rod_right.stl", "#222222"),
     "motor_left": ("reference/motor_left.stl", "#7A4FBF"),
     "motor_right": ("reference/motor_right.stl", "#7A4FBF"),
+    # the FPV payload (sim.wing_cad payload)
+    "camera": ("reference/camera.stl", "#C0392B"),
+    "camera_down": ("reference/camera_down.stl", "#C0392B"),
+    "vtx": ("reference/vtx.stl", "#16A085"),
+    "gps": ("reference/gps.stl", "#D35400"),
+    "lollipop": ("reference/lollipop.stl", "#8E44AD"),
 }
 PRINTED_COLOR = "#8FB8C8"
 STRUCTURE_COLOR = "#C9CDD3"
@@ -210,7 +217,7 @@ def main():
         ("y", ry, f"M. Along the control rod, y = {ry:.1f} mm", "M_rod", side, None),
         ("x", 0.5 * (bx0 + fx), f"E. x = {0.5 * (bx0 + fx):.0f} mm: battery and FC, forward", "E_fc_fwd", span, None),
         ("x", fx, f"F. x = {fx:.0f} mm: FC centre, on the cell", "F_fc", span, None),
-        ("x", 0.5 * (fx + bx1), f"G. x = {0.5 * (fx + bx1):.0f} mm: battery aft of the FC, clip", "G_battery_aft", span, None),
+        ("x", 0.5 * (fx + bx1), f"G. x = {0.5 * (fx + bx1):.0f} mm: battery aft of the FC", "G_battery_aft", span, None),
         ("x", sx, f"H. x = {sx:.0f} mm: servos", "H_servo", span, None),
         ("x", L["motor"]["mountX"] * 1e3 + 3.5, "I. Through the motor mounts", "I_motor_mount", span, None),
         ("z", -9.0, "J. Plan, z = -9 mm: the battery", "J_plan_battery", plan, None),
@@ -218,6 +225,21 @@ def main():
         ("z", 2.5, "L. Plan, z = +2.5 mm: servos and motors", "L_plan_servo", plan, None),
         ("x", fx, "N. Through the USB plug, beside the cell", "N_fc_plug", span, None),
     ]
+    fit = os.path.join(out, "fit.json")
+    pl = json.load(open(fit)).get("payload") if os.path.exists(fit) else None
+    if pl:
+        vx = 0.5e3 * (L["vtx"]["xFwd"] + L["vtx"]["xAft"])
+        cuts += [
+            ("x", pl["camera_pivot"][0], "P. Through the camera's pivot", "P_camera_pivot", span, None),
+            ("x", vx, f"Q. x = {vx:.0f} mm: VTX", "Q_vtx", span, None),
+            ("x", pl["dipole_x"], f"R. x = {pl['dipole_x']:.1f} mm: the dipole's groove", "R_dipole", span, None),
+            ("x", pl["lollipop"][0], f"W. x = {pl['lollipop'][0]:.0f} mm: lollipop", "W_lollipop", span, None),
+            ("y", pl["lollipop"][1], f"U. y = {pl['lollipop'][1]:.0f} mm: lollipop", "U_lollipop", side, None),
+            *([("x", pl["gps"][0], f"S. x = {pl['gps'][0]:.0f} mm: GPS", "S_gps", span, None),
+               ("y", pl["gps"][1], f"T. y = {pl['gps'][1]:.0f} mm: GPS", "T_gps", side, None)]
+              if pl["gps"] else []),
+            ("z", -6.0, "V. Plan, z = -6 mm: the belly's pockets", "V_plan_belly", plan, None),
+        ]
     tot = 0
     for axis, at, title, nm, lim, cg in cuts:
         hits, thin = cut(m, axis, at, title, nm, sdir, lim, cg)

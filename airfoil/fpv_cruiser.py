@@ -15,8 +15,10 @@ acro designs (airfoil_model, lateral), with:
              bench table for that pair) or --kv / --prop, throttle capped to
              hold each ESC channel to ESC_MAX_CURRENT; a 680 mAh 1S LiPo or a
              3000 mAh 18650 (--battery, BATTERIES); and the built wing's
-             avionics plus a 10 g VTX and camera (4 g camera at the nose, the
-             VTX with the FC) and a 5 g GPS with the FC.
+             avionics plus the FPV payload (CAMERA_MASS ... DIPOLE_MASS): the
+             camera at the nose, the VTX packaged in its own pocket
+             (vtx_station), the GPS and antennas with the FC; printed in
+             --material.
   objective  the time to fly DISTANCE on USABLE_ENERGY: the fastest level
              cruise speed whose DISTANCE / V x electrical power fits in it,
              and at which full-throttle thrust (at the end-of-flight cell
@@ -78,8 +80,54 @@ MOTOR_BARE = 0.0044             # kg
 MOTOR_BELL_DIAMETER = 0.0153    # m
 MOTOR_LENGTH = 0.0105           # m, mount face to the bell's top
 MOTOR_SHAFT_PROUD = 0.0040      # m
-PAYLOAD_MASS = 0.010 + 0.005    # kg: VTX and camera, GPS
-PAYLOAD_NOSE_MASS = 0.004       # kg: the camera, at the nose
+# Its mount: 4 x M2 on a 9 mm circle (the diagonal of a 6.4 mm square), as on
+# the thrust stand (thrust_stand/thrust_stand.scad).  The screw heads behind
+# the flange reach 6.5 mm out, so the nacelle is the bell's width, not the
+# as-built 11 mm.
+MOTOR_MOUNT = {"holes": 4, "circle": 0.009, "screwDiameter": 0.002, "angleDeg": 45.0}
+BOOM_DIAMETER = 0.015           # m
+# What sim.wing_cad builds the pockets from, written into the sim config
+# (sim_wing) and set on airfoil_model there before it builds.
+CAD_CONSTANTS = ("BATTERY_LENGTH", "BATTERY_WIDTH", "BATTERY_THICKNESS",
+                 "MOTOR_BELL_DIAMETER", "MOTOR_LENGTH", "MOTOR_SHAFT_PROUD",
+                 "MOTOR_BODY_LENGTH", "BOOM_DIAMETER", "PROP_DIAMETER",
+                 "VTX_SIZE", "CAMERA_LENGTH", "CAMERA_SIZE", "CAMERA_FACE_X",
+                 "CAMERA_PIVOT", "CAMERA_BARREL", "CAMERA_TILT", "CAMERA_CLEAR")
+# The payload, weighed: the camera at the nose (its lens at the leading
+# edge, its 15.5 mm body behind it); the VTX in its own pocket on the
+# centreline (airfoil_model.VTX_*: vtx_station places it); and in the belly
+# skin with the board, the GPS and the VTX's lollipop antenna either side of
+# the centreline (2 g against 3 g, so the GPS 2/3 as far out) and the
+# receiver's 60 mm T dipole across it.  The dipole is ASSUMED 1 g: weigh it.
+CAMERA_MASS = 0.0035            # kg
+CAMERA_LENGTH = 0.0155          # m, lens face to the back of the body
+VTX_MASS = 0.006                # kg
+GPS_MASS = 0.003                # kg, 15 x 15 x 4 mm
+LOLLIPOP_MASS = 0.002           # kg
+DIPOLE_MASS = 0.001             # kg, ASSUMED
+# The camera, the VTX, the cell and the board share one cavity under one
+# cover, with no walls between them: everything is wired up before it goes
+# in.  The VTX only keeps clear of the cell's bay (its connector's room) and
+# of the camera and the board.
+VTX_CELL_GAP = 0.0              # m
+VTX_GAP = 0.0005                # m
+# The VTX may rest on the cell, ahead of the board on it (not on the board).
+VTX_ON_CELL = True
+# The bay cover under the cell, at its thickest (sim.wing_cad COVER_AFT), and
+# its clearance: the cell rests on it.
+BATTERY_COVER = 0.0018 + 0.0003  # m
+PAYLOAD_MASS = CAMERA_MASS + VTX_MASS + GPS_MASS + LOLLIPOP_MASS + DIPOLE_MASS
+PAYLOAD_NOSE_MASS = CAMERA_MASS
+# The camera's lens face this far into the nose (airfoil_model.CAMERA_*): its
+# path from level to straight down has to fit under the top skin.
+CAMERA_FACE_X = 0.0             # m aft of the root LE: the lens at the leading edge
+# Measured off its model (Onshape "Protos": Camera): a 9 mm lens barrel 10.5 mm
+# long ahead of a 14 x 12 x 5 mm body, the side screws' axis 5.9 mm ahead of
+# the body's back face (9.6 mm behind the lens face) at mid height.  Turning
+# about it the body stays inside ~8.5 mm; the barrel swings out ahead and down.
+CAMERA_PIVOT = 0.0096           # m
+CAMERA_BARREL = (0.0105, 0.0045)  # m, long and radius
+PAYLOAD_NOSE_X = CAMERA_FACE_X + 0.5 * CAMERA_LENGTH   # m aft of the root LE
 HOVER_AUTHORITY = 17.0          # rad/s^2, pitch and roll in hover
 
 V_GRID = np.linspace(8.0, 32.0, 17)   # m/s, 1.5 apart
@@ -87,16 +135,23 @@ TRIM_TOL = 0.01                 # trim residual a speed may leave (aero3d)
 CONFIG = {}                     # what configure() was last given
 
 
-def configure(battery="lipo680", prop=None, kv=11000.0):
+def configure(battery="lipo680", prop=None, kv=11000.0, material="lwpla", direct_drive=False,
+              goal="speed"):
     """Point airfoil_model and sim.powertrain at the cruiser: ``battery`` a
     BATTERIES key, ``prop`` (diameter m, pitch m, blades, mass kg) or None for
-    the bench-fitted HQ 65 mm, ``kv`` the Specter 1202.5's winding."""
-    global USABLE_ENERGY, V_END
+    the bench-fitted HQ 65 mm, ``kv`` the Specter 1202.5's winding,
+    ``material`` an airfoil_model.MATERIALS key, ``direct_drive`` the
+    servos on the hinge (airfoil_model.DIRECT_DRIVE) as pod_abs's are."""
+    global USABLE_ENERGY, V_END, GOAL
     import airfoil.airfoil_model as am
     from sim import powertrain as pt
     b = BATTERIES[battery]
     CONFIG.clear()
-    CONFIG.update(battery=battery, prop=list(prop) if prop else None, kv=kv)
+    CONFIG.update(battery=battery, prop=list(prop) if prop else None, kv=kv, material=material,
+                  direct_drive=bool(direct_drive), goal=goal)
+    GOAL = goal
+    am.DIRECT_DRIVE = bool(direct_drive)
+    am.use_material(material)
     USABLE_ENERGY = b["mah"] * 3.6 * b["v_mean"] * b["usable"]
     V_END = b["v_end"]
     pt.use("ex1202_hq65")
@@ -117,15 +172,20 @@ def configure(battery="lipo680", prop=None, kv=11000.0):
     am.MOTOR_LENGTH = MOTOR_LENGTH
     am.MOTOR_SHAFT_PROUD = MOTOR_SHAFT_PROUD
     am.MOTOR_BODY_LENGTH = MOTOR_LENGTH + 0.5 * MOTOR_SHAFT_PROUD
+    am.BOOM_DIAMETER = BOOM_DIAMETER
     am.MOTOR_CG_AHEAD_OF_MOUNT = (MOTOR_BARE * 0.5 * MOTOR_LENGTH
                                  + prop_mass * am.MOTOR_BODY_LENGTH) / motor_each
     am.PAYLOAD_MASS, am.PAYLOAD_NOSE_MASS = PAYLOAD_MASS, PAYLOAD_NOSE_MASS
+    am.PAYLOAD_NOSE_X = PAYLOAD_NOSE_X
+    am.VTX_MASS, am.CAMERA_LENGTH, am.VTX_CELL_GAP = VTX_MASS, CAMERA_LENGTH, VTX_CELL_GAP
+    am.VTX_GAP, am.CAMERA_FACE_X, am.VTX_ON_CELL = VTX_GAP, CAMERA_FACE_X, VTX_ON_CELL
+    am.BATTERY_COVER = BATTERY_COVER
+    am.CAMERA_PIVOT, am.CAMERA_BARREL = CAMERA_PIVOT, CAMERA_BARREL
     am.FIXED_MASS = (am.BATTERY_MASS + am.MOTOR_MASS + am.AVIONICS_MASS
                      + am.SERVO_MASS + am.PAYLOAD_MASS)
     am.MIN_ALPHA_PITCH_HOVER = am.MIN_ALPHA_ROLL_HOVER = HOVER_AUTHORITY
-    # the cost's own jit was traced against the old state, if at all
-    am.cost_jit = jax.jit(am.cost)
-    am.constraints_jit = jax.jit(am.constraints)
+    # nothing to re-jit: am.cost_jit and am.constraints_jit are export_cache
+    # wrappers that key on the constants set above
 
 
 def _at(v, V, y):
@@ -133,8 +193,16 @@ def _at(v, V, y):
     return jnp.interp(v, V, y)
 
 
+# What the cruiser is optimized for: "speed", the least time to fly DISTANCE;
+# or "endurance", the longest flight on USABLE_ENERGY at the speed that gives
+# it, so long as some speed still covers DISTANCE.  Level cruise either way,
+# no reserve for launch and landing.
+GOAL = "speed"
+ENDURANCE_STALL_MARGIN = 1.2    # the endurance speed at least this times the stall speed
+
+
 def speed_terms(am, p, r):
-    """The objective (minutes for DISTANCE) and the speed-dependent penalties."""
+    """The objective (GOAL) and the speed-dependent penalties."""
     from airfoil import aero3d, lateral
     from sim import powertrain as pt, wing_jax
     g = am.unpack(p)
@@ -156,6 +224,25 @@ def speed_terms(am, p, r):
     v_use = jnp.where(feasible, v_best, V[0])
     # with no feasible speed, how far the best one is from it
     miss = jnp.where(feasible, 0.0, -jnp.max(slack))
+    # Endurance: at each speed where it trims level and the thrust covers the
+    # drag, how long the energy lasts; the best of them (refined by a parabola
+    # through the grid's best and its neighbours), and the range there.
+    flies = ((jnp.minimum(1.0 - cr["drag"] / jnp.maximum(t_avail, 1e-6),
+                          TRIM_TOL - cr["trim_residual"]) >= 0.0)
+             & (V >= ENDURANCE_STALL_MARGIN * r["v_stall"]))
+    t_air = USABLE_ENERGY / jnp.maximum(cr["power"], 1e-6) / 60.0          # min
+    t_ok = jnp.where(flies, t_air, 0.0)
+    k = jnp.clip(jnp.argmax(t_ok), 1, len(V_GRID) - 2)
+    y0, y1, y2 = t_ok[k - 1], t_ok[k], t_ok[k + 1]
+    den = y0 - 2.0 * y1 + y2
+    off = jnp.where(den < 0.0, jnp.clip(0.5 * (y0 - y2) / jnp.where(den < 0.0, den, -1.0), -1.0, 1.0), 0.0)
+    endurance = jnp.max(t_ok)
+    v_end = jnp.where(endurance > 0.0, V[k] + off * (V[1] - V[0]), V[0])
+    range_km = jnp.max(jnp.where(flies, t_air * 60.0 * V, 0.0)) / 1e3
+    if GOAL == "endurance":
+        short = jnp.maximum(0.0, 1.0 - range_km * 1e3 / DISTANCE)
+        miss = jnp.where(endurance > 0.0, short, 1.0)
+        v_use = v_end
 
     # Stability at the chosen speed, trimmed, wings level and in 10 deg of
     # sideslip, thrust = half the drag each.
@@ -168,9 +255,11 @@ def speed_terms(am, p, r):
     pitch_short = jnp.maximum(0.0, lateral.CL_MIN_POLE_RATE - jnp.min(m_pitch)) / lateral.CL_MIN_POLE_RATE
     lat_short = jnp.maximum(0.0, lateral.CL_LAT_MIN_RATE - jnp.min(m_lat)) / lateral.CL_LAT_MIN_RATE
     trim = am._excess(jnp.abs(_at(v_use, V, cr["elevon"])), am.MAX_TRIM_DEFLECTION)
-    minutes = DISTANCE / v_use / 60.0
+    minutes = DISTANCE / jnp.where(feasible, v_best, V[0]) / 60.0
     return {
-        "cost": minutes, "minutes": minutes, "v_cruise": v_best,
+        "cost": -endurance if GOAL == "endurance" else minutes,
+        "minutes": minutes, "v_cruise": v_best,
+        "endurance_min": endurance, "v_endurance": v_end, "range_km": range_km,
         "penalty": miss ** 2 + pitch_short ** 2 + lat_short ** 2 + trim ** 2,
         "violations": {"no_feasible_speed": miss, "fast_pitch_poles": pitch_short,
                        "fast_lateral_poles": lat_short, "fast_trim": trim},
@@ -193,6 +282,8 @@ def describe(x):
     return {
         "config": dict(CONFIG),
         "minutes_10km": float(t["minutes"]), "v_cruise": float(t["v_cruise"]),
+        "endurance_min": float(t["endurance_min"]), "v_endurance": float(t["v_endurance"]),
+        "range_km": float(t["range_km"]),
         "duty_max": float(pt.DUTY_MAX),
         "mass_g": float(r["mass"]) * 1e3, "twr": float(r["twr"]),
         "v_stall": float(r["v_stall"]), "static_margin": float(r["static_margin"]),
@@ -205,7 +296,8 @@ def describe(x):
                              "tip_thickness", "le_sweep_deg", "battery_station",
                              "servo_chord_frac", "servo_span_frac", "motor_standoff",
                              "motor_y")],
-            pf=am.planform_of(g), fc_station_frac=g["fc_station"]).items()},
+            pf=am.planform_of(g), fc_station_frac=g["fc_station"],
+            vtx_station_frac=g["vtx_station"]).items()},
         "grid": grid,
         "violations": {k: float(v) for k, v in {**am.constraints(p), **t["violations"]}.items()
                        if float(v) > 1e-3},
@@ -221,7 +313,8 @@ def write(path, xs, note=""):
                    "points": pts}, f, indent=1)
     for q in pts:
         print(f"cost {q['cost']:.3f}  10 km in {q['minutes_10km']:.2f} min at "
-              f"{q['v_cruise']:.2f} m/s  {q['mass_g']:.1f} g  TWR {q['twr']:.2f}  "
+              f"{q['v_cruise']:.2f} m/s, aloft {q['endurance_min']:.1f} min at {q['v_endurance']:.1f} m/s "
+              f"(range {q['range_km']:.1f} km)  {q['mass_g']:.1f} g  TWR {q['twr']:.2f}  "
               f"stall {q['v_stall']:.2f} m/s  violations {q['violations']}", flush=True)
     print(f"wrote {path}", flush=True)
 
@@ -313,7 +406,8 @@ def sim_wing(x, name, label):
     from sim import powertrain as pt, wing_mesh, wing_variants as wv
     with open(wv.AS_BUILT) as f:
         doc = json.load(f)
-    d = wv.from_design(dict(zip(am.DESIGN_VARS, [float(v) for v in x])), label)(doc)
+    d = wv.from_design(dict(zip(am.DESIGN_VARS, [float(v) for v in x])), label,
+                       material=CONFIG["material"], direct_drive=CONFIG["direct_drive"])(doc)
     b = BATTERIES[CONFIG["battery"]]
     sc = pt.sim_config()
     d["propDiameter"] = pt.PROP_DIAMETER
@@ -326,6 +420,12 @@ def sim_wing(x, name, label):
     d["battery"] = dict(d["battery"], capacityCharged=b["mah"], capacity=b["mah"])
     d["hinge"] = wing_mesh.generate(d, os.path.join(wv.OUT_DIR, name))
     d["meshDir"] = name
+    d["components"] = {
+        "constants": {k: getattr(am, k) for k in CAD_CONSTANTS},
+        "motorMount": MOTOR_MOUNT,
+        "payload": {"cameraMass": CAMERA_MASS, "vtxMass": VTX_MASS, "gpsMass": GPS_MASS,
+                    "lollipopMass": LOLLIPOP_MASS, "dipoleMass": DIPOLE_MASS},
+    }
     path = os.path.join(wv.OUT_DIR, f"{name}.json")
     with open(path, "w") as f:
         json.dump(d, f, indent=2)
@@ -344,6 +444,10 @@ def main():
     ap.add_argument("--prop", type=float, nargs=4, metavar=("D_MM", "PITCH_MM", "BLADES", "MASS_G"),
                     help="default: the bench-fitted HQ 65 mm 2-blade")
     ap.add_argument("--kv", type=float, default=11000.0, help="Specter 1202.5 winding")
+    ap.add_argument("--material", default="lwpla", help="airfoil_model.MATERIALS key")
+    ap.add_argument("--direct-drive", action="store_true", help="servos on the hinge, as pod_abs")
+    ap.add_argument("--goal", default="speed", choices=("speed", "endurance"),
+                    help="least time for DISTANCE, or longest flight that can still cover it")
     ap.add_argument("--out")
     ap.add_argument("--warm", nargs="+", default=[])
     ap.add_argument("--seed", type=int, default=0)
@@ -362,7 +466,7 @@ def main():
                 json.dump({"battery": args.battery, "airframe": args.warm[0], "rows": rows},
                           f, indent=1)
         return
-    fc.configure(args.battery, prop, args.kv)
+    fc.configure(args.battery, prop, args.kv, args.material, args.direct_drive, args.goal)
     oe.write = fc.write                  # report the cruiser's numbers
     if args.mode == "sim":
         x = oe.load_designs(args.warm)[0]

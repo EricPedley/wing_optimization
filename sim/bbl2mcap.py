@@ -204,12 +204,19 @@ def wing_triangles():
     semi, rhw = 0.5 * d["span"], d["rootHalfWidth"]
     cr, ct, cg = d["rootChord"], d["tipChord"], d["cgX"]
     tan_le = np.tan(np.radians(d["leSweepDeg"]))
-    xh = d["xHinge"]
 
     def le_te(ay):                       # chordwise stations aft of root LE
         t = np.clip((ay - rhw) / max(semi - rhw, 1e-9), 0, 1)
         le = tan_le * max(ay - rhw, 0.0)
         return le, le + cr + (ct - cr) * t
+
+    # the hinge, straight from xHinge of the chord at the elevon's inboard end
+    # to xHingeOuter at its outboard end
+    e0, e1 = d["elevonInboardY"], d["elevonOutboardY"]
+    (l0, t0), (l1, t1) = le_te(e0), le_te(e1)
+    h0 = l0 + d["xHinge"] * (t0 - l0)
+    h1 = l1 + d.get("xHingeOuter", d["xHinge"]) * (t1 - l1)
+    hinge = lambda ay: h0 + (h1 - h0) * (ay - e0) / max(e1 - e0, 1e-9)
 
     def pt(x_aft, y_right):              # aero x = cgX - x_aft; FLU y = -y_right
         return (cg - x_aft, -y_right, 0.0)
@@ -221,8 +228,8 @@ def wing_triangles():
             (lea, tea), (leb, teb) = le_te(a), le_te(b)
             ya, yb = side * a, side * b
             in_flap = d["elevonInboardY"] <= 0.5 * (a + b) <= d["elevonOutboardY"]
-            ha = lea + xh * (tea - lea) if in_flap else tea
-            hb = leb + xh * (teb - leb) if in_flap else teb
+            ha = hinge(a) if in_flap else tea
+            hb = hinge(b) if in_flap else teb
             wing += [pt(lea, ya), pt(leb, yb), pt(hb, yb), pt(lea, ya), pt(hb, yb), pt(ha, ya)]
             if in_flap:
                 flaps += [pt(ha, ya), pt(hb, yb), pt(teb, yb), pt(ha, ya), pt(teb, yb), pt(tea, ya)]

@@ -32,6 +32,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from airfoil import export_cache
 from sim import wing_jax
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -97,6 +98,12 @@ def departures():
         from airfoil import departures as dep
         _DEP = dep.load()
     return _DEP
+
+
+# The envelope is swappable at run time (optimize_fast.adam) and the
+# departure states are read from a file, so an export has to key on them.
+export_cache.register_state("aero3d.envelope", lambda: envelope())
+export_cache.register_state("aero3d.departures", lambda: departures())
 
 
 def evaluate(am, w, s, env=None, inertia=None, deflection=None):

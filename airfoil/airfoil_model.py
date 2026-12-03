@@ -42,7 +42,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from airfoil import aero3d, lateral, linkage_coupling
+from airfoil import aero3d, export_cache, lateral, linkage_coupling
 
 jax.config.update("jax_enable_x64", True)
 
@@ -91,7 +91,7 @@ PROPS = {
                         "ct": {"x": 0.0822, "y": -0.0846, "z": -0.0569},
                         "cp": {"x": 0.0252, "y": 0.00104, "z": -0.0494}}},
 }
-PROP = "51mm_tri"
+PROP = "65mm_bi"      # pod_abs_65's; "51mm_tri" is the earlier pods'
 THRUST_PER_MOTOR = PROPS[PROP]["thrust"]     # kgf per motor
 PROP_DIAMETER = PROPS[PROP]["diameter"]      # m
 
@@ -124,6 +124,36 @@ SERVO_MASS = 0.009           # kg, both servos, 4.5 g each
 PAYLOAD_MASS = 0.0           # kg, all of it
 PAYLOAD_NOSE_MASS = 0.0      # kg, the part at the nose
 PAYLOAD_NOSE_X = 0.010       # m aft of the root leading edge
+# VTX_MASS of the payload is a video transmitter in a pocket of its own on the
+# centreline, at vtx_station, rather than with the board: stacked on the
+# board and the cell it would set the root's depth.  Its volume is packaged
+# (vtx_slack): VTX_SIZE along the chord, across the span and deep, open to the
+# belly under a cover, clear of the cell and the board fore and aft.  None
+# when VTX_MASS is 0, and vtx_station then does nothing.
+VTX_MASS = 0.0               # kg
+VTX_SIZE = (0.0235, 0.0235, 0.008)  # m
+VTX_COVER = 0.0011           # m, the cover it rests on, flush with the belly
+VTX_GAP = 0.002              # m, wall between its pocket and the board's or camera's
+VTX_CELL_GAP = 0.002         # m, and the cell's (wider where something runs between)
+VTX_STATION_DEFAULT = 0.15   # its centre, as a fraction of the root chord
+VTX_ON_CELL = False          # may it rest on the cell (stacked), as the board does
+# The camera in the nose (none when CAMERA_LENGTH is 0): its lens face
+# CAMERA_FACE_X aft of the root leading edge, its body CAMERA_LENGTH behind
+# that, CAMERA_SIZE across and tall.  It turns on two screws through its
+# sides, CAMERA_PIVOT behind the lens face at mid height, from level to
+# straight down (CAMERA_TILT), and goes in from the belly; the pivot is at
+# the nose's mid depth (camera_pivot).  Not a constraint: sim.wing_cad
+# cuts its swept path out of whatever nose the design has (camera_slack
+# reports whether that breaks through the top skin).
+CAMERA_LENGTH = 0.0          # m
+CAMERA_SIZE = (0.014, 0.012) # m, across and tall
+CAMERA_FACE_X = 0.0          # m aft of the root LE
+CAMERA_PIVOT = 0.005         # m behind the lens face
+# Its lens barrel, ahead of the body: length and radius (0: the body is a box
+# to the lens face).  CAMERA_LENGTH includes it.
+CAMERA_BARREL = (0.0, 0.0)
+CAMERA_TILT = (0.0, -90.0)   # deg, nose-down negative
+CAMERA_CLEAR = 0.0003        # m round its swept path
 
 FIXED_MASS = (BATTERY_MASS + MOTOR_MASS + AVIONICS_MASS + SERVO_MASS
               + PAYLOAD_MASS)  # kg
@@ -220,10 +250,11 @@ MOTOR_SHAFT_PROUD = 0.00375      # m, shaft beyond the bell, the prop's hub
 MOTOR_BODY_LENGTH = MOTOR_LENGTH + 0.5 * MOTOR_SHAFT_PROUD   # m, face to disk mid-plane
 # The mount's three radial screws, into the spigot from the nacelle's skin:
 # the back of their head's counterbore behind the mount face (the flange's
-# 2.03 mm, then sim/wing_cad RADIAL_HOLE and RADIAL_CBORE), and the bare nacelle
-# kept between that and the leading edge.  Inside the leading edge the holes
-# break through the wing's nose and a driver cannot reach them.
-MOTOR_RADIAL_SCREW_AFT = 0.00623      # m
+# 1.53 mm -- as built 2.03, less sim/wing_cad MOUNT_FLANGE_TRIM -- then
+# RADIAL_HOLE and RADIAL_CBORE), and the bare nacelle kept between that and
+# the leading edge.  Inside the leading edge the holes break through the
+# wing's nose and a driver cannot reach them.
+MOTOR_RADIAL_SCREW_AFT = 0.00573      # m
 MOTOR_RADIAL_SCREW_CLEARANCE = 0.001  # m
 # The motor's mass centre ahead of its mount face: bell, stator and base
 # (3.0 g) at the middle of the 8.25 mm body, the prop (0.5 g) on the disk.
@@ -307,6 +338,10 @@ FC_BATTERY_GAP = 0.002       # m
 SKIN_MIN = 0.0008              # m, roof left over any pocket: two 0.4 mm walls
 SERVO_COVER = 0.001            # m, the panel screwed over the press-fit servo
 POCKET_CLEAR = 0.0003          # m, between a part and its pocket's ceiling (the CAD's)
+# The bay's cover under the cell, and the clearance over it (sim.wing_cad's
+# COVER_AFT and CLEAR): the cell rests on it, not on the belly.  0 where the
+# CAD's tilt of the cell (_lift_cell) is trusted to find the room.
+BATTERY_COVER = 0.0          # m
 BATTERY_LEAD_LENGTH = 0.006  # m, the lead pocket at the cell's end
 BATTERY_LEAD_HEIGHT = 0.003  # m, above the cell (as built: 3 mm)
 # The elevon turns on a straight hinge: a knuckle nose round the axis and a
@@ -368,7 +403,7 @@ SERVO_FORCE_MARGIN = 1.5
 # and SERVO_MAX_FORCE's arm turns its force back into the rated torque.
 # The design variables that place the servo and shape the linkage are then
 # unused: the servo's station follows from the hinge and the elevon.
-DIRECT_DRIVE = False
+DIRECT_DRIVE = True    # pod_abs: servos on the hinge
 DD_BODY_FWD = 0.01194        # m, body ahead of the output axis
 DD_BODY_AFT = 0.00405        # m, behind it
 DD_OUTPUT = 0.0005 + 0.00385 # m, output face to the elevon's end: gap, slider and horn disc
@@ -459,26 +494,34 @@ def motor_lead_route(pf, fc_x, motor_y, standoff, side=None):
 
 def battery_lead_gap(root_chord, battery_station, fc_x, side=None):
     """How far the battery's pad is from the nearer end of its bay, m (the
-    leads come off one end or the other: the cell turns end for end)."""
+    leads come off one end or the other: the cell turns end for end), with
+    the board on ``side``, or turned whichever way round (fc_side) brings the
+    pad nearer if None."""
+    if side is None:
+        return jnp.minimum(battery_lead_gap(root_chord, battery_station, fc_x, 1.0),
+                           battery_lead_gap(root_chord, battery_station, fc_x, -1.0))
     px, py = fc_pad(fc_x, FC_BATTERY_PAD, side)
     fwd = battery_station * root_chord - BATTERY_BAY_FWD
     aft = battery_station * root_chord + BATTERY_LENGTH + BATTERY_BAY_AFT
     out = jnp.maximum(jnp.abs(py) - 0.5 * BATTERY_WIDTH, 0.0)
     return jnp.minimum(jnp.hypot(px - fwd, out), jnp.hypot(px - aft, out))
 
-# Elevon planform.  With a constant hinge *fraction* the hinge line converges on
-# the trailing edge as the chord tapers, so the elevon shrinks outboard -- on
-# this wing from 18 mm at the root to 9 mm at the tip, which is impractically
-# small to hinge and horn, and puts the least surface where the roll moment arm
-# is longest.  A constant elevon *chord* instead keeps the hinge line parallel
-# to the trailing edge, which is what flying wings are normally built with and
-# what is far easier to print and hinge.
-#
-# The cost is that the hinge fraction then varies along the span (0.14 at the
-# root to 0.28 at the tip here), so the section flap derivatives vary too.  They
-# are evaluated at the mean aerodynamic chord, which is the standard
-# approximation and good to a few percent over this range.
-CONSTANT_CHORD_ELEVON = False
+
+def fc_side(root_chord, battery_station, fc_x):
+    """Which way round the board goes (its plug's side, fc_pad): it turns
+    180 deg as freely as the cell turns end for end, so the way that brings
+    its battery pad nearer the cell's lead (battery_lead_gap).  Its motor
+    pads go with it."""
+    return jnp.where(battery_lead_gap(root_chord, battery_station, fc_x, 1.0)
+                     <= battery_lead_gap(root_chord, battery_station, fc_x, -1.0), 1.0, -1.0)
+
+# Elevon planform: the hinge is a straight line through a chord fraction at
+# each end of the elevon (x_hinge, x_hinge_out; hinge_line_at).  One fraction
+# at both ends converges the hinge on the trailing edge as the chord tapers,
+# so the elevon shrinks outboard; a hinge parallel to the trailing edge (a
+# constant-chord elevon) or square to the span are other choices of the pair,
+# and the optimizer makes it.  The elevon_chord and servo constraints are what
+# keep either end buildable.
 
 # Minimum elevon chord that can actually be built: below this there is no room
 # for a hinge, a horn, and a pushrod attachment.
@@ -537,7 +580,7 @@ MAX_THICKNESS_STATION = 0.30
 # other solid infill -- and the printed airframe weighs 44 g, so the as-printed
 # density is 0.9 * 44/46.
 WALL_THICKNESS = 0.4e-3      # m
-FILAMENT_DENSITY = 860.0     # kg/m^3, as printed
+FILAMENT_DENSITY = 1040.0 * 44.0 / 46.0   # kg/m^3, as printed: MATERIAL "abs", below
 
 # Filaments a design may be printed in, as-printed density, kg/m^3; use_material
 # picks one.  ABS does not foam: Polymaker PolyLite ABS is 1.04 g/cm^3 (TDS
@@ -547,7 +590,7 @@ MATERIALS = {
     "lwpla": 860.0,
     "abs": 1040.0 * 44.0 / 46.0,
 }
-MATERIAL = "lwpla"
+MATERIAL = "abs"
 
 
 def use_material(name):
@@ -621,7 +664,12 @@ SECTION_AREA_CENTROID = ((0.2969 * 2.0 / 5.0 - 0.1260 / 3.0 - 0.3516 / 4.0
 # source of error in the control-authority numbers, so it is deliberately
 # pessimistic: an elevon sized against it will be adequate, one sized against
 # inviscid theory may not be.
-FLAP_EFFECTIVENESS_FACTOR = 0.65
+#
+# Calibrated to flight: the pod_abs blackbox logs (2026-11-26..28, forward
+# flight at 8-13 m/s and hover) put the real elevons' authority at about half
+# the sim's at 0.65 (the fitted pitch model and the reproduced 2 Hz pitch mode),
+# so 0.65 x 0.5.  The fit only sees small deflections about trim.
+FLAP_EFFECTIVENESS_FACTOR = 0.325
 
 # Past some deflection the flow separates over the deflected surface and
 # further deflection buys much less than theory says.  A plain flap in free
@@ -1249,7 +1297,7 @@ def planform_of(g):
 #
 # WINGLET switches it on: a design without one has no such strips, and the
 # variables then do nothing.
-WINGLET = False
+WINGLET = True
 WINGLET_VARS = ("winglet_cant_deg", "winglet_radius", "winglet_height", "winglet_chord_frac",
                 "winglet_sweep_deg", "winglet_toe_deg", "winglet_tc", "winglet_camber")
 WINGLET_BLEND_SEGMENTS = 8   # straight pieces the blend's arc is lofted through
@@ -1790,7 +1838,7 @@ def infill_centroid_x(span, root_chord, tip_chord, root_thickness,
 def cg_station(span, root_chord, tip_chord, root_thickness, tip_thickness,
                le_sweep_deg, battery_station, servo_chord_frac,
                servo_span_frac, standoff, motor_y, pf=None,
-               fc_station_frac=FC_STATION_DEFAULT):
+               fc_station_frac=FC_STATION_DEFAULT, vtx_station_frac=VTX_STATION_DEFAULT):
     """Centre of gravity, in m aft of the root leading edge.
 
     A mass-weighted sum over every item the aircraft is made of.  The wing skin
@@ -1808,7 +1856,8 @@ def cg_station(span, root_chord, tip_chord, root_thickness, tip_thickness,
     items = mass_items(span, root_chord, tip_chord, root_thickness,
                        tip_thickness, le_sweep_deg, battery_station,
                        servo_chord_frac, servo_span_frac, standoff, motor_y,
-                       pf=pf, fc_station_frac=fc_station_frac)
+                       pf=pf, fc_station_frac=fc_station_frac,
+                       vtx_station_frac=vtx_station_frac)
     mass = sum(m for m, _ in items.values())
     moment = sum(m * x for m, x in items.values())
     return moment / jnp.maximum(mass, 1e-12)
@@ -1817,7 +1866,7 @@ def cg_station(span, root_chord, tip_chord, root_thickness, tip_thickness,
 def mass_items(span, root_chord, tip_chord, root_thickness, tip_thickness,
                le_sweep_deg, battery_station, servo_chord_frac,
                servo_span_frac, standoff, motor_y, pf=None,
-               fc_station_frac=FC_STATION_DEFAULT):
+               fc_station_frac=FC_STATION_DEFAULT, vtx_station_frac=VTX_STATION_DEFAULT):
     """Every item of mass as ``name -> (mass in kg, station in m aft of root LE)``.
 
     The breakdown :func:`cg_station` sums, exposed rather than kept internal so
@@ -1874,8 +1923,9 @@ def mass_items(span, root_chord, tip_chord, root_thickness, tip_thickness,
         "booms": (boom_mass(standoff), x_boom),
         **({"winglets": winglet_items(pf)[:2]} if pf is not None and pf.wl is not None else {}),
         **({"payload_nose": (PAYLOAD_NOSE_MASS, PAYLOAD_NOSE_X),
-            "payload": (PAYLOAD_MASS - PAYLOAD_NOSE_MASS, x_avionics)}
+            "payload": (PAYLOAD_MASS - PAYLOAD_NOSE_MASS - VTX_MASS, x_avionics)}
            if PAYLOAD_MASS else {}),
+        **({"vtx": (VTX_MASS, vtx_station_frac * root_chord)} if VTX_MASS else {}),
     }
 
 
@@ -1991,6 +2041,7 @@ def bay_layout(root_chord, root_thickness, battery_station, fc_station_frac,
     b_floor, b_ceil = surfaces_over(c, root_thickness, b0, b1, a1, a2)
     if edge is not None:
         b_floor, b_ceil = jnp.maximum(b_floor, edge[0]), jnp.minimum(b_ceil, edge[1])
+    b_floor = b_floor + BATTERY_COVER
     _, lead_ceil = surfaces_over(c, root_thickness, b1 - BATTERY_LEAD_LENGTH / c, b1, a1, a2)
     f_floor, f_ceil = surfaces_over(c, root_thickness, jnp.clip(f0, 0.0, 1.0),
                                     jnp.clip(f1, 0.0, 1.0), a1, a2)
@@ -2059,7 +2110,8 @@ def hardware_floors(pf, battery_station, fc_station_frac, servo_chord_frac,
 
 
 def mass_heights(battery_station, servo_chord_frac, servo_span_frac, motor_y, pf,
-                 fc_station_frac=FC_STATION_DEFAULT):
+                 fc_station_frac=FC_STATION_DEFAULT, vtx_station_frac=VTX_STATION_DEFAULT,
+                 motor_dz=0.0):
     """Height of each item in mass_items, m above the root chord plane.
 
     The wing's own mass on its camber line (the skin at mid chord, the infill
@@ -2082,12 +2134,16 @@ def mass_heights(battery_station, servo_chord_frac, servo_span_frac, motor_y, pf
         "battery": floors["battery"] + 0.5 * BATTERY_THICKNESS,
         "servos": floors["servo"] + 0.5 * SERVO_DEPTH,
         "avionics": floors["fc"] + 0.5 * FC_HEIGHT,
-        "motors": z_motor,
-        "booms": z_motor,
+        "motors": z_motor + motor_dz,
+        # the boom tapers from the motor to the section's mid-depth at the
+        # leading edge: its mass about halfway between
+        "booms": z_motor + 0.5 * motor_dz,
         **({"winglets": winglet_items(pf)[2]} if pf.wl is not None else {}),
         # the camera on the root chord line, the rest on top of the board
         **({"payload_nose": jnp.zeros(()),
             "payload": floors["fc"] + FC_HEIGHT} if PAYLOAD_MASS else {}),
+        **({"vtx": vtx_floor(pf, vtx_station_frac, battery_station) + 0.5 * VTX_SIZE[2]}
+           if VTX_MASS else {}),
     }
 
 
@@ -2118,26 +2174,40 @@ def hardware_layout(p):
                     "zFloor": f(floors["battery"]), "pitchDeg": root_inc},
         "fc": {"x": f(fc_station(g["root_chord"], g["fc_station"])),
                "zFloor": f(floors["fc"]), "stacked": f(bay["stacked"]),
+               "plugSide": f(fc_side(g["root_chord"], g["battery_station"],
+                                     fc_station(g["root_chord"], g["fc_station"]))),
                "pitchDeg": root_inc},
         "servo": {"x": f(x_servo), "y": f(g["servo_y"]), "zFloor": f(floors["servo"]),
                   "pitchDeg": f(pf_at(pf, g["servo_span_frac"]).inc)},
         # the linkage's horn point: behind and below the hinge axis
         "horn": {"x": f(g["flap_x_mm"]) / 1e3, "y": f(g["flap_y_mm"]) / 1e3},
         "motor": {"mountX": f(x_le_motor + motor_mount_station(g["motor_standoff"])),
-                  "y": f(g["motor_y"]), "z": f(z_motor)},
+                  "y": f(g["motor_y"]), "z": f(z_motor + g["motor_dz"]),
+                  # where the boom meets the wing: the leading edge point
+                  # the motor is offset from
+                  "leZ": f(z_motor)},
+        **({"camera": {"faceX": CAMERA_FACE_X, "pivot": [f(v) for v in camera_pivot(pf)]}}
+           if CAMERA_LENGTH else {}),
+        **({"vtx": {"x0": f(_vtx_x(pf, g["vtx_station"])[0]),
+                    "x1": f(_vtx_x(pf, g["vtx_station"])[1]),
+                    "zFloor": f(vtx_floor(pf, g["vtx_station"], g["battery_station"])),
+                    "onCell": f(_vtx_stack(pf, g["vtx_station"], g["battery_station"])[1]),
+                    "pitchDeg": root_inc}}
+           if VTX_MASS else {}),
     }
 
 
 def cg_height(span, root_chord, tip_chord, root_thickness, tip_thickness,
               battery_station, servo_chord_frac, servo_span_frac, standoff,
-              motor_y, pf, fc_station_frac=FC_STATION_DEFAULT):
+              motor_y, pf, fc_station_frac=FC_STATION_DEFAULT,
+              vtx_station_frac=VTX_STATION_DEFAULT, motor_dz=0.0):
     """Centre of gravity, in m above the root chord plane.  See mass_heights."""
     items = mass_items(span, root_chord, tip_chord, root_thickness,
                        tip_thickness, 0.0, battery_station, servo_chord_frac,
                        servo_span_frac, standoff, motor_y, pf=pf,
-                       fc_station_frac=fc_station_frac)
+                       fc_station_frac=fc_station_frac, vtx_station_frac=vtx_station_frac)
     z = mass_heights(battery_station, servo_chord_frac, servo_span_frac, motor_y,
-                     pf, fc_station_frac)
+                     pf, fc_station_frac, vtx_station_frac, motor_dz)
     mass = sum(m for m, _ in items.values())
     return sum(m * z[k] for k, (m, _) in items.items()) / jnp.maximum(mass, 1e-12)
 
@@ -2170,7 +2240,7 @@ def aerodynamic_centre_x(span, root_chord, tip_chord, le_sweep_deg, pf=None):
 def static_margin(span, root_chord, tip_chord, root_thickness, tip_thickness,
                   le_sweep_deg, battery_station, servo_chord_frac,
                   servo_span_frac, standoff, motor_y, mac, pf=None,
-                  fc_station_frac=FC_STATION_DEFAULT):
+                  fc_station_frac=FC_STATION_DEFAULT, vtx_station_frac=VTX_STATION_DEFAULT):
     """Static margin, as a fraction of the mean aerodynamic chord.
 
     Positive means the centre of gravity is ahead of the aerodynamic centre,
@@ -2186,7 +2256,7 @@ def static_margin(span, root_chord, tip_chord, root_thickness, tip_thickness,
     x_cg = cg_station(span, root_chord, tip_chord, root_thickness,
                       tip_thickness, le_sweep_deg, battery_station,
                       servo_chord_frac, servo_span_frac, standoff, motor_y, pf=pf,
-                      fc_station_frac=fc_station_frac)
+                      fc_station_frac=fc_station_frac, vtx_station_frac=vtx_station_frac)
     x_ac = aerodynamic_centre_x(span, root_chord, tip_chord, le_sweep_deg, pf=pf)
     return (x_ac - x_cg) / jnp.maximum(mac, 1e-9)
 
@@ -2202,8 +2272,7 @@ def knuckle_half_depth(g, pf, n=17):
     t = jnp.linspace(0.0, 1.0, n)
     s = pf_at(pf, jnp.clip(y / semi, 0.0, 1.0))
     c = jnp.maximum(s.chord, 1e-9)
-    x_end = s.le + g["x_hinge"] * c
-    x = x_end[0] + t * (x_end[-1] - x_end[0])
+    x = hinge_line_at(g, pf, y)[0]
     u = jnp.clip((x - s.le) / c, 0.0, 1.0)
     mid = section_height(s, u) + camber_line(u, s.a1, s.a2) * c
     half = 0.5 * thickness_at(u, s.thick)
@@ -2278,17 +2347,16 @@ def hinge_cover(g, pf, n=17):
     distance to the nearer surface (negative where it leaves the wing).
 
     The hinge as the physics and sim.wing_mesh draw it: straight in plan
-    through x_hinge of the chord at the elevon's two ends, and through the
-    middle of the section's depth at both ends.  Between them each section
-    sits where its dihedral, twist and camber put it, and the axis does not
-    follow."""
+    from x_hinge of the chord at the elevon's inboard end to x_hinge_out at
+    its outboard end, and through the middle of the section's depth at both
+    ends.  Between them each section sits where its dihedral, twist and
+    camber put it, and the axis does not follow."""
     semi = 0.5 * pf.span
     y = jnp.linspace(g["elevon_inboard_y"], g["elevon_outboard_y"], n)
     t = jnp.linspace(0.0, 1.0, n)
     s = pf_at(pf, jnp.clip(y / semi, 0.0, 1.0))
     c = jnp.maximum(s.chord, 1e-9)
-    x_end = s.le + g["x_hinge"] * c
-    x = x_end[0] + t * (x_end[-1] - x_end[0])         # straight in plan
+    x = hinge_line_at(g, pf, y)[0]                    # straight in plan
     u = jnp.clip((x - s.le) / c, 0.0, 1.0)
     mid = section_height(s, u) + camber_line(u, s.a1, s.a2) * c
     half = 0.5 * thickness_at(u, s.thick)
@@ -2303,11 +2371,44 @@ def hinge_line_at(g, pf, y):
     ends it is the same line carried on."""
     semi = 0.5 * pf.span
     ends = jnp.stack([g["elevon_inboard_y"], g["elevon_outboard_y"]])
+    xh = jnp.stack([g["x_hinge"], g["x_hinge_out"]])
     s = pf_at(pf, jnp.clip(ends / semi, 0.0, 1.0))
-    x = s.le + g["x_hinge"] * s.chord
-    z = section_height(s, g["x_hinge"]) + camber_line(g["x_hinge"], s.a1, s.a2) * s.chord
+    x = s.le + xh * s.chord
+    z = section_height(s, xh) + camber_line(xh, s.a1, s.a2) * s.chord
     t = (y - ends[0]) / jnp.maximum(ends[1] - ends[0], 1e-9)
     return x[0] + t * (x[1] - x[0]), z[0] + t * (z[1] - z[0])
+
+
+def hinge_fraction_on_line(g, pf, y):
+    """The straight hinge's chord fraction in the section at span station
+    ``y``: x_hinge and x_hinge_out at the elevon's ends, varying between
+    (and carried on past them)."""
+    s = pf_at(pf, jnp.clip(y / (0.5 * pf.span), 0.0, 1.0))
+    return (hinge_line_at(g, pf, y)[0] - s.le) / jnp.maximum(s.chord, 1e-9)
+
+
+ELEVON_END_MIN_Y = 0.002     # m, where the elevon's end has to be out by
+
+def elevon_end_slack(g, pf, n=33):
+    """How far the elevon's inboard end gets out of the wing, m (negative:
+    it does not).  The end is a plane square to the hinge (sim.wing_cad: the
+    pivots turn in it), so behind an aft-swept hinge it runs inboard as it
+    goes aft; it has to leave through the trailing edge before the
+    centreline (ELEVON_END_MIN_Y), or each elevon takes a wedge of the centre
+    piece's trailing edge, and the two overlap.  Once out, the elevon ends
+    there (sim.wing_cad clips it at the exit), whatever the plane meets
+    further in, such as a pod's tail.  The most, over the span inboard of
+    the elevon, of how far aft of the trailing edge the plane is there.  A
+    hinge square to the span or swept forward always gets out."""
+    y_i = g["elevon_inboard_y"]
+    ends = jnp.stack([y_i, g["elevon_outboard_y"]])
+    hx = hinge_line_at(g, pf, ends[1])[0] - hinge_line_at(g, pf, ends[0])[0]
+    hy = ends[1] - ends[0]
+    x0 = hinge_line_at(g, pf, y_i)[0]
+    y = ELEVON_END_MIN_Y + jnp.linspace(0.0, 1.0, n) * (y_i - ELEVON_END_MIN_Y)
+    s = pf_at(pf, jnp.clip(y / (0.5 * pf.span), 0.0, 1.0))
+    x_plane = x0 + (y_i - y) * hy / jnp.maximum(hx, 1e-6)
+    return jnp.where(hx > 1e-6, jnp.max(x_plane - (s.le + s.chord)), 1.0)
 
 
 def direct_drive_station(g, pf):
@@ -2350,29 +2451,6 @@ def direct_drive_slack(g, pf, ny=5, nx=7):
     top = (mid + half) - (zc + hd) - (SKIN_MIN + POCKET_CLEAR)
     bottom = (zc - hd) - (mid - half) - SERVO_COVER
     return jnp.minimum(jnp.min(top), jnp.min(bottom))
-
-
-def elevon_chord_at(chord, x_hinge, mac):
-    """Elevon chord at a station whose local chord is ``chord``, in m.
-
-    With a constant-chord elevon the hinge line runs parallel to the trailing
-    edge, so every station gets the same elevon chord: the one that ``x_hinge``
-    implies at the mean aerodynamic chord.  Otherwise the elevon is a fixed
-    fraction of the local chord and tapers with it.
-    """
-    if CONSTANT_CHORD_ELEVON:
-        return jnp.broadcast_to((1.0 - x_hinge) * mac, jnp.shape(chord))
-    return (1.0 - x_hinge) * chord
-
-
-def hinge_fraction_at(chord, x_hinge, mac):
-    """Hinge station as a fraction of the local chord.
-
-    Constant for a tapering elevon, but varying for a constant-chord one, which
-    is why the section flap derivatives are evaluated at the mean aerodynamic
-    chord rather than pretending one fraction holds everywhere.
-    """
-    return 1.0 - elevon_chord_at(chord, x_hinge, mac) / jnp.maximum(chord, 1e-9)
 
 
 def servo_slack(chord, thickness, servo_chord_frac, x_hinge, a1=0.0, a2=0.0):
@@ -2522,6 +2600,150 @@ def fc_edge_slack(fc_station_frac, pf):
     return jnp.minimum(arms, plate)
 
 
+def _vtx_x(pf, vtx_station_frac):
+    """The VTX's pocket fore and aft, m aft of the root LE."""
+    xc = vtx_station_frac * pf.chord[0]
+    return xc - 0.5 * VTX_SIZE[0], xc + 0.5 * VTX_SIZE[0]
+
+
+def _vtx_stack(pf, vtx_station_frac, battery_station):
+    """(the VTX's bottom face in the root's chord frame, m; how far it is on
+    the cell, 0..1).  Off the cell it rests on its cover on the highest point
+    of the belly under its footprint; with VTX_ON_CELL, where it is over the
+    cell it rests on the cell's top instead, as the board does (bay_layout),
+    the share ramping over FC_BATTERY_GAP as it comes off the cell's end."""
+    root = pf_at(pf, 0.0)
+    c = jnp.maximum(root.chord, 1e-9)
+    x0, x1 = _vtx_x(pf, vtx_station_frac)
+    lo, _ = surfaces_over(c, root.thick, jnp.clip(x0 / c, 0.0, 1.0),
+                          jnp.clip(x1 / c, 0.0, 1.0), root.a1, root.a2)
+    belly = lo + VTX_COVER
+    if not VTX_ON_CELL:
+        return belly, jnp.zeros(())
+    b0, b1 = battery_station, battery_station + BATTERY_LENGTH / c
+    b_floor, _ = surfaces_over(c, root.thick, b0, b1, root.a1, root.a2)
+    b_floor = jnp.maximum(b_floor, battery_edge_bounds(battery_station, pf)[0]) + BATTERY_COVER
+    gap = jnp.maximum(x0 - b1 * c, b0 * c - x1)
+    on = jnp.clip(1.0 - gap / FC_BATTERY_GAP, 0.0, 1.0)
+    top = b_floor + BATTERY_THICKNESS + POCKET_CLEAR
+    return belly + on * jnp.maximum(top - belly, 0.0), on
+
+
+def vtx_floor(pf, vtx_station_frac, battery_station=BATTERY_STATION_DEFAULT):
+    """The VTX's bottom face, m above the root chord plane (_vtx_stack)."""
+    root = pf_at(pf, 0.0)
+    return section_height(root, vtx_station_frac) + _vtx_stack(pf, vtx_station_frac,
+                                                               battery_station)[0]
+
+
+def vtx_slack(pf, vtx_station_frac, battery_station, fc_station_frac):
+    """Room for the VTX in its own pocket, m (positive fits), by what limits
+    it: ``depth`` under the roof on the centreline, ``width`` in the section
+    at its side edges (with the cell's side wall), and its pocket clear of
+    the cell's bay (VTX_CELL_GAP; not with VTX_ON_CELL, which stacks it there
+    instead), of the board's lid (its diamond reaches FC_ARM_SPAN/2 fore and
+    aft of the board's centre) and of the camera at the nose (VTX_GAP)."""
+    root = pf_at(pf, 0.0)
+    c = jnp.maximum(root.chord, 1e-9)
+    x0, x1 = _vtx_x(pf, vtx_station_frac)
+    lo, hi = surfaces_over(c, root.thick, jnp.clip(x0 / c, 0.0, 1.0),
+                           jnp.clip(x1 / c, 0.0, 1.0), root.a1, root.a2)
+    floor, on = _vtx_stack(pf, vtx_station_frac, battery_station)
+    roof = SKIN_MIN + POCKET_CLEAR
+    depth = hi - roof - (floor + VTX_SIZE[2])
+    # at its side edges: off the cell, a box on that section's own belly; on
+    # it, its top under that section's upper surface
+    resting = _edge_slack(pf, 0.5 * VTX_SIZE[1] + BATTERY_SIDE_CLEARANCE, x0, VTX_SIZE[0],
+                          VTX_COVER + VTX_SIZE[2] + roof)
+    import numpy as np
+    xs = x0 + jnp.asarray(np.linspace(0.0, 1.0, 7)) * VTX_SIZE[0]
+    _, up_e = _surfaces_at(pf, 0.5 * VTX_SIZE[1] + BATTERY_SIDE_CLEARANCE, xs)
+    top = section_height(root, vtx_station_frac) + floor + VTX_SIZE[2]
+    stacked = jnp.min(up_e) - roof - top
+    width = (1.0 - on) * resting + on * stacked
+    b0 = battery_station * c - BATTERY_BAY_FWD
+    b1 = battery_station * c + BATTERY_LENGTH + BATTERY_BAY_AFT
+    xf = fc_station(c, fc_station_frac)
+    f0, f1 = xf - 0.5 * FC_ARM_SPAN, xf + 0.5 * FC_ARM_SPAN
+    apart = lambda a0, a1, gap: jnp.maximum(x0 - a1, a0 - x1) - gap
+    return {"depth": depth, "width": width,
+            **({} if VTX_ON_CELL else {"cell": apart(b0, b1, VTX_CELL_GAP)}),
+            "board": apart(f0, f1, VTX_GAP),
+            # the camera's swept path, which reaches aft of its level length
+            "camera": x0 - CAMERA_FACE_X - CAMERA_PIVOT - camera_reach_aft() - VTX_GAP}
+
+
+def camera_outline():
+    """The camera's side outline with CAMERA_CLEAR, level, in its own frame:
+    (forward from the pivot, up from mid height), m -- the barrel ahead of the
+    body, counter-clockwise."""
+    ln, h, c = CAMERA_LENGTH, CAMERA_SIZE[1], CAMERA_CLEAR
+    bl, br = CAMERA_BARREL
+    fx, bx, hz = CAMERA_PIVOT + c, CAMERA_PIVOT - ln - c, 0.5 * h + c
+    if bl <= 0.0:
+        return [(fx, -hz), (fx, hz), (bx, hz), (bx, -hz)]
+    sx, rz = CAMERA_PIVOT - bl, br + c                 # the body's front face
+    return [(fx, -rz), (fx, rz), (sx, rz), (sx, hz), (bx, hz), (bx, -hz), (sx, -hz), (sx, -rz)]
+
+
+def camera_sweep():
+    """The camera's swept outline about its pivot, from level to straight
+    down, with CAMERA_CLEAR: points (aft, up) in m, numpy (constants)."""
+    import numpy as np
+    edge = np.array(camera_outline())
+    # densely along its sides
+    edge = np.array([a + (b - a) * t for a, b in zip(edge, np.roll(edge, -1, 0))
+                     for t in np.linspace(0.0, 1.0, 6)[:-1]])
+    pts = []
+    for deg in np.linspace(*CAMERA_TILT, 19):
+        a = np.radians(deg)
+        R = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+        q = edge @ R.T
+        pts.append(np.stack([-q[:, 0], q[:, 1]], 1))   # x forward -> aft
+    return np.concatenate(pts)
+
+
+def camera_reach_aft():
+    """How far aft of its pivot the camera's swept path reaches, m (0 with
+    no camera)."""
+    return float(camera_sweep()[:, 0].max()) if CAMERA_LENGTH else -CAMERA_PIVOT
+
+
+def _surfaces_at(pf, y, x):
+    """(lower, upper) surface heights above the root chord plane, m, at
+    stations ``x`` (m aft of the root LE) in the section at span ``y``;
+    zero depth off its chord."""
+    s = pf_at(pf, jnp.clip(y / (0.5 * pf.span), 0.0, 1.0))
+    c = jnp.maximum(s.chord, 1e-9)
+    u = jnp.clip((x - s.le) / c, 0.0, 1.0)
+    mid = section_height(s, u) + camber_line(u, s.a1, s.a2) * c
+    half = 0.5 * thickness_at(u, s.thick)
+    return mid - half, mid + half
+
+
+def camera_pivot(pf):
+    """The camera's pivot: (m aft of the root LE, m above the root chord
+    plane), CAMERA_PIVOT behind the lens face at the middle of the nose's
+    depth there, on the centreline, so the nose wraps the circle the camera
+    turns in."""
+    xp = CAMERA_FACE_X + CAMERA_PIVOT
+    lo, up = _surfaces_at(pf, 0.0, xp)
+    return xp, 0.5 * (lo + up)
+
+
+def camera_slack(pf):
+    """How far the camera's swept path stays under the top skin (SKIN_MIN
+    under the upper surface), m, the least over the path, on the centreline
+    and at its sides: negative where it would break through."""
+    sw = jnp.asarray(camera_sweep())
+    xp, zp = camera_pivot(pf)
+    out = jnp.inf
+    for y in (0.0, 0.5 * CAMERA_SIZE[0] + CAMERA_CLEAR):
+        _, up = _surfaces_at(pf, y, xp + sw[:, 0])
+        out = jnp.minimum(out, jnp.min(up - SKIN_MIN - (zp + sw[:, 1])))
+    return out
+
+
 def volume_slack(span, root_chord, tip_chord, root_thickness, tip_thickness,
                  servo_chord_frac, servo_span_fraction, x_hinge, battery_station,
                  a1=0.0, a2=0.0, pf=None, fc_station_frac=FC_STATION_DEFAULT):
@@ -2542,11 +2764,9 @@ def volume_slack(span, root_chord, tip_chord, root_thickness, tip_thickness,
     chord, thickness = local_geometry(span, root_chord, tip_chord,
                                       root_thickness, tip_thickness,
                                       servo_span_fraction, pf=pf)
-    # The servo has to clear the hinge in *its own* section, where the hinge
-    # fraction is not x_hinge once the elevon is constant-chord.
-    _, mac = planform(span, root_chord, tip_chord, pf=pf)
-    x_hinge_local = hinge_fraction_at(chord, x_hinge, mac)
-    servo = servo_slack(chord, thickness, servo_chord_frac, x_hinge_local, a1, a2)
+    # The servo has to clear the hinge in *its own* section: x_hinge is the
+    # hinge's chord fraction there (unpack's x_hinge_servo).
+    servo = servo_slack(chord, thickness, servo_chord_frac, x_hinge, a1, a2)
     if DIRECT_DRIVE:        # astride the hinge, not ahead of it: direct_drive_slack
         servo = jnp.inf
 
@@ -2776,12 +2996,22 @@ def angular_acceleration(moment, inertia_value):
 
 DESIGN_VARS = ["span",
                "root_chord", "tip_chord", "root_thickness", "tip_thickness",
-               "x_hinge", "elevon_inboard_frac", "motor_frac", "servo_chord_frac",
+               # The hinge, a straight line: its chord fraction at the
+               # elevon's inboard end and at its outboard end.  Equal is the
+               # constant-fraction elevon; a constant-chord one (the hinge
+               # parallel to the trailing edge) or a hinge square to the span
+               # are other pairs.  Each end is free: hinge_cover and the
+               # elevon-chord and servo constraints say what can be built.
+               "x_hinge", "x_hinge_out",
+               "elevon_inboard_frac", "motor_frac", "servo_chord_frac",
                "servo_span_frac", "battery_station",
                # Centre of the flight controller, a fraction of the root chord.
                # On the cell it adds its height to the stack the root section
                # has to hold; beside it, it needs only its own (bay_layout).
                "fc_station",
+               # Centre of the VTX's own pocket, a fraction of the root chord
+               # (VTX_MASS; inert without one).
+               "vtx_station",
                # Camber, as Birnbaum-Glauert coefficients rather than as a
                # geometric shape.  See the camber section for why: reflex is
                # exactly A2 = A1 in these coordinates, and everything past A2
@@ -2824,6 +3054,12 @@ DESIGN_VARS = ["span",
                # straight out to here, then a few millimetres of inner panel
                # swept past the lift cutoff down to the wing.
                "root_width",
+               # The motor shaft's height above its section's leading edge
+               # point, m, + toward the top surface.  The thrust line's offset
+               # from the CG is what the elevons trim in hover (MAX_HOVER_TRIM_DEG),
+               # and this is the variable that moves it directly; the boom
+               # tapers from the motor back to the section's mid-depth.
+               "motor_dz",
                # The blended winglets (winglet_stations), used when WINGLET.
                *WINGLET_VARS]
 
@@ -2885,6 +3121,9 @@ def design_vector(design):
     """``name -> value`` (current or legacy variables) as a design vector,
     BASELINE wherever the design does not say."""
     d = convert_legacy(design)
+    # a design from before the hinge had two ends: one fraction, both ends
+    if "x_hinge" in d and "x_hinge_out" not in d:
+        d["x_hinge_out"] = d["x_hinge"]
     x = np.asarray(BASELINE, float).copy()
     for k, v in d.items():
         if k in DESIGN_VARS:
@@ -2965,6 +3204,12 @@ def unpack(p):
         g.update({"servo_span_frac": f,
                   "servo_chord_frac": (x - s.le) / jnp.maximum(s.chord, 1e-9),
                   "servo_y": y, "servo_chord": s.chord, "servo_thickness": s.thick})
+    # The hinge's chord fraction where the lumped section models want one:
+    # the mean of its two ends for the elevon as a whole (flap derivatives,
+    # trim, hinge moment -- the strip model, lateral.strip_wing, takes each
+    # strip's own), and the servo's section for its clearance and pushrod.
+    g["x_hinge_mid"] = 0.5 * (v["x_hinge"] + v["x_hinge_out"])
+    g["x_hinge_servo"] = hinge_fraction_on_line(g, pf, g["servo_y"])
     return g
 
 
@@ -3073,9 +3318,10 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
         span, g["root_chord"], g["tip_chord"], g["root_thickness"],
         g["tip_thickness"], g["le_sweep_deg"], g["battery_station"],
         g["servo_chord_frac"], g["servo_span_frac"], g["motor_standoff"],
-        g["motor_y"], mac, pf=pf, fc_station_frac=g["fc_station"])
+        g["motor_y"], mac, pf=pf, fc_station_frac=g["fc_station"],
+        vtx_station_frac=g["vtx_station"])
     cl_cruise = cruise_lift_coefficient(mass, area, v_cruise)
-    eta_trim = trim_deflection_deg(cm_c4, cl_cruise, margin, g["x_hinge"])
+    eta_trim = trim_deflection_deg(cm_c4, cl_cruise, margin, g["x_hinge_mid"])
     alpha_trim = trim_alpha_deg(cl_cruise, g["camber_a1"], g["camber_a2"])
 
     # Thrust required in cruise is a small fraction of hover thrust, so the
@@ -3102,8 +3348,7 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
     # the hinge fraction at the servo's *own* section rather than at the MAC,
     # because that is the section the pushrod physically lies in.
     pushrod = pushrod_length(
-        g["servo_chord"], g["servo_chord_frac"],
-        hinge_fraction_at(g["servo_chord"], g["x_hinge"], mac))
+        g["servo_chord"], g["servo_chord_frac"], g["x_hinge_servo"])
 
     if DIRECT_DRIVE:
         z = jnp.zeros(())
@@ -3137,14 +3382,14 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
         """
         total_deg = delta_deg + trim_bias[cond]
         return (
-            pitch_moment(delta_deg, g["x_hinge"], thrust, v, g["motor_y"],
+            pitch_moment(delta_deg, g["x_hinge_mid"], thrust, v, g["motor_y"],
                          g["elevon_inboard_y"], g["elevon_outboard_y"],
                          area, mac),
-            roll_moment(delta_deg, g["x_hinge"], thrust, v, g["motor_y"],
+            roll_moment(delta_deg, g["x_hinge_mid"], thrust, v, g["motor_y"],
                         g["elevon_inboard_y"], g["elevon_outboard_y"], mac),
             yaw_moment(available_differential_thrust(),
                        g["motor_y"]),
-            hinge_moment(total_deg, g["x_hinge"], thrust, v, g["motor_y"],
+            hinge_moment(total_deg, g["x_hinge_mid"], thrust, v, g["motor_y"],
                          g["elevon_inboard_y"], g["elevon_outboard_y"], mac,
                          alpha_deg=alpha_bias[cond]),
         )
@@ -3256,12 +3501,14 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
             span, g["root_chord"], g["tip_chord"], g["root_thickness"],
             g["tip_thickness"], g["le_sweep_deg"], g["battery_station"],
             g["servo_chord_frac"], g["servo_span_frac"], g["motor_standoff"],
-            g["motor_y"], pf=pf, fc_station_frac=g["fc_station"]),
+            g["motor_y"], pf=pf, fc_station_frac=g["fc_station"],
+            vtx_station_frac=g["vtx_station"]),
         "cg_height": cg_height(
             span, g["root_chord"], g["tip_chord"], g["root_thickness"],
             g["tip_thickness"], g["battery_station"], g["servo_chord_frac"],
             g["servo_span_frac"], g["motor_standoff"], g["motor_y"], pf,
-            fc_station_frac=g["fc_station"]),
+            fc_station_frac=g["fc_station"], vtx_station_frac=g["vtx_station"],
+            motor_dz=g["motor_dz"]),
         "ac_station": aerodynamic_centre_x(
             span, g["root_chord"], g["tip_chord"], g["le_sweep_deg"], pf=pf),
         "cl_cruise": cl_cruise,
@@ -3278,7 +3525,9 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
             span, g["root_chord"], g["le_sweep_deg"], g["motor_y"],
             g["motor_standoff"], pf=pf, fc_station_frac=g["fc_station"]),
         "motor_lead": motor_lead_route(pf, fc_station(g["root_chord"], g["fc_station"]),
-                                       g["motor_y"], g["motor_standoff"]),
+                                       g["motor_y"], g["motor_standoff"],
+                                       fc_side(g["root_chord"], g["battery_station"],
+                                               fc_station(g["root_chord"], g["fc_station"]))),
         "battery_lead": battery_lead_gap(g["root_chord"], g["battery_station"],
                                          fc_station(g["root_chord"], g["fc_station"])),
         "servo_wire": servo_wire_length(
@@ -3294,6 +3543,8 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
                           battery_edge_bounds(g["battery_station"], pf),
                           lid_ceiling(g["fc_station"], pf)),
         "fc_edge_slack": fc_edge_slack(g["fc_station"], pf),
+        **({"vtx_slack": vtx_slack(pf, g["vtx_station"], g["battery_station"],
+                                   g["fc_station"])} if VTX_MASS else {}),
         "hinge_cover": hinge_cover(g, pf),
         # the servo seated across its span, middle to outboard edge
         "servo_fit_slack": hardware_floors(
@@ -3324,7 +3575,7 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
         "volume_slack": volume_slack(
             span, g["root_chord"], g["tip_chord"],
             g["root_thickness"], g["tip_thickness"],
-            g["servo_chord_frac"], g["servo_span_frac"], g["x_hinge"],
+            g["servo_chord_frac"], g["servo_span_frac"], g["x_hinge_servo"],
             g["battery_station"], g["camber_a1"], g["camber_a2"], pf=pf,
             fc_station_frac=g["fc_station"]),
         # Straight-slot depths, not section thicknesses: both items are rigid
@@ -3349,12 +3600,11 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
         # outboard of that in shorter chord where the hinge lies a larger
         # fraction aft.  Using x_hinge there overstates the run.
         "pushrod_length": pushrod_length(
-            g["servo_chord"], g["servo_chord_frac"],
-            hinge_fraction_at(g["servo_chord"], g["x_hinge"], mac)),
+            g["servo_chord"], g["servo_chord_frac"], g["x_hinge_servo"]),
         "yaw_moment": yaw_moment(0.5 * thrust_hover, g["motor_y"]),
         "wash_fraction": washed_span_fraction(
             g["motor_y"], g["elevon_inboard_y"], g["elevon_outboard_y"]),
-        "flap_effectiveness": flap_effectiveness_ratio(g["x_hinge"]),
+        "flap_effectiveness": flap_effectiveness_ratio(g["x_hinge_mid"]),
         "le_sweep_deg": g["le_sweep_deg"],
         "c4_sweep_deg": quarter_chord_sweep_deg(
             span, g["root_chord"], g["tip_chord"], g["le_sweep_deg"], pf=pf),
@@ -3368,19 +3618,16 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
         # the ceiling from the break outward (see MAX_THICKNESS_RATIO)
         "max_tc": jnp.max(pf.thick[2:] / jnp.maximum(pf.chord[2:], 1e-9)),
         # Elevon chord at the inboard and outboard ends of the surface, which is
-        # what decides whether it can be hinged and horned at all.  Equal when
-        # the elevon is constant-chord; the outboard one is the small one when
-        # it is not.
-        "elevon_chord_inboard": elevon_chord_at(
-            local_geometry(span, g["root_chord"], g["tip_chord"],
-                           g["root_thickness"], g["tip_thickness"],
-                           g["elevon_inboard_y"] / (0.5 * span), pf=pf)[0],
-            g["x_hinge"], mac),
-        "elevon_chord_outboard": elevon_chord_at(
-            local_geometry(span, g["root_chord"], g["tip_chord"],
-                           g["root_thickness"], g["tip_thickness"],
-                           g["elevon_outboard_y"] / (0.5 * span), pf=pf)[0],
-            g["x_hinge"], mac),
+        # what decides whether it can be hinged and horned at all: behind the
+        # hinge's own fraction at each end.
+        "elevon_chord_inboard": (1.0 - g["x_hinge"]) * local_geometry(
+            span, g["root_chord"], g["tip_chord"],
+            g["root_thickness"], g["tip_thickness"],
+            g["elevon_inboard_y"] / (0.5 * span), pf=pf)[0],
+        "elevon_chord_outboard": (1.0 - g["x_hinge_out"]) * local_geometry(
+            span, g["root_chord"], g["tip_chord"],
+            g["root_thickness"], g["tip_thickness"],
+            g["elevon_outboard_y"] / (0.5 * span), pf=pf)[0],
         "i_roll": i_roll,
         "i_pitch": i_pitch,
         "i_yaw": i_yaw,
@@ -3430,7 +3677,10 @@ evaluate_jit = jax.jit(evaluate, static_argnames=())
 MIN_ALPHA_PITCH_HOVER = 47.0
 MIN_ALPHA_ROLL_HOVER = 47.0
 MIN_ALPHA_YAW_CRUISE = 6.5
-MIN_TWR = 1.3
+# pod_abs_65 as built: 76.9 g on two 65 mm props at 60 g each (PROPS["65mm_bi"]),
+# 2 x 0.060 / 0.0769 = 1.56.  (The optimizer's static-thrust definition; the
+# flight-log fit in sim/bbl_analysis.py gives 2.04.)
+MIN_TWR = 1.56
 
 # Static margin floor, as a fraction of the mean aerodynamic chord.
 #
@@ -3451,8 +3701,22 @@ MIN_STATIC_MARGIN = 0.05
 # Trim eats the elevon twice over: once directly, since a surface held at trim
 # has less travel left before its stop, and once through drag, since a
 # permanently deflected surface is a permanently separated one at this Reynolds
-# number.  5 degrees is about where a flying wing stops being efficient.
-MAX_TRIM_DEFLECTION = 5.0
+# number.  5 degrees is about where a flying wing stops being efficient -- but
+# that was set at FLAP_EFFECTIVENESS_FACTOR 0.65.  Halved to the flight logs'
+# 0.325, the same trim moment takes twice the deflection, and pod_abs (flown,
+# and satisfactory) needs 9.98 deg; the ceiling is no stricter than that.
+MAX_TRIM_DEFLECTION = 10.0
+
+# Largest elevon deflection the hover may need to hold pitch, degrees.
+#
+# In hover the elevons sit in the prop wash and nothing else holds pitch, so
+# whatever moment the wing and the thrust line make at zero deflection is
+# trimmed out of the throw the attitude loop recovers with.  The as-built
+# wing needed ~17 deg (thrust line ~2.7 mm off the CG; flight-log pitch
+# I-term -220 against the simulator's -215), and in the hover MPC that
+# doubled the pitch-90 recovery time.  Computed on the strip model
+# (lateral.evaluate's eta_hover), the model the simulator flies.
+MAX_HOVER_TRIM_DEG = 2.0
 
 # Minimum aerodynamic washout, as camber given up between root and tip.
 #
@@ -3488,7 +3752,7 @@ OBJECTIVE = "aero3d"
 # With "aero3d": stall speed only has to stay hand-launchable, the FC flies
 # pitch so the static margin may go to zero, and of the lateral constraints
 # only the nose-down stall break is kept (the objective covers the rest).
-MAX_V_STALL = 8.0                 # m/s
+MAX_V_STALL = 10.0                # m/s
 AERO3D_MIN_STATIC_MARGIN = 0.0
 AERO3D_LATERAL_KEEP = ("stall_break", "closed_loop_rate", "closed_loop_damping",
                        "closed_loop_lateral", "env_lateral", "env_pitch",
@@ -3502,20 +3766,20 @@ AERO3D_LATERAL_KEEP = ("stall_break", "closed_loop_rate", "closed_loop_damping",
 #                                    aero3d.CRUISE_SPEED; airfoil.aero3d.cruise)
 # Sweeping EFFICIENCY_WEIGHT traces the acro-vs-efficiency Pareto frontier
 # (airfoil/pareto.py).
-SCORE_WEIGHT = 1.0
+SCORE_WEIGHT = 0.1
 # The roll axis of the score again, on its own: how hard the airframe rolls in
 # sideslip against the elevons' roll authority (aero3d "roll").  The worst-axis
 # score lets roll ride with pitch and yaw; flown, rolling in sideslip is what
 # a wing is judged by.
-ROLL_WEIGHT = 1.0
-AGILITY_WEIGHT = 0.01
+ROLL_WEIGHT = 10.0
+AGILITY_WEIGHT = 0.001
 # Departure growth: how fast a small kick grows under Betaflight-like loops
 # with the actuators' lags and limits, over the flight, its departures and a
 # sweep past the stall (lateral.envelope_growth, aero3d.growth_states).
-GROWTH_WEIGHT = 1.0
+GROWTH_WEIGHT = 0.1
 # 0.1 / 9 W: about 0.1 of the cost at the current designs' cruise power, enough
 # to price what the acro terms cannot see (a tall root, a heavy pod)
-EFFICIENCY_WEIGHT = 0.1 / 9.0
+EFFICIENCY_WEIGHT = 0.01 / 9.0
 # ...+ DEPARTURE_WEIGHT * departure term: how far past their controls the
 # states a logged flight departed from leave the airframe, uncapped
 # (airfoil/departures.json, airfoil.aero3d.departure_term).  The envelope
@@ -3523,7 +3787,7 @@ EFFICIENCY_WEIGHT = 0.1 / 9.0
 # counted no more than a hard-but-held state.  2: the term spans ~0.2 (a pod
 # and straight wing) to ~0.4 (the pod the optimizer had chosen), as the acro
 # score spans ~0.3 over the same designs.  0 turns it off.
-DEPARTURE_WEIGHT = 2.0
+DEPARTURE_WEIGHT = 0.2
 # Cruise power only means something for a trim the Newton solve found: a
 # residual above this (fraction of weight / of a 0.1-chord moment) is priced
 # like a constraint, or the optimizer shapes the wing so it fails to converge
@@ -3696,6 +3960,8 @@ def constraints(p, cl_max=None, deflection_deg=None, _r=None, _lat=None):
             # strip model adds it.
             "trim_deflection": _excess(jnp.abs(r["eta_trim"] + lat["d_eta_twist"]),
                                        MAX_TRIM_DEFLECTION),
+            # ...and the hover's, from the thrust line and the washed wing
+            "hover_trim": _excess(jnp.abs(lat["eta_hover"]), MAX_HOVER_TRIM_DEG),
         }
     else:
         lateral_terms = {
@@ -3762,6 +4028,10 @@ def constraints(p, cl_max=None, deflection_deg=None, _r=None, _lat=None):
         "battery_width": jnp.maximum(0.0, -r["battery_edge_slack"]) / 0.001,
         # ...and the board's side arms, 20 mm out, at the board's station.
         "fc_width": jnp.maximum(0.0, -r["fc_edge_slack"]) / 0.001,
+        # ...and the VTX in its own pocket: deep enough, wide enough at its
+        # edges, and clear of the cell, the board and the camera.  Per mm.
+        **({"vtx_fit": sum(jnp.maximum(0.0, -v) for v in r["vtx_slack"].values()) / 0.001}
+           if VTX_MASS else {}),
         # ...and the servo across its own span: the section under its
         # outboard edge is thinner than under its middle.
         "servo_width": jnp.maximum(0.0, -r["servo_fit_slack"]) / 0.001,
@@ -3787,6 +4057,9 @@ def constraints(p, cl_max=None, deflection_deg=None, _r=None, _lat=None):
         # Per mm.
         "elevon_outside_pod": jnp.maximum(
             0.0, elevon_root_y(pf) - g["elevon_inboard_y"]) / 0.001,
+        # ...and its inboard end, square to an aft-swept hinge, gets out of
+        # the wing through the trailing edge before the centreline.  Per mm.
+        "elevon_end_clear": jnp.maximum(0.0, -elevon_end_slack(g, pf)) / 0.001,
         "prop_clearance": jnp.maximum(0.0, -r["prop_clearance"]) / 0.001,
         # ...and the swept disk has to miss the wing's leading edge inboard
         # of the motor.  The axial check above cannot see that strike.
@@ -3959,8 +4232,13 @@ def lateral_evaluate(p, r=None):
     return lat
 
 
-cost_jit = jax.jit(cost)
-constraints_jit = jax.jit(constraints)
+# Traced once and kept on disk (airfoil.export_cache), re-exported whenever the
+# model code, a constant or the envelope changes, so these are safe to call
+# without thinking about staleness.  ``cost_and_grad`` is the one the
+# optimizers want: the gradient is where nearly all the trace and compile time is.
+cost_jit = export_cache.cached(cost, "am.cost")
+constraints_jit = export_cache.cached(constraints, "am.constraints")
+cost_and_grad = export_cache.cached(jax.value_and_grad(cost), "am.cost_and_grad")
 
 
 def stall_only(p, cl_max=None):
@@ -4065,12 +4343,14 @@ def _baseline():
         "root_thickness": 0.016,
         "tip_thickness": 0.006,
         "x_hinge": 0.75,           # 25% chord elevon, where dCm/deta peaks
+        "x_hinge_out": 0.75,       # ...at both ends
         "elevon_inboard_frac": 0.30,
         "motor_frac": 0.47,
         "servo_chord_frac": 0.45,  # chord fraction where the servo body sits
         "servo_span_frac": 0.40,   # outboard of the battery, near its elevon
         "battery_station": BATTERY_STATION_DEFAULT,
         "fc_station": FC_STATION_DEFAULT,
+        "vtx_station": VTX_STATION_DEFAULT,
         # Camber, as Glauert coefficients.  Started at A2 = A1, which is
         # exactly zero pitching moment: a neutral point that presupposes
         # neither camber for lift nor reflex for trim, and the same section
@@ -4095,6 +4375,7 @@ def _baseline():
         "root_incidence_deg": 0.0, "break_incidence_deg": 0.0,
         "tip_incidence_deg": 0.0,
         "root_width": ROOT_SECTION_WIDTH,
+        "motor_dz": 0.0,           # motor on the leading edge, as built
         # a fin hanging straight down, half the tip's chord, untoed: where
         # a search with WINGLET on starts when its seed had none
         "winglet_cant_deg": 90.0, "winglet_radius": 0.012, "winglet_height": 0.02,
@@ -4203,7 +4484,7 @@ def report(p=None, v_cruise=12.0, cl_max=None, deflection_deg=None):
         # this against the design variable instead would print a slack the
         # constraint does not agree with, which is worse than not printing it.
         "servo/hinge clearance": (
-            float(hinge_fraction_at(sc, float(g["x_hinge"]), float(r["mac"])))
+            float(g["x_hinge_servo"])
             - float(g["servo_chord_frac"]) - 0.5 * SERVO_LENGTH / sc) * sc,
         "servo outboard of battery": (
             float(g["servo_y"]) - 0.5 * SERVO_WIDTH
@@ -4217,6 +4498,7 @@ def report(p=None, v_cruise=12.0, cl_max=None, deflection_deg=None):
             float(g["elevon_outboard_y"])
             - float(g["servo_y"]) - 0.5 * SERVO_WIDTH),
         "elevon tip anchor": 0.5 * float(g["span"]) - float(g["elevon_outboard_y"]),
+        **({f"VTX {k}": float(v) for k, v in r["vtx_slack"].items()} if VTX_MASS else {}),
     }
     binding = min(terms, key=terms.get)
     for name, value in terms.items():
@@ -4224,7 +4506,9 @@ def report(p=None, v_cruise=12.0, cl_max=None, deflection_deg=None):
         print(f"    {name:<26}{value * 1e3:+7.1f} mm{mark}")
     fx0, fx1 = (float(v) * 1e3 for v in r["bay"]["fc_x"])
     bx0, bx1 = (float(v) * 1e3 for v in r["bay"]["battery_x"])
-    print(f"    battery {bx0:.0f}..{bx1:.0f} mm aft of the root LE, FC {fx0:.0f}..{fx1:.0f} mm")
+    print(f"    battery {bx0:.0f}..{bx1:.0f} mm aft of the root LE, FC {fx0:.0f}..{fx1:.0f} mm"
+          + ("" if not VTX_MASS else ", VTX {:.0f}..{:.0f} mm".format(
+              *(float(v) * 1e3 for v in _vtx_x(planform_of(g), g["vtx_station"])))))
     print(f"    servo at {float(g['servo_chord_frac']) * 100:.0f}% chord,"
           f" {float(g['servo_span_frac']) * 100:.0f}% semi-span"
           f" ({sc * 1e3:.0f} mm local chord),"
@@ -4255,8 +4539,10 @@ def report(p=None, v_cruise=12.0, cl_max=None, deflection_deg=None):
     print("  (no stability model: sweep is reported, not chosen)")
 
     print("\n=== Elevon and motors ===")
-    print(f"  hinge at        {float(g['x_hinge']) * 100:8.0f} % chord"
-          f"   ({(1 - float(g['x_hinge'])) * 100:.0f}% chord elevon)")
+    print(f"  hinge at        {float(g['x_hinge']) * 100:8.0f} % chord inboard,"
+          f" {float(g['x_hinge_out']) * 100:.0f} % outboard"
+          f"   ({(1 - float(g['x_hinge'])) * 100:.0f}-{(1 - float(g['x_hinge_out'])) * 100:.0f}%"
+          f" chord elevon)")
     print(f"  effectiveness   {float(r['flap_effectiveness']):8.3f}"
           f"   deg alpha per deg elevon")
     print(f"  elevon span     {float(g['elevon_inboard_y']) * 1e3:.0f}"

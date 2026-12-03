@@ -86,6 +86,15 @@ def sections(p):
             a1=wm._pw(tcb, tbb, p.a1_root, p.a1_break, p.a1_tip),
             a2=wm._pw(tcb, tbb, p.a2_root, p.a2_break, p.a2_tip),
             flap=p.elevon_in - 1e-9 <= y <= p.elevon_out + 1e-9))
+    # the hinge, straight from x_hinge of the chord at the elevon's inboard
+    # end to x_hinge_outer at its outboard end: each section's own fraction
+    ends = [next(s for s in out if abs(s["y"] - e) < 1e-12)
+            for e in (np.clip(p.elevon_in, 0.0, semi), np.clip(p.elevon_out, 0.0, semi))]
+    h0 = ends[0]["le"] + p.x_hinge * ends[0]["chord"]
+    h1 = ends[1]["le"] + p.x_hinge_outer * ends[1]["chord"]
+    for s in out:
+        u = (s["y"] - ends[0]["y"]) / max(ends[1]["y"] - ends[0]["y"], 1e-9)
+        s["xh"] = (h0 + u * (h1 - h0) - s["le"]) / s["chord"]
     return out
 
 
@@ -102,11 +111,11 @@ def avl_file(p, mac):
                   f"{s['le']:.6f} {s['y']:.6f} {s['z']:.6f} {s['chord']:.6f} {s['inc']:.4f} {nspan} 1.0"]
         lines += _airfoil_lines(s["tc"], s["a1"], s["a2"])
         if s["flap"]:
-            # hinge at x_hinge of the local chord, axis along the hinge line
-            # (AVL takes 0 0 0 as the line through the sections' hinges);
+            # hinge at the section's own chord fraction, axis along the hinge
+            # line (AVL takes 0 0 0 as the line through the sections' hinges);
             # elevon positive trailing edge down, as in the strip model
-            lines += ["CONTROL", f"elevator 1.0 {p.x_hinge:.4f} 0 0 0 1.0",
-                      "CONTROL", f"aileron 1.0 {p.x_hinge:.4f} 0 0 0 -1.0"]
+            lines += ["CONTROL", f"elevator 1.0 {s['xh']:.4f} 0 0 0 1.0",
+                      "CONTROL", f"aileron 1.0 {s['xh']:.4f} 0 0 0 -1.0"]
         lines.append("")
     return "\n".join(lines) + "\n"
 

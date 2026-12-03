@@ -63,6 +63,9 @@ BOUNDS = {
     # limits a hinge further forward is the servo clearance and the section
     # depth at it, which are constraints.
     "x_hinge": (0.45, 0.90),
+    # the hinge's outboard end, on its own box: the pair sets the hinge's
+    # sweep, and nothing ties it to the inboard end's
+    "x_hinge_out": (0.45, 0.90),
     "elevon_inboard_frac": (0.10, 0.70),
     # Motor and servo spanwise positions are capped by how far the existing
     # wiring reaches.  That limit is in metres, and with span a design variable
@@ -83,6 +86,8 @@ BOUNDS = {
     # the bay depth, the arms' room and the wire reach are what place it, on
     # the cell or fore or aft of it.
     "fc_station": (0.05, 0.85),
+    # The VTX's pocket centre, the same way (airfoil_model.VTX_MASS).
+    "vtx_station": (0.05, 0.85),
     # Camber, as Birnbaum-Glauert coefficients.  These are not directly
     # readable as a shape -- see the camber section of the model -- so the
     # bounds are set by what they produce rather than by what they look like:
@@ -156,6 +161,9 @@ BOUNDS = {
     "tip_incidence_deg": (-15.0, 15.0),
     # The centre strip: the hardware bay at its floor, up to a fuselage pod.
     "root_width": (am.ROOT_SECTION_WIDTH, 0.12),
+    # The motor's height off its section's leading edge, m: a boom can carry
+    # it a few millimetres either side before it is a pylon.
+    "motor_dz": (-0.006, 0.006),
     # Winglets (am.winglet_stations), when am.WINGLET: from a straight
     # extension of the tip to past vertical, any blend from tight to wide.
     "winglet_cant_deg": (0.0, 120.0),

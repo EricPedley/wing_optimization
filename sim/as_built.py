@@ -229,7 +229,7 @@ def build():
     _, mac = am.planform(g["span"], g["root_chord"], g["tip_chord"])
     pushrod = float(am.pushrod_length(
         g["servo_chord"], g["servo_chord_frac"],
-        am.hinge_fraction_at(g["servo_chord"], g["x_hinge"], float(mac))))
+        g["x_hinge_servo"]))
     lk = linkage_coupling.linkage_metrics(
         pushrod, g["servo_rod_y"], g["servo_travel_mm"],
         g["flap_x_mm"], g["flap_y_mm"])
@@ -247,9 +247,10 @@ def build():
     box = cad["elevonBox"]
     elevon_in = float(-box["highY"])
     elevon_out = float(-box["lowY"])
-    # the physics takes one hinge chord fraction; use its mean over the span
-    ys = np.linspace(elevon_in, elevon_out, 41)
-    x_hinge = float(np.mean([hinge_chord_fraction(cad, g, y) for y in ys]))
+    # the physics' hinge is straight, through a chord fraction at each end
+    # of the elevon: the mate's own line
+    x_hinge = float(hinge_chord_fraction(cad, g, elevon_in))
+    x_hinge_out = float(hinge_chord_fraction(cad, g, elevon_out))
     hinge_pt_r, axis_r, hinge_pt_l, axis_l = hinge_aero(cad, cg)
 
     doc = {
@@ -268,8 +269,6 @@ def build():
         # quarter-chord sweep for sweep theory in the strip aero (sideslip)
         "quarterChordSweepDeg": float(am.quarter_chord_sweep_deg(
             g["span"], g["root_chord"], g["tip_chord"], g["le_sweep_deg"])),
-        # elevon hinge sweep from the Onshape hinge mate (flap effectiveness)
-        "hingeSweepDeg": float(np.degrees(np.arctan2(-axis_r[0], axis_r[1]))),
         "thicknessRatioRoot": g["root_thickness"] / g["root_chord"],
         "thicknessRatioTip": g["tip_thickness"] / g["tip_chord"],
         "camber": {
@@ -277,6 +276,7 @@ def build():
             "a1Tip": g["tip_camber_a1"], "a2Tip": g["tip_camber_a2"],
         },
         "xHinge": x_hinge,
+        "xHingeOuter": x_hinge_out,
         "elevonInboardY": elevon_in,
         "elevonOutboardY": elevon_out,
         "elevonMaxDeg": elevon_max_deg,

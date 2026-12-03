@@ -16,8 +16,11 @@ What changes against optimize._solve, and why:
               compile.  Here Adam is a jitted chunk of scan steps reused for
               every chunk, and the polish is scipy's L-BFGS-B on the host
               calling one jitted value_and_grad.
-  cache       JAX's persistent compilation cache, so a re-run with an unchanged
-              model skips XLA entirely (grad(cost): 59 s -> 6 s).
+  cache       two on-disk caches.  JAX's persistent compilation cache (grad(cost):
+              59 s -> 6 s of XLA), and airfoil.export_cache, which keeps the
+              traced model itself so a fresh process skips the ~14 s trace too.
+              The second keys on the model code, its constants and the envelope,
+              so nothing needs clearing after an edit.
   envelope    optionally run Adam on a reduced envelope (airfoil.
               envelope_quadrature) and polish/report on the full one.
 """
@@ -48,19 +51,10 @@ from sim import wing_jax  # noqa: E402
 if jax.default_backend() == "gpu":
     wing_jax.use_fp32_solve(True)
 from airfoil import aero3d  # noqa: E402
+from airfoil import export_cache  # noqa: E402
 from airfoil import optimize as ao  # noqa: E402
 
 CHUNK = 50
-
-
-def with_envelope(env, build):
-    """Trace build() with aero3d's envelope set to env (baked in as constants)."""
-    saved = aero3d._ENV
-    aero3d._ENV = env
-    try:
-        return build()
-    finally:
-        aero3d._ENV = saved
 
 
 def screen(lower, upper, n_keep, n_cand, warm=(), seed=0):
@@ -94,43 +88,54 @@ def screen(lower, upper, n_keep, n_cand, warm=(), seed=0):
     cand.append(np.clip(scatter, lo, hi))
     cand = np.vstack(cand)
     cand = jnp.asarray(cand)
-    f = jax.jit(jax.vmap(am.cost))
+    f = export_cache.cached(jax.vmap(am.cost), "fast.cost_batch")
     c = np.concatenate([np.asarray(f(cand[k:k + 256])) for k in range(0, len(cand), 256)])
     c = np.where(np.isfinite(c), c, np.inf)
     return cand[np.argsort(c)[:n_keep]]
 
 
-def adam(x0, lower, upper, steps, env=None):
+def _adam_chunk(state, lrs, lower, upper):
+    """CHUNK Adam steps on every start.  Everything it uses is an argument or a
+    module constant, so export_cache's digest covers it."""
     scale = jnp.maximum(upper - lower, 1e-9)
-    build = lambda: jax.jit(chunk).lower(
-        (x0, x0, x0, jnp.zeros((), jnp.int32)), jnp.zeros(CHUNK)).compile()
     vg = jax.vmap(jax.value_and_grad(am.cost))
 
-    def chunk(state, lrs):
-        def step(st, lr):
-            x, m, v, t = st
-            c, g = vg(x)
-            g = g / scale
-            t = t + 1
-            m = 0.9 * m + 0.1 * g
-            v = 0.999 * v + 0.001 * g * g
-            mh = m / (1.0 - 0.9 ** t)
-            vh = v / (1.0 - 0.999 ** t)
-            x = jnp.clip(x - lr * scale * mh / (jnp.sqrt(vh) + 1e-8), lower, upper)
-            return (x, m, v, t), c
-        return jax.lax.scan(step, state, lrs)
+    def step(st, lr):
+        x, m, v, t = st
+        c, g = vg(x)
+        g = g / scale
+        t = t + 1
+        m = 0.9 * m + 0.1 * g
+        v = 0.999 * v + 0.001 * g * g
+        mh = m / (1.0 - 0.9 ** t)
+        vh = v / (1.0 - 0.999 ** t)
+        x = jnp.clip(x - lr * scale * mh / (jnp.sqrt(vh) + 1e-8), lower, upper)
+        return (x, m, v, t), c
+    return jax.lax.scan(step, state, lrs)
 
-    f = with_envelope(env, build) if env is not None else build()
+
+_adam_chunk_cached = export_cache.cached(_adam_chunk, "fast.adam_chunk")
+
+
+def adam(x0, lower, upper, steps, env=None):
     k = np.arange(-(-steps // CHUNK) * CHUNK)
     lrs = np.where(k < steps, ao.ADAM_LR * 0.5 * (1.0 + np.cos(np.pi * k / steps)), 0.0)
     state = (x0, jnp.zeros_like(x0), jnp.zeros_like(x0), jnp.zeros((), jnp.int32))
-    for i in range(0, len(k), CHUNK):
-        state, _ = f(state, jnp.asarray(lrs[i:i + CHUNK]))
+    # the reduced envelope is read at trace time and stays in force for the
+    # run, so the export is keyed on it (export_cache hashes aero3d.envelope())
+    saved = aero3d._ENV
+    if env is not None:
+        aero3d._ENV = env
+    try:
+        for i in range(0, len(k), CHUNK):
+            state, _ = _adam_chunk_cached(state, jnp.asarray(lrs[i:i + CHUNK]), lower, upper)
+    finally:
+        aero3d._ENV = saved
     return state[0]
 
 
 def polish(xs, lower, upper, iters=ao.POLISH_ITERS):
-    vg = jax.jit(jax.value_and_grad(am.cost))
+    vg = am.cost_and_grad
     # copy: scipy reuses and mutates its x buffer, and jnp.asarray of a numpy
     # array can alias it on CPU while the computation is still in flight
     fun = lambda x: tuple(np.array(a, float) for a in vg(jnp.array(np.array(x, copy=True))))
@@ -153,13 +158,16 @@ def solve(n_starts=64, n_screen=4096, steps=ao.ADAM_STEPS, env=None, warm=(), lo
     # throw a warm start out of its basin, and a run should never end worse
     # than the best design it was seeded with
     xs = jnp.concatenate([xs, x0])
-    costs = np.asarray(jax.jit(jax.vmap(am.cost))(xs))     # full envelope
+    costs = np.asarray(export_cache.cached(jax.vmap(am.cost), "fast.cost_batch")(xs))  # full envelope
     costs = np.where(np.isfinite(costs), costs, np.inf)
     log(f"adam {steps} steps  {time.perf_counter() - t0:.0f} s  best {costs.min():.4f}  "
         f"sorted {np.round(np.sort(costs)[:8], 3)}")
     top = np.argsort(costs)[:ao.N_POLISH]
     pol = polish(xs[top], lower, upper)
-    best = min(pol + [(np.asarray(xs[top[0]]), float(costs[top[0]]))], key=lambda r: r[1])
+    # a polish from an inf-cost start returns nan, and min() keeps a leading nan
+    # (nothing compares less than it), so rank non-finite costs last
+    best = min(pol + [(np.asarray(xs[top[0]]), float(costs[top[0]]))],
+               key=lambda r: r[1] if np.isfinite(r[1]) else np.inf)
     log(f"polish  {time.perf_counter() - t0:.0f} s  best {best[1]:.4f}  "
         f"polished {np.round(sorted(c for _, c in pol), 3)}")
     return best[0], best[1], time.perf_counter() - t0

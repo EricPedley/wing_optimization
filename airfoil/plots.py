@@ -73,7 +73,6 @@ def planform_figure(p=None):
     tip_c = float(g["tip_chord"])
     span = float(g["span"])
     semi = 0.5 * span
-    x_hinge = float(g["x_hinge"])
     ein = float(g["elevon_inboard_y"])
     eout = float(g["elevon_outboard_y"])
     motor_y = float(g["motor_y"])
@@ -91,15 +90,10 @@ def planform_figure(p=None):
     def le_at(y):
         return float(am.leading_edge_x(span, abs(y) / semi, le_sweep, pf=pf))
 
-    # Hinge position, computed the same way the model does it, so the drawing
-    # cannot disagree with the numbers.  With a constant-chord elevon this runs
-    # parallel to the trailing edge; with a constant-fraction one it converges
-    # on it, which is the difference the plot is meant to make visible.
-    mac = float(r["mac"])
-
+    # Hinge position, the model's own straight line (airfoil_model.hinge_line_at),
+    # so the drawing cannot disagree with the numbers.
     def hinge_at(y):
-        c = chord_at(y)
-        return le_at(y) + c - float(am.elevon_chord_at(c, x_hinge, mac))
+        return float(am.hinge_line_at(g, pf, abs(y))[0])
 
     def te_at(y):
         return le_at(y) + chord_at(y)
@@ -383,12 +377,10 @@ def section_figure(p=None):
     chord = float(g["root_chord"])
     thick = float(g["root_thickness"])
     station = float(g["servo_chord_frac"])
-    mac = float(r["mac"])
 
-    # Hinge fraction at *this* section, which is not the design variable when
-    # the elevon is constant-chord: x_hinge then sets the elevon width at the
-    # mean aerodynamic chord, and the fraction varies along the span.
-    x_hinge = float(am.hinge_fraction_at(chord, float(g["x_hinge"]), mac))
+    # Hinge fraction at *this* section: the straight hinge carried in to the
+    # root, which is not either end's design variable.
+    x_hinge = float(am.hinge_fraction_on_line(g, am.planform_of(g), 0.0))
 
     xs, upper, lower, camber = _section_outline(
         chord, thick, float(g["camber_a1"]), float(g["camber_a2"]))
@@ -497,8 +489,7 @@ def section_figure(p=None):
     # leaves the servo where the servo actually is.
     sv_mid = 0.5 * (servo_box["y"][0] + servo_box["y"][2])
     fig.add_trace(go.Scatter(
-        x=np.array([sv_x1 * 1e3, (servo_chord - float(am.elevon_chord_at(
-            servo_chord, float(g["x_hinge"]), mac))) * 1e3]),
+        x=np.array([sv_x1 * 1e3, servo_chord * float(g["x_hinge_servo"]) * 1e3]),
         y=np.array([sv_mid, sv_mid]),
         mode="lines", line={"color": "purple", "width": 1, "dash": "dot"},
         name="Pushrod", hoverinfo="skip",
@@ -577,8 +568,7 @@ def fit_figure(p=None):
         name="Chosen station",
     ))
     # Hinge fraction at the servo's own section, which is where this plot lives.
-    xh_local = float(am.hinge_fraction_at(
-        float(g["servo_chord"]), float(g["x_hinge"]), float(am.evaluate(p)["mac"])))
+    xh_local = float(g["x_hinge_servo"])
     fig.add_trace(go.Scatter(
         x=[xh_local * 100, xh_local * 100],
         y=[0.0, thick * 1e3], mode="lines",
@@ -684,6 +674,7 @@ _VAR_UNITS = {
     "root_thickness": ("mm", 1e3),
     "tip_thickness": ("mm", 1e3),
     "x_hinge": ("% chord", 1e2),
+    "x_hinge_out": ("% chord", 1e2),
     "elevon_inboard_frac": ("% semi", 1e2),
     "motor_frac": ("% semi", 1e2),
     "servo_chord_frac": ("% chord", 1e2),

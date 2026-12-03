@@ -61,7 +61,7 @@ def neutral_point(d):
 
 def sweep(le_deg, static_margin=0.05):
     """The built airframe at a different leading-edge sweep.  The motors ride
-    the leading edge, the hinge line keeps its sweep relative to it, and the
+    the leading edge, the hinge keeps its chord fraction at each end, and the
     CG is moved (battery forward) to hold the static margin -- less sweep
     brings the neutral point forward a long way, so this is a real packaging
     change, not just a planform one."""
@@ -73,8 +73,6 @@ def sweep(le_deg, static_margin=0.05):
         d["leSweepDeg"] = le_deg
         d["quarterChordSweepDeg"] = float(am.quarter_chord_sweep_deg(
             d["span"], d["rootChord"], d["tipChord"], le_deg))
-        d["hingeSweepDeg"] = float(np.degrees(np.arctan(
-            np.tan(np.radians(d["hingeSweepDeg"])) - t_old + t_new)))
         d["motorXAft"] -= (t_old - t_new) * max(d["motorY"] - rhw, 0.0)
         d["cgX"] = neutral_point(d) - static_margin * _mac(d)
         d["label"] = (f"{le_deg:.0f} deg sweep (CG {d['cgX'] * 1e3:.0f} mm, "
@@ -97,7 +95,10 @@ def from_design(design, label, prop=None, winglet=False, direct_drive=False, mat
     def make(doc):
         import airfoil.airfoil_model as am
         was, was_wl, was_dd, was_m = am.PROP, am.WINGLET, am.DIRECT_DRIVE, am.MATERIAL
-        am.use_prop(prop or was)
+        # the prop as set, which may not be one of PROPS (fpv_cruiser's)
+        was_p = (am.PROP_DIAMETER, am.THRUST_PER_MOTOR)
+        if prop:
+            am.use_prop(prop)
         am.use_material(material or "lwpla")
         am.WINGLET = bool(winglet)
         am.DIRECT_DRIVE = bool(direct_drive)
@@ -108,7 +109,8 @@ def from_design(design, label, prop=None, winglet=False, direct_drive=False, mat
             d["material"] = am.MATERIAL
             return d
         finally:
-            am.use_prop(was)
+            am.PROP = was
+            am.PROP_DIAMETER, am.THRUST_PER_MOTOR = was_p
             am.use_material(was_m)
             am.WINGLET = was_wl
             am.DIRECT_DRIVE = was_dd
@@ -120,12 +122,13 @@ def from_design(design, label, prop=None, winglet=False, direct_drive=False, mat
         pf = am.planform_of(g)
         f = lambda k: float(g[k])
         d = copy.deepcopy(doc)
+        # the hinge is its two ends' fractions now, not a sweep
+        d.pop("hingeSweepDeg", None)
         span = f("span")
         semi, rhw = 0.5 * span, 0.5 * f("root_width")
-        # each panel's leading-edge, quarter-chord and hinge-line sweep
+        # each panel's leading-edge and quarter-chord sweep
         le_in, le_out = (float(v) for v in am.pf_panel_sweeps(pf, 0.0))
         c4_in, c4_out = (float(v) for v in am.pf_panel_sweeps(pf, 0.25))
-        h_in, h_out = (float(v) for v in am.pf_panel_sweeps(pf, f("x_hinge")))
         x_le, z_le = (float(v) for v in am.pf_le_point(pf, f("motor_y") / semi))
         i_roll, i_pitch, i_yaw = (float(v) for v in (r["i_roll"], r["i_pitch"], r["i_yaw"]))
         sec = lambda v, k: float(v[k])
@@ -138,7 +141,6 @@ def from_design(design, label, prop=None, winglet=False, direct_drive=False, mat
             "rootHalfWidth": rhw,
             "leSweepDeg": le_in,
             "quarterChordSweepDeg": c4_in,
-            "hingeSweepDeg": h_in,
             "thicknessRatioRoot": sec(tau, 0),
             "thicknessRatioTip": sec(tau, 3),
             "camber": {"a1Root": sec(pf.a1, 0), "a2Root": sec(pf.a2, 0),
@@ -153,7 +155,9 @@ def from_design(design, label, prop=None, winglet=False, direct_drive=False, mat
                          flapSaturationDeg=am.FLAP_SATURATION_DEG,
                          flapClmaxKeep=am.FLAP_CLMAX_KEEP,
                          flapPostFadeDeg=am.FLAP_POST_FADE_DEG),
-            "xHinge": f("x_hinge"),
+            # the hinge, straight: its chord fraction at the elevon's
+            # inboard and outboard ends
+            "xHinge": f("x_hinge"), "xHingeOuter": f("x_hinge_out"),
             # the elevon's travel is the design's own linkage's, and Betaflight's
             # servo range maps onto all of it, as in sim.as_built
             "elevonMaxDeg": float(r["delta_geom"]),
@@ -163,7 +167,7 @@ def from_design(design, label, prop=None, winglet=False, direct_drive=False, mat
             # the prop disk, standoff ahead of its section's leading edge,
             # and the shaft on that edge (motorZ is aero, down)
             "motorXAft": x_le - f("motor_standoff"),
-            "motorZ": -z_le,
+            "motorZ": -(z_le + f("motor_dz")),
             # the break section: its own chord, thickness ratio, camber,
             # incidence and leading-edge height, and the outer panel's sweeps
             # (the physics interpolates the thickness ratio, so it gets the
@@ -174,7 +178,7 @@ def from_design(design, label, prop=None, winglet=False, direct_drive=False, mat
                 "a1": sec(pf.a1, 2), "a2": sec(pf.a2, 2),
                 "twistDeg": sec(pf.inc, 2), "z": sec(pf.z, 2),
                 "leSweepOuterDeg": le_out,
-                "quarterChordSweepOuterDeg": c4_out, "hingeSweepOuterDeg": h_out},
+                "quarterChordSweepOuterDeg": c4_out},
             # where the hardware goes, for sim.wing_cad: the optimizer's own
             # placement, the one its CG and packaging constraints used
             "layout": cad_layout(am.hardware_layout(p)),
@@ -216,13 +220,20 @@ def cad_layout(h):
         "battery": {"xFwd": -h["battery"]["x0"], "xAft": -h["battery"]["x1"],
                     "zFloor": h["battery"]["zFloor"], "pitchDeg": h["battery"]["pitchDeg"]},
         "fc": {"x": -h["fc"]["x"], "zFloor": h["fc"]["zFloor"], "stacked": h["fc"]["stacked"],
-               "pitchDeg": h["fc"]["pitchDeg"], "plugSide": _plug_side()},
+               "pitchDeg": h["fc"]["pitchDeg"], "plugSide": h["fc"].get("plugSide", _plug_side())},
         # stroke square to the hinge: wing_cad turns it from the hinge line
         "servo": {"x": -h["servo"]["x"], "y": -h["servo"]["y"],
                   "zFloor": h["servo"]["zFloor"], "yawDeg": None,
                   "pitchDeg": h["servo"]["pitchDeg"]},
         "motor": {"mountX": -h["motor"]["mountX"], "y": -h["motor"]["y"], "z": h["motor"]["z"]},
         "horn": h["horn"],
+        **({"camera": {"faceX": -h["camera"]["faceX"],
+                       "pivot": [-h["camera"]["pivot"][0], h["camera"]["pivot"][1]]}}
+           if "camera" in h else {}),
+        **({"vtx": {"xFwd": -h["vtx"]["x0"], "xAft": -h["vtx"]["x1"],
+                    "zFloor": h["vtx"]["zFloor"], "pitchDeg": h["vtx"]["pitchDeg"],
+                    "onCell": h["vtx"].get("onCell", 0.0)}}
+           if "vtx" in h else {}),
     }
 
 

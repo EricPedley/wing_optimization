@@ -31,7 +31,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GEOMETRY = ("span", "root_chord", "break_chord", "tip_chord", "le_sweep_deg",
             "le_sweep_outer_deg", "break_frac", "break_le", "tip_le", "break_z", "tip_z",
             "root_incidence_deg", "break_incidence_deg", "tip_incidence_deg",
-            "x_hinge", "motor_y", "motor_standoff_mm", "camber_a1", "break_camber_a1",
+            "x_hinge", "x_hinge_out", "motor_y", "motor_standoff_mm", "camber_a1", "break_camber_a1",
             "tip_camber_a1", "root_thickness", "battery_station", "fc_station")
 
 

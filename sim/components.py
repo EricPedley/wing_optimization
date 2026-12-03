@@ -20,9 +20,9 @@ y left, z up, origin at the root leading edge; the right-hand ones at y < 0):
                they fit.
   hardware     the small printed parts that do not depend on the planform:
                the motor mount (flange and keyed spigot that plugs into the
-               boom), the FC mount plate (the lid the board hangs from) and
-               the battery clip (the strap under the belly).  Parts of the
-               Flying Wing studio, so their placement is the identity.
+               boom) and the FC mount plate (the lid the board hangs from).
+               Parts of the Flying Wing studio, so their placement is the
+               identity.
                sim.wing_cad moves them to a generated design's stations and
                cuts the sockets they plug into.
 
@@ -54,7 +54,6 @@ COMPONENTS = {
 HARDWARE = {                                            # Flying Wing parts
     "motor_mount": "JlD",
     "fc_plate": "RdCD",
-    "battery_clip": "RoCD",
 }
 # The board in its mesh: its mid-plane above the mesh's lowest point, and how
 # far its arm grommets reach below that plane once it is flipped.
@@ -165,8 +164,8 @@ def fetch():
         stl(i, f"{name}.stl")
         parts[name] = {"mesh": f"{name}.stl", "instance": i["name"],
                        "T": np.array(occ["transform"]).reshape(4, 4).tolist()}
-    # hardware the assembly leaves out (the plate and the clip are only in
-    # the part studio): already in the studio frame
+    # hardware the assembly leaves out (the plate is only in the part
+    # studio): already in the studio frame
     for name, pid in HARDWARE.items():
         if name not in parts:
             stl({"documentId": doc, "elementId": FLYING_WING_ID, "partId": pid},
@@ -195,8 +194,6 @@ def extract_profiles():
 
       spigot   the motor mount's keyed spigot, across the motor axis (y, z
                about the shaft), and how far it reaches into the boom
-      clip     the battery clip strap across the belly (y, z), and its
-               fore-and-aft extent
       lid      the FC plate's top layer in plan (x, y), and its thickness
 
     plus the as-built references the CAD moves them from."""
@@ -234,10 +231,6 @@ def extract_profiles():
             for x in xs]
     flange = float(face - xs[np.argmax(np.array(full) < 0.95 * (mm_hi[1] - mm_lo[1]))])
 
-    cl_lo, cl_hi = (v * 1e3 for v in bounds("battery_clip", True))
-    clip = loops(tm("battery_clip"), [0.5 * (cl_lo[0] + cl_hi[0]) / 1e3, 0, 0],
-                 [1, 0, 0], [1, 2])[0]
-
     pl_lo, pl_hi = (v * 1e3 for v in bounds("fc_plate", True))
     pl = tm("fc_plate")
     lid = loops(pl, [0, 0, (pl_hi[2] - 0.2) / 1e3], [0, 0, 1], [0, 1])[0]
@@ -251,7 +244,6 @@ def extract_profiles():
         "spigot": {"yz": spigot, "shaft": shaft, "face_x": float(face),
                    "flange": flange, "depth": float(face - flange - mm_lo[0]),
                    "screws": screws, "screw_r": screw_r},
-        "clip": {"yz": clip, "x": [float(cl_lo[0]), float(cl_hi[0])]},
         "lid": {"xy": lid, "top_z": float(pl_hi[2]), "thickness": lid_t},
     }
     with open(PROFILES, "w") as f:
@@ -272,7 +264,7 @@ SERVO_BOXES = {
     "body": ((-8.05, 7.94), (-18.0, 0.0)),
     "gearbox": ((1.51, 7.94), (-21.8, -18.0)),
     "flange": ((-11.58, 11.47), (-6.8, -6.3)),
-    "slider": ((-6.09, -1.92), (0.0, 3.0)),
+    "slider": ((-6.09, -1.92), (0.0, 2.7)),   # y: the brass, measured (the mesh: 3.0)
 }
 SERVO_HALF_DEPTH = 4.1
 SERVO_STROKE = 9.0                        # linkage: servo_travel_mm
@@ -283,7 +275,10 @@ SERVO_WIRE_EXIT = (-7.0, -18.0)
 # -z with two 0.8 mm holes, whose axes run along y through its plate.
 HORN_AXIS = (-4.0, 0.0)                   # x, z of the disc on the slider
 HORN_DISC_R = 2.6
-HORN_PLATE = (3.0, 3.85)                  # y
+HORN_PLATE = (2.7, 3.7)                   # y, measured: on the brass, 1 mm thick
+                                          # (the Onshape mesh has it 3.0 to 3.85)
+HORN_SCREW_HEAD = 0.3                     # its screw's head, proud of the plate (3 mm across,
+                                          # inside the disc's outline)
 HORN_ARM_TIP = -7.7                       # z
 HORN_HOLES = (-4.3, -5.9)                 # z
 

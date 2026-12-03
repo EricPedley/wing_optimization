@@ -1,0 +1,261 @@
+{
+  "vehicleType": 1,
+  "mass": 0.10379120332533567,
+  "cgX": 0.08682791300312859,
+  "inertia": {
+    "xx": 0.0006115968826567497,
+    "yy": 6.0070523925870074e-05,
+    "zz": 0.0006710001115820173,
+    "xy": 0.0,
+    "xz": 0.0,
+    "yz": 0.0
+  },
+  "span": 0.35377556828566953,
+  "rootChord": 0.14683942214669835,
+  "tipChord": 0.057764426564512146,
+  "rootHalfWidth": 0.006366872492898095,
+  "leSweepDeg": 55.25218867676676,
+  "quarterChordSweepDeg": 40.419502948732756,
+  "hingeSweepDeg": 20.496624956311777,
+  "thicknessRatioRoot": 0.18342980606831902,
+  "thicknessRatioTip": 0.11879292893765993,
+  "camber": {
+    "a1Root": 0.006585801931397701,
+    "a2Root": 0.09116114290408149,
+    "a1Tip": 0.03384066882935325,
+    "a2Tip": 0.03740838022285675
+  },
+  "xHinge": 0.4524874807133316,
+  "elevonInboardY": 0.06799639933809479,
+  "elevonOutboardY": 0.16688778414283476,
+  "elevonMaxDeg": 45.0,
+  "hinge": {
+    "pointR": {
+      "x": -0.02292786132226357,
+      "y": 0.06799639933809479,
+      "z": -0.00023385796732907456
+    },
+    "axisR": {
+      "x": -0.6206598031991962,
+      "y": 0.7829767718903659,
+      "z": -0.041578640825268645
+    },
+    "pointL": {
+      "x": -0.02292786132226357,
+      "y": -0.06799639933809479,
+      "z": -0.00023385796732907456
+    },
+    "axisL": {
+      "x": 0.6206598031991962,
+      "y": 0.7829767718903659,
+      "z": 0.041578640825268645
+    }
+  },
+  "motorY": 0.12059267855855645,
+  "motorXAft": 0.08375145077619389,
+  "motorZ": -0.008914620004919833,
+  "motorSpinDir": {
+    "right": 1,
+    "left": -1
+  },
+  "motorIndex": {
+    "right": 1,
+    "left": 0
+  },
+  "thrustScale": 1.0,
+  "propDiameter": 0.065,
+  "propStoppedCd": 0.15,
+  "aero": {
+    "clMaxBase": 0.8,
+    "clMaxCamberGain": 8.0,
+    "clMaxTcGain": 1.5,
+    "clMaxTcRef": 0.085,
+    "clMaxReGain": 0.12,
+    "clMaxReRef": 40000.0,
+    "clMaxCeiling": 1.35,
+    "flapEffectiveness": 0.325,
+    "flapStallDeg": 30.0,
+    "flapSaturationDeg": 45.0,
+    "slipstreamDevelopment": 0.5,
+    "slipstreamWidthFactor": 1.0,
+    "cd0": 0.02,
+    "cdInduced": 0.0,
+    "cdmaxViterna": 0.0,
+    "numStrips": 33,
+    "flapDragK": 0.9,
+    "parasiteCdA": 0.0006227734095521617,
+    "liftCutoffSweepDeg": 45.0,
+    "cd0FormFactor": 1.0,
+    "cd0TcRef": 0.1,
+    "flapClmaxKeep": 0.6,
+    "flapPostFadeDeg": 15.0
+  },
+  "servo": {
+    "indexL": 0,
+    "indexR": 1,
+    "centerUs": 1500.0,
+    "degPerUs": 0.1,
+    "signL": -1.0,
+    "signR": 1.0,
+    "tauSec": 0.02,
+    "rateDps": 600.0,
+    "minUs": 500.0,
+    "maxUs": 2500.0
+  },
+  "fcYawDeg": 180.0,
+  "motor": {
+    "kv": 11000.0,
+    "r": 0.188,
+    "i0": 0.52,
+    "rth": 35.0,
+    "cth": 2.5,
+    "maxT": 180.0
+  },
+  "propeller": {
+    "bladeCount": 2,
+    "maxRpm": 30000.0,
+    "aFactor": 5.2746e-10,
+    "torqueFactor": 0.0065823,
+    "inertia": 1.3731250000000002e-07,
+    "thrustFactor": {
+      "x": 0.0,
+      "y": -0.009626,
+      "z": 0.4747
+    },
+    "ct": {
+      "x": 0.23386207,
+      "y": -0.25440354,
+      "z": -0.2073565
+    },
+    "cp": {
+      "x": 0.08646604,
+      "y": 0.0284752,
+      "z": -0.23696021
+    }
+  },
+  "battery": {
+    "maxVoltageSag": 0.35,
+    "cellCount": 1,
+    "capacityCharged": 680.0,
+    "capacity": 680.0
+  },
+  "ambientTemp": 25.0,
+  "eepromName": "wing.bin",
+  "avionicsCurrent": 0.97,
+  "label": "FPV cruiser, lipo680: 10 km in 11.6 min at 14.3 m/s, 104 g",
+  "cgZ": 0.003735202615564276,
+  "twistRootDeg": 0.8316226552668036,
+  "twistTipDeg": 0.835485632610783,
+  "twistExponent": 1.0,
+  "camberBlendExponent": 1.0,
+  "tipZ": 0.009257137787259836,
+  "break": {
+    "t": 0.07468878752870746,
+    "chord": 0.116784611402227,
+    "thicknessRatio": 0.11850630267894847,
+    "a1": -0.03704720512234899,
+    "a2": 0.020700456316647194,
+    "twistDeg": 8.158754461894818,
+    "z": 0.0049750971275406754,
+    "leSweepOuterDeg": 43.84570432891905,
+    "quarterChordSweepOuterDeg": 40.924773910783124,
+    "hingeSweepOuterDeg": 38.35255646148753
+  },
+  "layout": {
+    "frame": "CAD: m, x forward from the root LE, y left, z up; the right servo and motor (y < 0), the left ones are their mirror",
+    "source": "optimizer (airfoil_model.hardware_layout)",
+    "battery": {
+      "xFwd": -0.0239942440920258,
+      "xAft": -0.0849942440920258,
+      "zFloor": -0.006141118285067358,
+      "pitchDeg": 0.8316226552668036
+    },
+    "fc": {
+      "x": -0.06439652182569806,
+      "zFloor": 0.0022151596218069466,
+      "stacked": 1.0,
+      "pitchDeg": 0.8316226552668036,
+      "plugSide": -1.0
+    },
+    "servo": {
+      "x": -0.09387914187006755,
+      "y": -0.052746399338094795,
+      "zFloor": 0.0004992869727432929,
+      "yawDeg": null,
+      "pitchDeg": 6.597257940631079,
+      "directDrive": true
+    },
+    "motor": {
+      "mountX": -0.09625145077619389,
+      "y": -0.12059267855855645,
+      "z": 0.008914620004919833
+    },
+    "horn": {
+      "x": -0.002392761020375819,
+      "y": 0.0053504247258669224
+    },
+    "camera": {
+      "faceX": -0.0,
+      "pivot": [
+        -0.0096,
+        0.0014005415907900661
+      ]
+    },
+    "vtx": {
+      "xFwd": -0.02004671631334849,
+      "xAft": -0.043546716313348485,
+      "zFloor": 0.0029883146281337513,
+      "pitchDeg": 0.8316226552668036,
+      "onCell": 1.0
+    }
+  },
+  "material": "abs",
+  "meshDir": "fpv_lipo680_abs",
+  "components": {
+    "constants": {
+      "BATTERY_LENGTH": 0.061,
+      "BATTERY_WIDTH": 0.018,
+      "BATTERY_THICKNESS": 0.0085,
+      "MOTOR_BELL_DIAMETER": 0.0153,
+      "MOTOR_LENGTH": 0.0105,
+      "MOTOR_SHAFT_PROUD": 0.004,
+      "MOTOR_BODY_LENGTH": 0.0125,
+      "BOOM_DIAMETER": 0.015,
+      "PROP_DIAMETER": 0.065,
+      "VTX_SIZE": [
+        0.0235,
+        0.0235,
+        0.008
+      ],
+      "CAMERA_LENGTH": 0.0155,
+      "CAMERA_SIZE": [
+        0.014,
+        0.012
+      ],
+      "CAMERA_FACE_X": 0.0,
+      "CAMERA_PIVOT": 0.0096,
+      "CAMERA_BARREL": [
+        0.0105,
+        0.0045
+      ],
+      "CAMERA_TILT": [
+        0.0,
+        -90.0
+      ],
+      "CAMERA_CLEAR": 0.0003
+    },
+    "motorMount": {
+      "holes": 4,
+      "circle": 0.009,
+      "screwDiameter": 0.002,
+      "angleDeg": 45.0
+    },
+    "payload": {
+      "cameraMass": 0.0035,
+      "vtxMass": 0.006,
+      "gpsMass": 0.003,
+      "lollipopMass": 0.002,
+      "dipoleMass": 0.001
+    }
+  }
+}

@@ -1,0 +1,6 @@
+# GPS on UART2 (RX2/TX2 pads); elevon servos moved to the RX1/SBUS pad (PA10, TIM2_CH4) and the LED pad (PB2, TIM5_CH1).
+# Needs the BETAFPVG473_WING build with USE_GPS + SERVO1_PIN/SERVO2_PIN (firmware/betaflight_indi-mpc_pod_abs_trim_gps_BETAFPVG473_WING.hex).
+resource SERVO 1 A10
+resource SERVO 2 B02
+serial UART2 2 115200 57600 0 115200
+feature GPS
