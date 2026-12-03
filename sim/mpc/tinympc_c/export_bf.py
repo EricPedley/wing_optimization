@@ -34,11 +34,11 @@ def bf_inputs(P, x):
 
 def rpm_static(P, pwm):
     """Steady rpm at zero inflow for a constant PWM duty (both sides alike):
-    motor torque at pwm * vbat(pwm) = prop torque, by bisection."""
-    v = float(P.vbat(np.array([pwm, pwm]))) * pwm
-    lo, hi = 0.0, v * float(P.kv) * 1.2 + 1.0
+    motor torque at pwm * vbat(pwm, rpm) = prop torque, by bisection."""
+    lo, hi = 0.0, float(P.vfull) * pwm * float(P.kv) * 1.2 + 1.0
     for _ in range(80):
         r = 0.5 * (lo + hi)
+        v = float(P.vbat(np.array([pwm, pwm]), np.array([r, r]))) * pwm
         _, Q, _ = P.prop(r, 0.0)
         if float(P.motor_torque(v, r)) > float(Q):
             lo = r
@@ -66,6 +66,9 @@ def write_params(ctrl, P, doc, outdir, n_rpm=41):
          f"static const float tsmpc_emax = {P.emax:.9e}f;\n",
          f"static const float tsmpc_int_lim = {ctrl.int_lim:.9e}f, tsmpc_int_gate = {ctrl.int_gate:.9e}f;\n",
          f"static const float tsmpc_pwm_min = {ctrl.u_lo[2] + ctrl.us[2]:.9e}f, tsmpc_pwm_max = {ctrl.u_hi[2] + ctrl.us[2]:.9e}f;\n",
+         "/* the loaded pack voltage the model's PWM is for: the output duty is scaled by\n"
+         "   tsmpc_v_trim / (measured, lowpassed) so the motors get the voltage the model asked for */\n",
+         f"static const float tsmpc_v_trim = {float(P.vbat(ctrl.us[2:], ctrl.xs[IR])):.9e}f;\n",
          "/* steady rpm vs PWM duty at zero inflow (the plant's motor and prop at the trim battery):\n"
          "   moves the rpm reference with the collective */\n",
          f"#define TSMPC_RPM_TABLE_N {n_rpm}\n",
@@ -89,13 +92,18 @@ def main():
     ap.add_argument("outdir")
     ap.add_argument("--N", type=int, default=10)
     ap.add_argument("--budget-us", type=float, default=1000.0)
+    ap.add_argument("--q-om", default="16,16,16", help="body-rate weights (aero x, y, z)")
+    ap.add_argument("--q-phi", default="400,400,400", help="attitude weights (aero x, y, z)")
+    ap.add_argument("--int-lim", type=float, default=0.3,
+                    help="attitude-integral clamp (rad s); 0.1 cannot absorb a 2 mm thrust-line/CG error")
     a = ap.parse_args()
+    W = dict(q_om=tuple(float(v) for v in a.q_om.split(",")), q_phi=tuple(float(v) for v in a.q_phi.split(",")))
     P = Plant(S.WING)
     P.vfull = 4.05
     doc = json.load(open(S.WING))
     xs, us, _, _ = L.hover_trim(P)
-    mk = lambda: TinyADMM(P, xs, us, mode="att", N=a.N, rho=1.0, w_max=8.0, weights=dict(q_om=(16, 16, 16)),
-                          drop=("pwmf",), servo_est=(P.servo_tau, P.servo_rate), budget_us=a.budget_us, shift=True)
+    mk = lambda: TinyADMM(P, xs, us, mode="att", N=a.N, rho=1.0, w_max=8.0, weights=W,
+                          drop=("pwmf",), servo_est=(P.servo_tau, P.servo_rate), budget_us=a.budget_us, shift=True, int_lim=a.int_lim)
     # closed-loop states and the whole controller's outputs (servo estimate, integrator, solver)
     c = mk()
     X, U = [], []

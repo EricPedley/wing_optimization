@@ -133,7 +133,7 @@ class HoverController:
 
     def __init__(self, P, xs, us, dt=0.004, mode="att", integral=True, Q=None, R=None,
                  pwm_min=0.05, pwm_max=1.0, int_lim=0.1, int_gate=0.2, weights=None, drop=(),
-                 servo_est=None):
+                 servo_est=None, vbat_fn=None, vbat_hz=2.0):
         self.P, self.xs, self.us, self.dt = P, np.asarray(xs), np.asarray(us), dt
         self.mode, self.integral, self.drop = mode, integral, tuple(drop)
         self.sel = keep_index(mode, integral, drop)
@@ -164,6 +164,14 @@ class HoverController:
         # reading the true position (None: read the plant's, a perfect sensor)
         self.servo_est = servo_est
         self.s_hat = np.asarray(xs[IS], float).copy()
+        # vbat_fn(u) -> the pack voltage the FC measures (a sim stand-in for
+        # the ADC): the PWM is scaled by v_trim / (that, lowpassed), so the
+        # motor voltage the model asked for is what the motors get on a
+        # fuller or emptier pack than the design's (None: no compensation)
+        self.vbat_fn, self.vbat_a = vbat_fn, 1.0 - np.exp(-2 * np.pi * vbat_hz * dt)
+        self.v_trim = float(P.vbat(self.us[2:], self.xs[IR]))
+        self.v_f = self.v_trim
+        self.u_last = self.us.copy()
 
     def set_attitude(self, q):
         self.q_ref = np.asarray(q, float)
@@ -207,6 +215,11 @@ class HoverController:
         e = self.error_state(x, integrate=t >= 0)     # not while held (t < 0)
         du = self.solve(e)
         u = self.us + du
+        if self.vbat_fn is not None:
+            self.v_f += (float(self.vbat_fn(self.u_last)) - self.v_f) * self.vbat_a
+            u = u.copy()
+            u[2:] = u[2:] * self.v_trim / self.v_f
+        self.u_last = u
         if self.servo_est is not None:
             tau, slew = self.servo_est
             cmd = np.clip(u[:2], -self.P.emax, self.P.emax)

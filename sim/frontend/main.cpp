@@ -634,7 +634,9 @@ int main(int argc, char** argv) {
       DrawText("disarm to switch wings", 320, 240, 24, ORANGE);
     if (tuneMsgTimer > 0.0f)
       DrawText(tuneMsg.c_str(), 10, 58, 20, ORANGE);
-    DrawText(TextFormat("armed:%d  batt:%.2fV  alt:%.1f  spd:%.1f m/s",
+    // the loaded (terminal) voltage: what the motors and the FC see, not the
+    // open-circuit voltage the pack recovers to at rest
+    DrawText(TextFormat("armed:%d  batt(loaded):%.2fV  alt:%.1f  spd:%.1f m/s",
                         (int)out.armed, out.batteryVoltage,
                         in.position.y,
                         Vector3Length({in.linearVelocity.x,

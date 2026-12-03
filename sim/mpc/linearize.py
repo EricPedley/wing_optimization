@@ -88,10 +88,11 @@ def hover_trim(P, pwm0=None):
         lo, hi = 0.05, 1.0
         for _ in range(40):
             pwm0 = 0.5 * (lo + hi)
-            v = float(P.vbat(jnp.array([pwm0, pwm0]))) * pwm0
-            rl, rh = 0.0, v * float(P.kv)
+            rl, rh = 0.0, float(P.vfull) * pwm0 * float(P.kv)
             for _ in range(60):
                 rpm0 = 0.5 * (rl + rh)
+                # the pack sags with the current this rpm draws
+                v = float(P.vbat(jnp.array([pwm0, pwm0]), jnp.array([rpm0, rpm0]))) * pwm0
                 if float(P.motor_torque(v, rpm0)) > float(P.prop(rpm0, 0.0)[1]):
                     rl = rpm0
                 else:

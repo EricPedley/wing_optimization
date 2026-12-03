@@ -116,7 +116,7 @@
     "maxRpm": 30000.0,
     "aFactor": 5.2746e-10,
     "torqueFactor": 0.0065823,
-    "inertia": 1.3731250000000002e-07,
+    "inertia": 9.5e-08,
     "thrustFactor": {
       "x": 0.0,
       "y": -0.009626,
@@ -134,10 +134,67 @@
     }
   },
   "battery": {
-    "maxVoltageSag": 0.35,
     "cellCount": 1,
-    "capacityCharged": 480.0,
-    "capacity": 480.0
+    "capacity": 500.0,
+    "capacityCharged": 500.0,
+    "internalResistance": 0.0417,
+    "polarizationResistance": 0.0147,
+    "polarizationTau": 3.09,
+    "ocv": {
+      "0": {
+        "mAh": 0.0,
+        "v": 4.251
+      },
+      "1": {
+        "mAh": 50.0,
+        "v": 4.122
+      },
+      "2": {
+        "mAh": 100.0,
+        "v": 4.049
+      },
+      "3": {
+        "mAh": 150.0,
+        "v": 3.939
+      },
+      "4": {
+        "mAh": 200.0,
+        "v": 3.857
+      },
+      "5": {
+        "mAh": 250.0,
+        "v": 3.793
+      },
+      "6": {
+        "mAh": 300.0,
+        "v": 3.759
+      },
+      "7": {
+        "mAh": 350.0,
+        "v": 3.686
+      },
+      "8": {
+        "mAh": 400.0,
+        "v": 3.628
+      },
+      "9": {
+        "mAh": 425.0,
+        "v": 3.433
+      },
+      "10": {
+        "mAh": 450.0,
+        "v": 3.459
+      },
+      "11": {
+        "mAh": 475.0,
+        "v": 3.005
+      },
+      "12": {
+        "mAh": 500.0,
+        "v": 1.5
+      }
+    },
+    "maxVoltageSag": 0.35
   },
   "ambientTemp": 25.0,
   "eepromName": "wing.bin",

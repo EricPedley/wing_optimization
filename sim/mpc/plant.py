@@ -118,15 +118,34 @@ class Plant:
         self.D = doc["propDiameter"]
         self.ct = jnp.array([pr["ct"]["x"], pr["ct"]["y"], pr["ct"]["z"]])
         self.cp = jnp.array([pr["cp"]["x"], pr["cp"]["y"], pr["cp"]["z"]])
-        self.vsag = doc["battery"]["maxVoltageSag"]
-        self.vfull = 4.2 * doc["battery"]["cellCount"]
+        bat = doc["battery"]
+        self.cells = bat["cellCount"]
+        self.vsag = bat.get("maxVoltageSag", 0.0)
+        # the resistive pack (sim/battery_fit.py, as SimITL's tailsitter):
+        # loaded V = open-circuit V - (R0 + R1) I at steady state, I the
+        # motors' draw plus the avionics'.  vfull is the open-circuit voltage
+        # (full, from the fitted curve, unless a caller sets it)
+        self.Rb = (bat.get("internalResistance", 0.0) + bat.get("polarizationResistance", 0.0)) * self.cells
+        self.I_av = doc.get("avionicsCurrent", 0.0)
+        ocv = bat.get("ocv")
+        self.vfull = (ocv["0"]["v"] if ocv else 4.2) * self.cells
         self._step = jax.jit(self._step_impl, static_argnums=(2,))
         self._xdot = jax.jit(self.xdot)
 
     # --- pieces --------------------------------------------------------------------
 
-    def vbat(self, pwm):
-        pf = jnp.maximum(0.0, 0.5 * (pwm[0] + pwm[1]))
+    def vbat(self, pwm, rpm):
+        """The loaded (terminal) pack voltage at the motors' duties and rpm.
+        Resistive: each winding draws (d V - rpm/kV) / R through its duty, so
+        the pack's I R drop is linear in V and solved exactly.  Without a
+        fitted resistance, the old maxVoltageSag x mean duty^2."""
+        d = jnp.clip(jnp.asarray(pwm), 0.0, 1.0)
+        if self.Rb > 0.0:
+            e = jnp.asarray(rpm) / self.kv
+            num = self.vfull + self.Rb * jnp.sum(d * e) / self.R - self.Rb * self.I_av
+            den = 1.0 + self.Rb * jnp.sum(d * d) / self.R
+            return jnp.maximum(1.0, num / den)
+        pf = jnp.maximum(0.0, 0.5 * (d[0] + d[1]))
         return jnp.maximum(1.0, self.vfull - self.vsag * pf * pf)
 
     def prop(self, rpm, vax):
@@ -173,7 +192,7 @@ class Plant:
 
     def xdot(self, x, u):
         servo_cmd, pwm = u[0:2], u[2:4]
-        volts = x[IF] * self.vbat(pwm)
+        volts = x[IF] * self.vbat(x[IF], x[IR])
         mt = self.motor_torque(volts, x[IR])
         a, wd, Q, _ = self.accel(x, mt)
         q = x[IQ]
@@ -194,7 +213,7 @@ class Plant:
         servo = jnp.clip(x[IS] + rate * dt, -self.emax, self.emax)
         e = 1.0 - jnp.exp(-dt * 2 * jnp.pi * PWM_LPF_HZ)
         pwmf = x[IF] + (pwm - x[IF]) * e
-        volts = pwmf * self.vbat(pwm)
+        volts = pwmf * self.vbat(pwmf, x[IR])
         rpm = x[IR]
         mt = self.motor_torque(volts, rpm)
         xs = x.at[IS].set(servo)
