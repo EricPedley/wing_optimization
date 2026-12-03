@@ -90,3 +90,35 @@ Regenerate the config with
 then `uv run --with websocket-client python -m sim.wing_tune sim/wings/fpv_lipo680.json`.
 The tuner's pitch fit in fast flight was poor (R^2 < 0), so the pitch gains rest on the hover
 fit and the flown check: if it porpoises at speed, start pitch lower.
+
+## The build: `lipo680_hq65_abs.json`
+
+The 680 mAh design re-optimized for the hardware on hand: Specter 1202.5 11000 kV with HQ 65 mm
+props, printed in ABS (`--material abs`), carrying the payload as weighed. **10 km in 11.86 min at
+14.05 m/s, 105.7 g, TWR 2.14.** Sim config `sim/wings/fpv_lipo680_abs.json` (no tune or eeprom yet);
+CAD with `uv run --with build123d python -m sim.wing_cad sim/wings/fpv_lipo680_abs.json`.
+
+- **Payload** (`fpv_cruiser.CAMERA_MASS` ... `DIPOLE_MASS`): camera 3.5 g at the nose, VTX 6 g,
+  GPS 3 g, lollipop 2 g, the 60 mm T dipole ASSUMED 1 g.
+- **VTX in its own pocket**, ahead of the cell and the FC (`vtx_station`, packaged by
+  `airfoil_model.vtx_slack`), not stacked on the board: the FC still sits on the cell.
+- **Dipole** across the span in a belly groove in the wall between the VTX's pocket and the cell's
+  bay, the only place on the centre piece ahead of the elevons; that wall is 4 mm
+  (`VTX_CELL_GAP`). Groove 1.2 x 1.6 mm (`wing_cad.DIPOLE_SLOT`): tune it to press fit on prints.
+- **Camera** on a two-screw pivot in a printed cradle that goes in from the belly, level to
+  straight down; a hood over the top where its aft end swings up. Its screws' axis is ASSUMED
+  5 mm behind the lens face at mid height (`wing_cad.CAMERA_PIVOT`): measure it.
+- **GPS** in the belly right of the centreline, **lollipop** left beside the VTX (its coax straight
+  into the pocket). Not at the 2:3 that would balance them (servo cover behind, leading edge ahead):
+  0.2 mm of CG across the span.
+- **Motor mount** for the 1202.5: 4 x M2 on a 9 mm circle, the heads in pockets through the spigot,
+  in a 15 mm nacelle (`fpv_cruiser.MOTOR_MOUNT`, `BOOM_DIAMETER`).
+- **Elevons** start 48 mm out. Their inboard ends are square to the aft-swept hinge, so they run
+  inboard as they go aft, and have to leave through the trailing edge before the centreline
+  (`airfoil_model.elevon_end_slack`; the earlier FPV designs took a wedge of the centre piece
+  each and overlapped). A straight-hinged design that needs no such thing came out at 13.62 min
+  (`lipo680_hq65_abs_straight.json`).
+- **VTX cover** is a placeholder plate in the pocket's mouth until the bay cover's design settles.
+
+Test prints of each mount, the airframe cut down round it with its part, are in
+`sim/cad_out/fpv_lipo680_abs/test_prints/{motor,camera,vtx,belly}/`.
