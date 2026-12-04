@@ -62,6 +62,83 @@ The numbers below are for `pod_abs_trim` (the current build candidate), from
   on **linear acceleration**. That makes it a full attitude, velocity and
   position controller, which is §4.
 
+### 2b. Rate control at airspeed: PID vs FlatINDI's inner loop (`sim/flat_indi/rate.py`)
+
+Run with `python -m sim.flat_indi.rate`.
+
+**Setup.**
+- **Plant:** the full plant (SimITL's physics), not the per-axis linear fits the
+  earlier rate studies used.
+- **Trims:** level flight at 5 m/s (a 39° nose-up, partly prop-borne trim) and at
+  10, 15 and 18 m/s (wing-borne).
+- **Doublets:** roll ±150 °/s and pitch ±100 °/s through Betaflight's PT3 rc
+  smoothing. Loops at 1 kHz, physics at 8 kHz.
+- **Plant cases:** nominal, servo 80 ms (the models assume 60 ms), and elevon
+  effectiveness ×0.7 and ×1.4.
+- **Metric:** rms rate error. Noise-free, true state.
+
+**Controllers.**
+- **PID:** `wing_tune`'s Betaflight loop (scales, gyro and D-term filters), with
+  Betaflight's default feedforward (the flown diff sets none), the 500 PID-sum
+  limit and the CUSTOMAIRPLANE mixer from `sim/fc/pod_abs_fc_diff.txt`. TPA off,
+  as flown.
+- **RateINDI:** FlatINDI's inner loop alone: INDI on angular acceleration, the
+  airstream moment model cancelled on the current airflow, servo lead, and
+  inflow-aware thrust.
+  - **With airspeed:** given the true body airspeed, or ×0.8 / ×1.2.
+  - **Without:** its model at zero airspeed, i.e. rate INDI without an estimate.
+
+  Each INDI variant and the PID got its own gain sweep on the 10–18 m/s cells.
+
+rms error, roll / pitch, °/s (X = diverged):
+
+| 18 m/s | nominal | servo 80 ms | elevon ×0.7 | elevon ×1.4 |
+|---|---|---|---|---|
+| PID tune C (flown) | X | X | X | 32 / 32 |
+| PID profile 3 (active) | 36 / 28 | X | X | 32 / 23 |
+| PID retuned (P×3, I×4, D×2.5, F×2.5) | 32 / 24 | 34 / 29 | 36 / 59 | 28 / 16 |
+| same, gains × (15/V)² | 31 / 24 | 34 / 28 | 36 / 59 | 28 / 16 |
+| INDI, no airspeed | 31 / 25 | 32 / 26 | 35 / 34 | 28 / 22 |
+| **INDI + airspeed** | 31 / **18** | 32 / **18** | 35 / **20** | 29 / 17 |
+
+| 15 m/s | nominal | servo 80 ms | elevon ×0.7 | elevon ×1.4 |
+|---|---|---|---|---|
+| PID tune C | 41 / 344 | X | X | 36 / 40 |
+| PID retuned | 35 / 25 | 38 / 33 | 40 / 54 | 31 / 19 |
+| INDI, no airspeed | 32 / 20 | 33 / 20 | 36 / 37 | 28 / 15 |
+| INDI + airspeed | 33 / 19 | 34 / 20 | 37 / 30 | 30 / 17 |
+
+**Findings.**
+
+- **The flown tunes don't hold high speed in this plant.** Tune C diverges at
+  18 m/s (and at 15 m/s once perturbed), and its pitch already rings at 10 m/s
+  (290 °/s rms). That matches how hard forward flight was to tune.
+- **Retuned, the PID holds everywhere.** It needs about 3× the flown gains, which
+  only works because the sim is noise-free; a real gyro would cap that.
+  Scheduling it on (V₀/V)² adds almost nothing.
+- **INDI with airspeed is the best at 15–18 m/s, and the gain is in pitch.** Its
+  pitch error is 25–35% lower than the retuned PID, and about 3× lower than the
+  PID when the elevon effectiveness is mis-modelled (×0.7 at 18 m/s: 20 vs 59).
+  Roll is lag-limited and about the same for every controller.
+- **The airspeed estimate matters only at the top speed.** It helps at 18 m/s
+  (pitch 18 vs 25 without) and in the ×0.7 cases. At 10–15 m/s INDI without
+  airspeed is as good, because incremental feedback absorbs the effectiveness
+  error.
+- **A wrong estimate costs little.** A ±20% airspeed error changes things only
+  slightly; ×0.8 is even slightly better, i.e. more effective gain.
+- **At 5 m/s the PID wins in pitch.** The retuned, scheduled PID gets 27 against
+  INDI's 54–61. That trim is at 39° angle of attack, outside the model's fit
+  envelope. The transition regime needs either a model fitted there or INDI's
+  model-free fallback.
+
+**Caveats.**
+- Noise-free sim, with the true state apart from the airspeed variants.
+- Short doublets with no attitude loop.
+- The INDI model is fitted to this same plant. The ×0.7 / ×1.4 elevon and servo
+  cases are the only stand-in for real model error.
+- The flown config has `indi_enabled = 7` on every profile. It's worth checking
+  what that firmware did in flight before calling the flown loop "PID".
+
 ## 3. TinyMPC (linear MPC, ADMM) — hover attitude and position
 
 - **Where:** `sim/mpc/`. A JAX copy of SimITL's tailsitter physics is in
