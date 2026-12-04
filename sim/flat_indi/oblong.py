@@ -29,12 +29,12 @@ def with_heading(xs, psi):
     return x
 
 
-def fly(P, xs, ctrl, ref, T, hold=0.0, max_err=5.0):
+def fly(P, xs, ctrl, ref, T, hold=0.0, max_err=5.0, sim_dt=1.0 / 8000, ctrl_dt=F.DT):
     # no hold: the reference starts in motion, and INDI winds up against a pinned airframe
     x0 = np.asarray(xs).copy()
     p0, v0, _ = ref(0.0)
     x0[IP], x0[IV] = p0, v0
-    Ts, X, U = Sim(P).run(x0, ctrl, T, F.DT, hold=hold)
+    Ts, X, U = Sim(P, dt=sim_dt).run(x0, ctrl, T, ctrl_dt, hold=hold)
     R = np.array([np.asarray(ref(t)[0]) for t in Ts])
     e = np.linalg.norm(X[:, IP] - R, axis=1)
     bad = ~np.all(np.isfinite(X), axis=1) | (e > max_err)
@@ -68,7 +68,8 @@ def main():
     # belly/back axis: FlatINDI saturates the elevons and crashes in 5 s.)
     vN = MW @ traj(0.0)[1]
     xs = with_heading(xs0, np.arctan2(vN[1], vN[0]))
-    model = fit(P, speed=(0.0, 12.0))
+    # the envelope it flies: any alpha in hover, pre-stall (<= 8 deg) from 6 m/s
+    model = fit(P, speed=(0.0, 12.0), alpha_deg=(-10.0, 100.0), envelope=(2.0, 6.0, 8.0))
     ctrls = {
         "TinyMPC": lambda: F.PosTinyMPC(P, xs, us, lambda t: traj(t)[0]),
         "TinyMPC+ref": lambda: RefTinyMPC(P, xs, us, traj),

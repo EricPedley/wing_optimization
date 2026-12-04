@@ -279,44 +279,82 @@ For us the question is narrower. We have a model, and we care about robustness t
 for reference), not added yet. It needs `optax`/`flax` added to `pyproject.toml`,
 deferred while the design-optimization run uses this environment.
 
-## 5b. The oblong figure-eight: hover ↔ forward flight (`sim/trajectories.py`)
+## 5b. Hover ↔ forward flight: the oblong figure-eight
 
-`Oblong8` is a horizontal figure-eight whose long lobe has to be flown wing-borne and
-whose short lobe has to be flown in hover. It is built from curvature along the arc,
-so its accelerations are set directly (defaults):
+**Result: flatness + INDI flies it.**
+- **Path:** a hover lobe, a transition to wing-borne flight (11 m/s; nose down to
+  −2° above the horizon), a turn, a transition back, and hover again.
+- **Error:** 0.56 m rms / 2.44 m max over a 23.3 s lap, 8 kHz physics, true state.
+- **Reproduce:** `python -m sim.flat_indi.plan`
 
-- **Short lobe:** 1 m/s, 0.6 m turn radius (1.7 m/s²).
-- **Long lobe:** 57 m long. The speed goes from 1 m/s at the crossing to 11 m/s
-  (the wing flies on its own at about 9 m/s) at ±3 m/s² along the straight legs,
-  then a 12 m radius turn at 10 m/s².
-- **One lap:** 30.5 s and 138 m, starting at the short lobe's tip.
+Getting there took a chain of fixes, recorded here because each one was hiding the
+next.
 
-Run it with `python -m sim.flat_indi.oblong` (nominal plant, true state, no
-pinned-pose hold). The hold `fig8.fly` uses makes INDI wind up against the pinned
-airframe whenever the reference starts in motion.
+**The reference has to come from a planner, not be prescribed** (`sim/minsnap.py`,
+as in Tal, Ryou & Karaman):
+- **Waypoints:** a few, metres apart, none in the middle of a turn, with hover at
+  both ends.
+- **Position:** minimum snap, which through fixed waypoints is exactly the
+  C⁶ degree-7 spline, so one linear solve per axis.
+- **Yaw:** minimum yaw acceleration, coordinated at the waypoints.
+- **Timing:** time-scaled by bisection to the fastest plan inside their feasible
+  set. That set means the flatness attitude and thrust, the body rates, and the
+  moment inversion all stay within the props' thrust at that inflow, 80% of
+  elevon throw and 10 rad/s.
 
-First results (one lap; all crash so far):
+`sim/trajectories.Oblong8`, my first attempt, prescribed both the speed profile and
+the turn shape. It is kept as a stress test but isn't a fair reference.
 
-| controller | flown | notes |
+**Model fixes** (`sim/flat_indi/phi_model.py`), each checked against the plant:
+- **Zero-lift angle.** Their model lives in a zero-lift frame, and I had set
+  α₀ = 0. Our wing is cambered (fitted α₀ = −7°). At α₀ = 0 the model missed about
+  1 W of lift at 11 m/s.
+- **Fit envelope.** Fit over the angle of attack actually flown: anything in
+  hover, pre-stall (≤ 8°) from 6 m/s. Fitting −30…100° at every speed let
+  post-stall samples halve the lift slope.
+- **Prop thrust with inflow.** T(rpm, v_axial), not their T = c_T·ω². Our small
+  props lose most of their thrust at cruise; at 11 m/s the static map's rpm makes
+  negative thrust. The motor equation at that inflow gives the PWM.
+- **Airstream moments.** The airframe's own moment, as a function of the airstream
+  (‖v‖·v_x, ‖v‖·v_z, ‖v‖·v_y, ‖v‖·ω, plus a constant), fitted with body rates in
+  the samples. Their model has no wing moment and leaves it all to INDI. Pitch R²
+  goes from 0.91 to 0.98, and the error at speed from about 1.5 to about
+  0.2 mN·m. The controller cancels it on the current airflow (NDI) and INDI
+  handles the remainder.
+
+**Controller fixes** (`sim/flat_indi/controller.py`):
+- **Branch-selection frame bug.** The φ-branch choice compared a NED vector with a
+  y-up one. It flipped the attitude between upright and inverted whenever the
+  heading moved.
+- **Coordinated yaw through a reversing turn.** It must be followed continuously
+  (2π unwrap). Unwrapping modulo π took the 64° short way across a 180° turn,
+  leaving the span along the velocity mid-turn.
+- **No pinned-pose hold at the start.** INDI winds up against a pinned airframe.
+- **Servo lead.** Command d + 0.5·τ·ḋ. This was the decisive control fix: the
+  wing is statically unstable in pitch at cruise angles of attack (about 15 rad/s
+  divergence at 10 m/s; strip model −4.5% margin, AVL −14%), and INDI through the
+  60 ms servo has no phase lead, where a rate PID's D-term does.
+- **Inner loop.** 40 Hz filters (the paper's 15 Hz costs phase), and attitude gains
+  scheduled with airspeed: 60 / 12 in hover, 150 / 25 above 6 m/s.
+
+Lap results at servo lead 0.5 (12-point grid, 2 kHz physics). Without lead, every
+setting crashes at 9–10 s:
+
+| filter | fast gains 60 / 12 | fast gains 150 / 25 |
 |---|---|---|
-| TinyMPC (position only) | 4.9 s | |
-| TinyMPC + full reference (tuned weights) | 18.2 s (60%) | The furthest so far. Reaches 14 m/s, overshooting the 11 m/s reference, and pitches nose-down to −89°: it is lost in the fast turn, 1.5 m rms until then. |
-| FlatINDI, heading fixed at the start's coordinated heading | 14.7 s | Tracks the hover lobe, the crossing and the acceleration to 11 m/s within 1–10 cm. Loses it in the 11 m/s turn. The nose stays 60–75° above the horizon, so it is still thrust-borne and partly sideways: it never transitions. |
-| FlatINDI, coordinated heading (span ⟂ velocity) | 1.3 s | The hover lobe spins the heading at the turn rate (1.7 rad/s). |
-| FlatINDI, heading blended fixed → coordinated over 2–6 m/s | 11 s | Diverges during the ~90° heading change the blend asks for while accelerating. |
-| same, but hovering at the long lobe's outbound heading | 5 s | Puts the hover lobe's turn on the weak, elevon-only belly/back axis; the elevons saturate. |
+| 15 Hz | crash at 15.3 s | ok, 0.58 m rms |
+| 40 Hz | ok, 0.70 m rms | **ok, 0.54 m rms** |
 
-What this says so far:
+Not done yet:
+- Randomized robustness on this task.
+- The flap-transient compensation.
+- Sensor noise and state estimation (true state so far).
+- The full-reference MPC on the planned lap crashes at 14.2 s (58%), in the
+  wing-borne turn. Expected: it is linearized at hover. An NMPC or a
+  speed-scheduled MPC is the comparison to make.
 
-- **Heading is the crux.** The flat output ψ has to change by about 90° between the
-  hover lobe and the wing-borne lobe, and it must do so slowly, while the airframe
-  isn't also accelerating hard. A heading with a limited rate, or turning during the
-  low-speed part of the crossing, is the next thing to try.
-- **The model fit at speed** (0–12 m/s) is weak on pitch (R² 0.24). The
-  wing-borne turn is where that should show.
-- **This airframe has little margin.** Thrust-to-weight is about 1.46, and the
-  paper's aircraft had much more. Hover → 11 m/s at 3 m/s² may simply need a
-  gentler `a_along` or `V_fwd`; the trajectory exposes both.
+**Speed.** The controller is now numpy in its loop; it had been making eager JAX
+calls at about 1 ms each. A lap takes seconds instead of 25 minutes.
 
 ### MPC with the full reference (`sim/mpc/ref_mpc.py`)
 
@@ -357,6 +395,9 @@ under its full randomization, with the default mild starts.
 |---|---|---|---|
 | TinyMPC (tuned, position-only reference) | 0.48 / 0.72 m | 0.80 / 1.20 m (76%) | 5/12, 474 / 1500, 0.38 m |
 | TinyMPC + full reference (tuned, `RefTinyMPC`) | 0.29 / 0.53 m | 0.36 / 0.84 m (27%) | **0/12, 791 / 1500**, 0.34 m |
-| Flatness + INDI (tuned, p/v/a reference) | **0.20 / 0.49 m** | **0.44 / 1.12 m (14%)** | **3/12, 684 / 1500, 0.24 m** |
+| Flatness + INDI (tuned, p/v/a reference) | **0.20 / 0.51 m** | 0.45 / 1.14 m (37%) | 3/12, 704 / 1500, 0.23 m |
 | Cascaded PID | run `python -m sim.mpc.fig8` | | |
 | RL | not trained | | |
+
+On the planned hover ↔ forward-flight lap (§5b), flatness + INDI completes it at
+0.56 m rms; the full-reference TinyMPC crashes at 58%.

@@ -7,7 +7,8 @@ on our tailsitter, with the control model of phi_model.py.
   attitude PD + the reference's angular velocity          -> angular acceleration
   INDI on angular acceleration (filtered gyro derivative) -> the model moment m_c
   the model's moment inversion                            -> thrusts, elevons
-  thrust -> rpm (T = cT rpm^2) -> PWM: static map + integral on the measured rpm
+  thrust -> rpm -> PWM: the prop's thrust with axial inflow inverted, the
+  motor equation at that rpm and inflow, and an integral on the measured rpm
 
 As in the paper, every filtered signal (acceleration, gyro, rpm, elevons)
 goes through the same 2nd-order Butterworth (15 Hz) so the increments are
@@ -50,6 +51,15 @@ def Rz(a):
     return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
 
 
+def qrot_np(q):
+    """Rotation matrix of a unit quaternion (w, x, y, z), body -> world (numpy:
+    plant.qrot is JAX, and an eager JAX call per control step is ~ms)."""
+    w, x, y, z = q
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+                     [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+                     [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
+
+
 def logm_so3(R):
     """Rotation vector of R."""
     c = np.clip((np.trace(R) - 1) / 2, -1.0, 1.0)
@@ -84,7 +94,9 @@ class Biquad:
 class FlatINDI:
     def __init__(self, P, xs, us, ref, dt=0.004, model=None, kx=(4.0, 4.0, 4.0), kv=(4.0, 4.0, 4.0),
                  k_att=(60.0, 60.0, 60.0), k_rate=(12.0, 12.0, 12.0), f_lpf=15.0, a_max=12.0,
-                 k_i_rpm=5e-5, pwm_min=0.05, fit_speed=(0.0, 4.0), heading="fixed", v_blend=(2.0, 6.0)):
+                 k_i_rpm=5e-5, pwm_min=0.05, fit_speed=(0.0, 4.0), heading="fixed", v_blend=(2.0, 6.0),
+                 k_att_fast=None, k_rate_fast=None, v_sched=(2.0, 6.0),
+                 rate_raw=False, ndi_aero=True, servo_lead=0.0):
         """ref(t) -> (p, v, a), our world frame.  heading: the flat output psi --
         "fixed" holds the trim's, "velocity" turns the span perpendicular to the
         reference velocity (coordinated flight, their default for forward flight),
@@ -104,18 +116,88 @@ class FlatINDI:
         self.psi = np.arctan2(-R0[0, 1], R0[1, 1])
         self.by_hint = self.by_now = R0[:, 1]
         self.heading, self.v_blend = heading, v_blend
+        # attitude gains scheduled with airspeed (hover -> fast), as the PID's
+        # TPA: the wing is statically unstable in pitch at cruise alpha (a ~17
+        # rad/s divergence at 10 m/s in this model), which the hover gains
+        # cannot hold through the servo lag
+        self.k_att_fast = self.k_att if k_att_fast is None else np.asarray(k_att_fast, float)
+        self.k_rate_fast = self.k_rate if k_rate_fast is None else np.asarray(k_rate_fast, float)
+        self.v_sched = v_sched
+        # rate_raw: the attitude loop's rate term on the unfiltered gyro (as a
+        # rate PID's), the filtered one kept for the INDI increment only, where
+        # it must stay phase-matched with the actuator estimate
+        self.rate_raw = rate_raw
+        # ndi_aero: with a fitted airframe moment (model.Wa), cancel it on the
+        # current airstream and rates, not the filtered ones -- INDI then only
+        # absorbs what the model misses, instead of all of it a filter-and-servo
+        # lag late
+        self.ndi_aero = ndi_aero
+        # servo_lead k: command d + k tau dd/dt (k = 1 inverts the first-order
+        # servo), the phase lead a rate PID's D-term has and an INDI loop
+        # through a 60 ms servo lacks
+        self.servo_lead, self.d_prev = servo_lead, self.xs[IS].copy()
         self._pwm_map(P)
         fs = 1.0 / dt
         rpm0 = self.xs[IR]
         self.f_acc = Biquad(f_lpf, fs, np.zeros(3))
         self.f_om = Biquad(f_lpf, fs, np.zeros(3))
-        self.f_T = Biquad(f_lpf, fs, self.m.cT * rpm0 ** 2)
+        self.f_T = Biquad(f_lpf, fs, self.thrust(rpm0, 0.0))
         self.f_d = Biquad(f_lpf, fs, self.xs[IS])
+        self.f_vb = Biquad(f_lpf, fs, np.zeros(3))
         self.servo = self.xs[IS].copy()                   # the elevon estimate {L, R}
         self.v_prev, self.om_lpf_prev, self.i_rpm = None, np.zeros(3), np.zeros(2)
         self.u_prev = self.us.copy()
+        self.log = None                                   # a list to record each step into
 
     # --- powertrain maps ----------------------------------------------------------------
+    # The paper uses T = cT w^2.  Our props lose most of their thrust at cruise
+    # (at 11 m/s the rpm cT w^2 asks for makes *negative* thrust), so thrust is
+    # the prop model with axial inflow, T = rho D^4 (ct0 n^2 + ct1 n J' + ct2 J'^2)
+    # (the thrust-stand fit, sim/propulsion_fit.py), from measured rpm and the
+    # airspeed along the axis -- both available on the aircraft.
+
+    def prop(self, rpm, vax):
+        """Thrust and torque per side: plant.Plant.prop in numpy."""
+        P = self.P
+        n, vd, D4 = np.asarray(rpm, float) / 60.0, vax / P.D, P.D ** 4
+        ct, cp = np.asarray(P.ct), np.asarray(P.cp)
+        T = 1.225 * D4 * (ct[0] * n * n + ct[1] * n * vd + ct[2] * vd * vd) * P.thrust_scale
+        Q = 1.225 * D4 * P.D / (2 * np.pi) * P.thrust_scale * (cp[0] * n * n + cp[1] * n * vd + cp[2] * vd * vd)
+        return T, Q
+
+    def vbat(self, pwm, rpm):
+        """Plant.vbat in numpy (the resistive pack)."""
+        P = self.P
+        d = np.clip(np.asarray(pwm, float), 0.0, 1.0)
+        if P.Rb > 0.0:
+            e = np.asarray(rpm, float) / P.kv
+            num = P.vfull + P.Rb * np.sum(d * e) / P.R - P.Rb * P.I_av
+            return max(1.0, num / (1.0 + P.Rb * np.sum(d * d) / P.R))
+        return max(1.0, P.vfull - P.vsag * (0.5 * d.sum()) ** 2)
+
+    def thrust(self, rpm, vax):
+        return self.prop(np.atleast_1d(rpm), vax)[0]
+
+    def rpm_for(self, T, vax):
+        """Invert the prop's quadratic for rpm (n = rpm / 60), per side."""
+        P = self.P
+        k = 1.225 * P.D ** 4 * P.thrust_scale
+        ct = np.asarray(P.ct)
+        vd = vax / P.D
+        a, b, c = k * ct[0], k * ct[1] * vd, k * ct[2] * vd * vd
+        T = np.asarray(T, float)
+        disc = np.maximum(b * b - 4 * a * (c - T), 0.0)
+        return 60.0 * np.maximum((-b + np.sqrt(disc)) / (2 * a), 0.0)
+
+    def pwm_for(self, rpm, vax):
+        """The PWM holding rpm at that inflow: the motor equation, at the pack
+        voltage the last command drew."""
+        P = self.P
+        Q = self.prop(rpm, vax)[1]
+        nm = 8.3 / P.kv
+        volts = rpm / P.kv + P.R * (Q / nm + P.I0 * np.tanh(rpm / 50.0))
+        vb = self.vbat(self.u_prev[2:4], rpm)
+        return volts / vb
 
     def _pwm_map(self, P):
         """The steady PWM for an rpm at zero inflow (quadratic fit), and the
@@ -140,6 +222,8 @@ class FlatINDI:
     def psi_at(self, t):
         if self.heading == "fixed":
             return self.psi
+        if self.heading == "ref":                     # the trajectory's own yaw (sim/minsnap.py)
+            return self.ref.psi(t)
         vN = MW @ np.asarray(self.ref(t)[1])
         psi_v = np.arctan2(vN[1], vN[0])
         if self.heading == "velocity":
@@ -167,7 +251,7 @@ class FlatINDI:
         best = None
         for phi in (phi0, phi0 + np.pi):
             Rp = Rpsi @ Rx(phi)
-            sc = Rp[:, 1] @ by_hint
+            sc = Rp[:, 1] @ (MW @ by_hint)              # the hint is in our world frame, Rp in NED
             if best is None or sc > best[0]:
                 best = (sc, phi, Rp)
         _, phi, Rp = best
@@ -182,7 +266,7 @@ class FlatINDI:
             T = (c * fq[0] - s * fq[2] + m.c_DV * U * (c * vq[0] - s * vq[2])) / m.kx
             if T >= 0:
                 break
-        RN = Rp @ Ry(t)
+        RN = Rp @ Ry(t + m.alpha0)              # theta = theta_bar + alpha0 (their Eq.)
         return MW.T @ RN, max(T, 0.0)
 
     def ref_attitude(self, t):
@@ -197,7 +281,7 @@ class FlatINDI:
         x, dt, m = np.asarray(x), self.dt, self.m
         tr = max(t, 0.0)
         p_ref, v_ref, a_ref = (np.asarray(z) for z in self.ref(tr))
-        R = np.asarray(qrot(x[IQ]))
+        R = qrot_np(x[IQ])
         v, om, rpm = x[IV], x[IW], x[IR]
         vb = R.T @ v
         self.by_now = R[:, 1]
@@ -209,7 +293,7 @@ class FlatINDI:
         om_lpf = self.f_om(om)
         omd_lpf = (om_lpf - self.om_lpf_prev) / dt
         self.om_lpf_prev = om_lpf
-        T_lpf = self.f_T(m.cT * rpm ** 2)
+        T_lpf = self.f_T(self.thrust(rpm, vb[0]))
         d_lpf = self.f_d(self.servo)
         # outer loop: PD + feedforward, then INDI on the acceleration
         a_c = self.kx * (p_ref - x[IP]) + self.kv * (v_ref - v) + a_ref
@@ -225,19 +309,32 @@ class FlatINDI:
         om_ref = logm_so3(Rr0.T @ Rr1) / h
         om_ref = R.T @ Rr0 @ om_ref                       # into the body frame
         zeta = logm_so3(R.T @ R_c)
-        omd_c = self.k_att * zeta + self.k_rate * (om_ref - om_lpf)
+        xs_ = np.clip((np.linalg.norm(vb) - self.v_sched[0]) / (self.v_sched[1] - self.v_sched[0]), 0.0, 1.0)
+        k_att = self.k_att + (self.k_att_fast - self.k_att) * xs_
+        k_rate = self.k_rate + (self.k_rate_fast - self.k_rate) * xs_
+        omd_c = k_att * zeta + k_rate * (om_ref - (om if self.rate_raw else om_lpf))
         # INDI on the angular acceleration
-        m_lpf = m.moment(T_lpf, d_lpf, vb)
+        vb_lpf = self.f_vb(vb)
+        m_lpf = m.moment_act(T_lpf, d_lpf, vb_lpf) + m.moment_aero(vb_lpf, om_lpf)
         m_c = self.J @ (omd_c - omd_lpf) + m_lpf
-        T_rl, d_lr = m.actuators(m_c, T_c, vb, self.emax, self.T_max)
+        m_aero = m.moment_aero(vb, om) if self.ndi_aero else m.moment_aero(vb_lpf, om_lpf)
+        T_rl, d_lr = m.actuators(m_c, T_c, vb, self.emax, self.T_max, m_aero=m_aero)
+        if self.servo_lead:
+            d_des = d_lr
+            d_lr = np.clip(d_des + self.servo_lead * self.P.servo_tau * (d_des - self.d_prev) / dt, -self.emax, self.emax)
+            self.d_prev = d_des
         # thrust -> rpm -> PWM, integral on the rpm error (the pack's sag)
-        rpm_c = np.sqrt(T_rl / m.cT)
+        rpm_c = self.rpm_for(T_rl, vb[0])
         self.i_rpm = np.clip(self.i_rpm + self.k_i * (rpm_c - rpm) * dt, -0.2, 0.2)
-        pwm = np.clip(np.polyval(self.pwm_poly, rpm_c) + self.i_rpm, self.pwm_min, 1.0)
+        pwm = np.clip(self.pwm_for(rpm_c, vb[0]) + self.i_rpm, self.pwm_min, 1.0)
         # the servo model, for the next step's estimate
         P = self.P
         rate = np.clip((d_lr - self.servo) / P.servo_tau, -P.servo_rate, P.servo_rate)
         self.servo = np.clip(self.servo + rate * dt, -self.emax, self.emax)
         u = np.concatenate([d_lr, pwm])
+        if self.log is not None:
+            self.log.append(dict(t=t, omd_c=omd_c, omd=omd_lpf, m_c=m_c, m_lpf=m_lpf, zeta=zeta, om_ref=om_ref,
+                                 T_c=T_c, T_rl=T_rl, d_lr=d_lr, d_est=self.servo.copy(), vb=vb, a_c=a_c, a=a_lpf,
+                                 f_c=f_c, f_lpf=f_lpf, pwm=pwm))
         self.u_prev = u
         return u
