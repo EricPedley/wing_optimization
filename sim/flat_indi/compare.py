@@ -13,6 +13,7 @@ import numpy as np
 
 from sim.flat_indi.controller import FlatINDI
 from sim.mpc import fig8 as F
+from sim.mpc.ref_mpc import RefTinyMPC
 from sim.rl.env import Ref, TailsitterEnv, ref_pv, ref_pva
 
 
@@ -26,6 +27,7 @@ def fig8_ref(period):
 def makers(P, xs, us, model, **kw):
     return {
         "TinyMPC": lambda ref: F.PosTinyMPC(P, xs, us, lambda t: ref(t)[0]),
+        "TinyMPC+ref": lambda ref: RefTinyMPC(P, xs, us, ref),
         "FlatINDI": lambda ref: FlatINDI(P, xs, us, ref, model=model, **kw),
     }
 

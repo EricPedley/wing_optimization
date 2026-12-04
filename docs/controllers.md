@@ -166,8 +166,9 @@ hover-linearized MPC means nothing.
 - **Caveat on the comparison:** FlatINDI gets the reference velocity and
   acceleration, plus Ω_ref from the flatness map. TinyMPC gets the position
   reference only, as in its paper's benchmark. Part of the gap is feedforward
-  rather than the control law; a TinyMPC with a full-state reference is the fair
-  next comparison.
+  rather than the control law. The full-reference TinyMPC (§5b, §6) is the fair
+  comparison: the same figure-eight tracking, and more robust under
+  randomization.
 - **Not done yet:**
   - Their min-snap trajectory generation and feasibility time-scaling.
   - Forward-flight and transition references.
@@ -278,6 +279,74 @@ For us the question is narrower. We have a model, and we care about robustness t
 for reference), not added yet. It needs `optax`/`flax` added to `pyproject.toml`,
 deferred while the design-optimization run uses this environment.
 
+## 5b. The oblong figure-eight: hover ↔ forward flight (`sim/trajectories.py`)
+
+`Oblong8` is a horizontal figure-eight whose long lobe has to be flown wing-borne and
+whose short lobe has to be flown in hover. It is built from curvature along the arc,
+so its accelerations are set directly (defaults):
+
+- **Short lobe:** 1 m/s, 0.6 m turn radius (1.7 m/s²).
+- **Long lobe:** 57 m long. The speed goes from 1 m/s at the crossing to 11 m/s
+  (the wing flies on its own at about 9 m/s) at ±3 m/s² along the straight legs,
+  then a 12 m radius turn at 10 m/s².
+- **One lap:** 30.5 s and 138 m, starting at the short lobe's tip.
+
+Run it with `python -m sim.flat_indi.oblong` (nominal plant, true state, no
+pinned-pose hold). The hold `fig8.fly` uses makes INDI wind up against the pinned
+airframe whenever the reference starts in motion.
+
+First results (one lap; all crash so far):
+
+| controller | flown | notes |
+|---|---|---|
+| TinyMPC (position only) | 4.9 s | |
+| TinyMPC + full reference (tuned weights) | 18.2 s (60%) | The furthest so far. Reaches 14 m/s, overshooting the 11 m/s reference, and pitches nose-down to −89°: it is lost in the fast turn, 1.5 m rms until then. |
+| FlatINDI, heading fixed at the start's coordinated heading | 14.7 s | Tracks the hover lobe, the crossing and the acceleration to 11 m/s within 1–10 cm. Loses it in the 11 m/s turn. The nose stays 60–75° above the horizon, so it is still thrust-borne and partly sideways: it never transitions. |
+| FlatINDI, coordinated heading (span ⟂ velocity) | 1.3 s | The hover lobe spins the heading at the turn rate (1.7 rad/s). |
+| FlatINDI, heading blended fixed → coordinated over 2–6 m/s | 11 s | Diverges during the ~90° heading change the blend asks for while accelerating. |
+| same, but hovering at the long lobe's outbound heading | 5 s | Puts the hover lobe's turn on the weak, elevon-only belly/back axis; the elevons saturate. |
+
+What this says so far:
+
+- **Heading is the crux.** The flat output ψ has to change by about 90° between the
+  hover lobe and the wing-borne lobe, and it must do so slowly, while the airframe
+  isn't also accelerating hard. A heading with a limited rate, or turning during the
+  low-speed part of the crossing, is the next thing to try.
+- **The model fit at speed** (0–12 m/s) is weak on pitch (R² 0.24). The
+  wing-borne turn is where that should show.
+- **This airframe has little margin.** Thrust-to-weight is about 1.46, and the
+  paper's aircraft had much more. Hover → 11 m/s at 3 m/s² may simply need a
+  gentler `a_along` or `V_fwd`; the trajectory exposes both.
+
+### MPC with the full reference (`sim/mpc/ref_mpc.py`)
+
+`RefTinyMPC` previews the reference over its horizon, through TinyMPC's linear cost
+terms:
+- position,
+- velocity,
+- the trim attitude tilted along the required force (capped at the tilt box),
+- its rate,
+- the integrator's path,
+- the collective (PWM) that force needs.
+
+With the position-only tune (q_p = 3·10⁴) the previewed reference drives the
+actuators into saturation from the first step:
+- 5 s lap: 0.31 m rms but 0.9 m height loss.
+- 3 s lap: crashes in 0.16 s.
+- Randomized episodes: 9/12 crash.
+- A *converged* solve (100 iterations) crashes even the 5 s lap, so the truncated
+  10-iteration ADMM had been acting as a regulariser.
+
+Lowering q_p to 3·10³ gives 0.24 m rms / 0.48 m max on the 5 s lap with no height
+loss, so it needs its own weights. `python -m sim.mpc.ref_mpc` grid-searches them:
+- Best: q_p = 10³, q_v = 40, objective 0.650 (q_int barely matters).
+- Position-only TinyMPC scored 1.28 on the same objective, and FlatINDI 0.639.
+- These are now `RefTinyMPC.WEIGHTS`.
+
+Result: same tracking as FlatINDI on the figure-eight, and the only controller so
+far with no crashes on the randomized episodes (§6). Most of the gap to the
+position-only MPC was the reference, not the control law.
+
 ## 6. Comparison (same plant, same figure-eight, true state)
 
 Run with `python -m sim.flat_indi.compare --random 12`. The figure-eight is 2 laps
@@ -287,6 +356,7 @@ under its full randomization, with the default mild starts.
 | controller | 5 s lap rms / max | 3 s lap rms / max (saturated) | randomized: crashes, mean return, median rms err |
 |---|---|---|---|
 | TinyMPC (tuned, position-only reference) | 0.48 / 0.72 m | 0.80 / 1.20 m (76%) | 5/12, 474 / 1500, 0.38 m |
+| TinyMPC + full reference (tuned, `RefTinyMPC`) | 0.29 / 0.53 m | 0.36 / 0.84 m (27%) | **0/12, 791 / 1500**, 0.34 m |
 | Flatness + INDI (tuned, p/v/a reference) | **0.20 / 0.49 m** | **0.44 / 1.12 m (14%)** | **3/12, 684 / 1500, 0.24 m** |
 | Cascaded PID | run `python -m sim.mpc.fig8` | | |
 | RL | not trained | | |

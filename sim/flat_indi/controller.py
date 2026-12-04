@@ -84,8 +84,12 @@ class Biquad:
 class FlatINDI:
     def __init__(self, P, xs, us, ref, dt=0.004, model=None, kx=(4.0, 4.0, 4.0), kv=(4.0, 4.0, 4.0),
                  k_att=(60.0, 60.0, 60.0), k_rate=(12.0, 12.0, 12.0), f_lpf=15.0, a_max=12.0,
-                 k_i_rpm=5e-5, pwm_min=0.05, fit_speed=(0.0, 4.0)):
-        """ref(t) -> (p, v, a), our world frame."""
+                 k_i_rpm=5e-5, pwm_min=0.05, fit_speed=(0.0, 4.0), heading="fixed", v_blend=(2.0, 6.0)):
+        """ref(t) -> (p, v, a), our world frame.  heading: the flat output psi --
+        "fixed" holds the trim's, "velocity" turns the span perpendicular to the
+        reference velocity (coordinated flight, their default for forward flight),
+        "blend" is fixed below v_blend[0] and coordinated above v_blend[1] (a
+        hover lobe would otherwise spin the airframe at its turn rate)."""
         self.P, self.xs, self.us, self.ref, self.dt = P, np.asarray(xs), np.asarray(us), ref, dt
         self.m = model or fit(P, speed=fit_speed)
         self.mass, self.J = float(P.mass), np.asarray(P.I)
@@ -98,7 +102,8 @@ class FlatINDI:
         # the hover heading: psi of the trim attitude (b_y's horizontal direction)
         R0 = MW @ np.asarray(qrot(self.xs[IQ]))
         self.psi = np.arctan2(-R0[0, 1], R0[1, 1])
-        self.by_hint = R0[:, 1]
+        self.by_hint = self.by_now = R0[:, 1]
+        self.heading, self.v_blend = heading, v_blend
         self._pwm_map(P)
         fs = 1.0 / dt
         rpm0 = self.xs[IR]
@@ -132,12 +137,27 @@ class FlatINDI:
 
     # --- the flatness force inversion ------------------------------------------------------
 
-    def attitude_thrust(self, f, v, dsum, by_hint):
+    def psi_at(self, t):
+        if self.heading == "fixed":
+            return self.psi
+        vN = MW @ np.asarray(self.ref(t)[1])
+        psi_v = np.arctan2(vN[1], vN[0])
+        if self.heading == "velocity":
+            return psi_v
+        # the span is an axis (psi and psi + pi give the same attitudes, through
+        # the phi / theta branches): blend on the doubled angle
+        lo, hi = self.v_blend
+        x = np.clip((np.hypot(vN[0], vN[1]) - lo) / (hi - lo), 0.0, 1.0)
+        w = x * x * (3 - 2 * x)
+        c = w * np.exp(2j * psi_v) + (1 - w) * np.exp(2j * self.psi)
+        return 0.5 * np.angle(c)
+
+    def attitude_thrust(self, f, v, dsum, by_hint, psi=None):
         """Attitude (body -> our world) and total thrust making the model force
         f (our world) at ground velocity v, with the elevon sum dsum (deg)."""
         m = self.m
         fN, vN = MW @ f, MW @ v
-        Rpsi = Rz(self.psi)
+        Rpsi = Rz(self.psi if psi is None else psi)
         fp = Rpsi.T @ fN
         if abs(fp[1]) + abs(fp[2]) < 1e-9:
             phi0 = 0.0
@@ -168,7 +188,8 @@ class FlatINDI:
     def ref_attitude(self, t):
         p, v, a = self.ref(t)
         f = self.mass * (np.asarray(a) - GVEC)
-        return self.attitude_thrust(f, np.asarray(v), self.xs[IS].sum(), self.by_hint)[0]
+        # the branch nearest the airframe's current span, as the feedback's
+        return self.attitude_thrust(f, np.asarray(v), self.xs[IS].sum(), self.by_now, self.psi_at(t))[0]
 
     # --- the loop ---------------------------------------------------------------------------
 
@@ -179,6 +200,7 @@ class FlatINDI:
         R = np.asarray(qrot(x[IQ]))
         v, om, rpm = x[IV], x[IW], x[IR]
         vb = R.T @ v
+        self.by_now = R[:, 1]
         # sensors: the accelerometer as the velocity's difference (world), the
         # gyro, rpm -> thrust; the elevons from the servo model
         acc = np.zeros(3) if self.v_prev is None else (v - self.v_prev) / dt
@@ -196,7 +218,7 @@ class FlatINDI:
             a_c *= self.a_max / n
         f_lpf = R @ m.force(T_lpf, d_lpf, vb)
         f_c = self.mass * (a_c - a_lpf) + f_lpf
-        R_c, T_c = self.attitude_thrust(f_c, v, d_lpf.sum(), R[:, 1])
+        R_c, T_c = self.attitude_thrust(f_c, v, d_lpf.sum(), R[:, 1], self.psi_at(tr))
         # attitude PD with the reference's angular velocity (body)
         h = 0.01
         Rr0, Rr1 = self.ref_attitude(tr), self.ref_attitude(tr + h)
