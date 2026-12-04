@@ -22,3 +22,6 @@ sim/assets/sites/*/tiles/ortho_usgs.png
 
 # controller animations (sim/flat_indi/render.py output)
 sim/flat_indi/*.gif
+
+# local SimITL worktree for the INDI prototype (separate checkout)
+SimITL-indi/
