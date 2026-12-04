@@ -115,6 +115,7 @@ class FlatINDI:
         R0 = MW @ np.asarray(qrot(self.xs[IQ]))
         self.psi = np.arctan2(-R0[0, 1], R0[1, 1])
         self.by_hint = self.by_now = R0[:, 1]
+        self.nose_now = MW.T @ R0[:, 0]
         self.heading, self.v_blend = heading, v_blend
         # attitude gains scheduled with airspeed (hover -> fast), as the PID's
         # TPA: the wing is statically unstable in pitch at cruise alpha (a ~17
@@ -236,7 +237,7 @@ class FlatINDI:
         c = w * np.exp(2j * psi_v) + (1 - w) * np.exp(2j * self.psi)
         return 0.5 * np.angle(c)
 
-    def attitude_thrust(self, f, v, dsum, by_hint, psi=None):
+    def attitude_thrust(self, f, v, dsum, by_hint, psi=None, nose_hint=None):
         """Attitude (body -> our world) and total thrust making the model force
         f (our world) at ground velocity v, with the elevon sum dsum (deg)."""
         m = self.m
@@ -261,11 +262,18 @@ class FlatINDI:
         sx = eta * (fq[0] + m.c_DV * U * vq[0]) - m.c_dV * dsum * U * vq[0] - m.c_LV * U * vq[2] - fq[2]
         sz = eta * (fq[2] + m.c_DV * U * vq[2]) - m.c_dV * dsum * U * vq[2] + m.c_LV * U * vq[0] + fq[0]
         th = np.arctan2(sx, sz)
-        for t in (th, th + np.pi):
-            c, s = np.cos(t), np.sin(t)
-            T = (c * fq[0] - s * fq[2] + m.c_DV * U * (c * vq[0] - s * vq[2])) / m.kx
-            if T >= 0:
-                break
+        Tof = lambda t: (np.cos(t) * fq[0] - np.sin(t) * fq[2]
+                         + m.c_DV * U * (np.cos(t) * vq[0] - np.sin(t) * vq[2])) / m.kx
+        if nose_hint is None:
+            # theirs: the branch with T >= 0
+            t = th if Tof(th) >= 0 else th + np.pi
+        else:
+            # the branch nearest the current nose.  Where the wing carries the
+            # weight the required thrust is ~0 and "T >= 0" flips the nose by
+            # 180 deg on noise; continuity does not (T is clipped at 0)
+            nN = MW @ nose_hint
+            t = max((th, th + np.pi), key=lambda u: (Rp @ Ry(u + m.alpha0))[:, 0] @ nN)
+        T = Tof(t)
         RN = Rp @ Ry(t + m.alpha0)              # theta = theta_bar + alpha0 (their Eq.)
         return MW.T @ RN, max(T, 0.0)
 
@@ -273,7 +281,8 @@ class FlatINDI:
         p, v, a = self.ref(t)
         f = self.mass * (np.asarray(a) - GVEC)
         # the branch nearest the airframe's current span, as the feedback's
-        return self.attitude_thrust(f, np.asarray(v), self.xs[IS].sum(), self.by_now, self.psi_at(t))[0]
+        return self.attitude_thrust(f, np.asarray(v), self.xs[IS].sum(), self.by_now, self.psi_at(t),
+                                    nose_hint=self.nose_now)[0]
 
     # --- the loop ---------------------------------------------------------------------------
 
@@ -284,7 +293,7 @@ class FlatINDI:
         R = qrot_np(x[IQ])
         v, om, rpm = x[IV], x[IW], x[IR]
         vb = R.T @ v
-        self.by_now = R[:, 1]
+        self.by_now, self.nose_now = R[:, 1], R[:, 0]
         # sensors: the accelerometer as the velocity's difference (world), the
         # gyro, rpm -> thrust; the elevons from the servo model
         acc = np.zeros(3) if self.v_prev is None else (v - self.v_prev) / dt
@@ -302,7 +311,7 @@ class FlatINDI:
             a_c *= self.a_max / n
         f_lpf = R @ m.force(T_lpf, d_lpf, vb)
         f_c = self.mass * (a_c - a_lpf) + f_lpf
-        R_c, T_c = self.attitude_thrust(f_c, v, d_lpf.sum(), R[:, 1], self.psi_at(tr))
+        R_c, T_c = self.attitude_thrust(f_c, v, d_lpf.sum(), R[:, 1], self.psi_at(tr), nose_hint=R[:, 0])
         # attitude PD with the reference's angular velocity (body)
         h = 0.01
         Rr0, Rr1 = self.ref_attitude(tr), self.ref_attitude(tr + h)

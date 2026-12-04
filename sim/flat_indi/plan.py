@@ -1,5 +1,5 @@
-"""The oblong figure-eight as the paper would fly it: a few waypoints (none in
-the middle of a turn), a minimum-snap trajectory through them with
+"""The oblong figure-eight as the paper would fly it: waypoints with the
+direction of travel pinned at some, a minimum-snap trajectory through them with
 minimum-acceleration yaw (sim/minsnap.py), time-scaled to the fastest the
 flatness transform says the airframe can fly (their feasible set: thrusts
 within what the props make at that inflow, elevons within range), then
@@ -21,12 +21,23 @@ from sim.mpc import linearize as L
 from sim.mpc.plant import IS, Plant
 from sim.mpc.ref_mpc import RefTinyMPC
 
-# world (x along the long lobe, y up, z): hover at the short lobe's tip, the
-# crossing, out along the long lobe, around its end (the turn itself left to
-# the planner), back, the short lobe, hover where it started
-WAYPOINTS = [(-3, 0, 0), (-1.5, 0, -1.0), (0, 0, 0), (12, 0, 4), (30, 0, 9), (44, 0, 9), (44, 0, -9),
-             (30, 0, -9), (12, 0, -4), (0, 0, 0), (-1.5, 0, 1.0), (-3, 0, 0)]
-SPEEDS = [1.0, 1.5, 4.0, 9.0, 11.0, 9.0, 11.0, 9.0, 4.0, 1.5, 1.0]
+# world (x along the long lobe, y up, z), with the direction of travel (deg,
+# from +x toward +z) where it is pinned -- the crossing at 45 deg, the long
+# lobe's legs, its far apex; None leaves it to the planner.  Hover at the
+# short lobe's tip at both ends.
+LEGS = [((-3.0, 0.0), None, None), ((-1.6, -1.1), None, 1.0), ((0.0, 0.0), 45.0, 1.5),
+        ((4.0, 3.6), None, 3.0), ((9.0, 6.8), 25.0, 5.0), ((16.0, 8.6), 6.0, 8.0), ((24.0, 9.0), 0.0, 10.0),
+        ((32.0, 9.0), 0.0, 11.0), ((41.0, 8.0), None, 11.0), ((50.0, 0.0), -90.0, 10.0),
+        ((41.0, -8.0), None, 10.0), ((32.0, -9.0), 180.0, 11.0), ((24.0, -9.0), 180.0, 11.0),
+        ((16.0, -8.6), 174.0, 10.0), ((9.0, -6.8), 155.0, 8.0), ((4.0, -3.6), None, 5.0), ((0.0, 0.0), 135.0, 3.0),
+        ((-1.6, 1.1), None, 1.5), ((-3.0, 0.0), None, 1.0)]
+WAYPOINTS = [(x, 0.0, z) for (x, z), _, _ in LEGS]
+SPEEDS = [v for _, _, v in LEGS[1:]]                       # nominal, per segment (into each waypoint)
+DIRS = [None if d is None else (np.cos(np.radians(d)), 0.0, np.sin(np.radians(d))) for _, d, _ in LEGS]
+
+
+def make_traj():
+    return MinSnap(WAYPOINTS, SPEEDS, dirs=DIRS)
 
 
 def thrust_max_table(P, vax=np.linspace(0.0, 16.0, 33)):
@@ -46,11 +57,11 @@ def flatness_profile(ctrl, traj, dt=0.02):
     """Attitude, thrust and the actuators the trajectory asks for, sample by sample."""
     m = ctrl.m
     ts = np.arange(0.0, traj.period, dt)
-    Rs, Ts, by = [], [], ctrl.by_hint
+    Rs, Ts, by, nose = [], [], ctrl.by_hint, ctrl.nose_now
     for t in ts:
         p, v, a = traj(t)
-        R, T = ctrl.attitude_thrust(ctrl.mass * (a - GVEC), v, ctrl.xs[IS].sum(), by, traj.psi(t))
-        Rs.append(R); Ts.append(T); by = R[:, 1]
+        R, T = ctrl.attitude_thrust(ctrl.mass * (a - GVEC), v, ctrl.xs[IS].sum(), by, traj.psi(t), nose_hint=nose)
+        Rs.append(R); Ts.append(T); by, nose = R[:, 1], R[:, 0]
     Om = np.array([logm_so3(Rs[k].T @ Rs[k + 1]) / dt for k in range(len(ts) - 1)] + [np.zeros(3)])
     Omd = np.gradient(Om, dt, axis=0)
     J = ctrl.J
@@ -90,7 +101,7 @@ def main():
     P = Plant(F.WING)
     xs0, us, _, _ = L.hover_trim(P)
     model = fit(P, speed=(0.0, 12.0), alpha_deg=(-10.0, 100.0), envelope=(2.0, 6.0, 8.0), aero_moment=True)
-    traj = MinSnap(WAYPOINTS, SPEEDS)
+    traj = make_traj()
     xs = with_heading(xs0, traj.psi(0.0))
     planner = FlatINDI(P, xs, us, traj, model=model, heading="ref")
     tmax = thrust_max_table(P)

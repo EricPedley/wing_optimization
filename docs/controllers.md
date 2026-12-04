@@ -282,10 +282,15 @@ deferred while the design-optimization run uses this environment.
 ## 5b. Hover ↔ forward flight: the oblong figure-eight
 
 **Result: flatness + INDI flies it.**
-- **Path:** a hover lobe, a transition to wing-borne flight (11 m/s; nose down to
-  −2° above the horizon), a turn, a transition back, and hover again.
-- **Error:** 0.56 m rms / 2.44 m max over a 23.3 s lap, 8 kHz physics, true state.
+- **Path:** a hover lobe, a transition to wing-borne flight (11.8 m/s; nose down
+  to −2° above the horizon), a turn, a transition back, and hover again.
+- **Error:** 0.38 m rms / 1.70 m max over a 22.9 s lap, 8 kHz physics, true state.
+- **Waypoints:** 19, with the direction of travel pinned at the 45° crossing,
+  along the long lobe's legs and at its far apex. The first plan (12 waypoints,
+  free velocities) gave a fish-shaped lobe and flew at 0.56 / 2.44 m.
 - **Reproduce:** `python -m sim.flat_indi.plan`
+- **Animate:** `python -m sim.flat_indi.render --out flatindi_oblong.gif` (chase
+  view and top-down).
 
 Getting there took a chain of fixes, recorded here because each one was hiding the
 next.
@@ -297,6 +302,9 @@ as in Tal, Ryou & Karaman):
 - **Position:** minimum snap, which through fixed waypoints is exactly the
   C⁶ degree-7 spline, so one linear solve per axis.
 - **Yaw:** minimum yaw acceleration, coordinated at the waypoints.
+- **Directions of travel** at chosen waypoints, as their manoeuvre design does.
+  This makes the solve an equality-constrained QP (KKT) coupling the axes; with
+  no directions it is the same spline.
 - **Timing:** time-scaled by bisection to the fastest plan inside their feasible
   set. That set means the flatness attitude and thrust, the body rates, and the
   moment inversion all stay within the props' thrust at that inflow, 80% of
@@ -329,6 +337,12 @@ the turn shape. It is kept as a stress test but isn't a fair reference.
 - **Coordinated yaw through a reversing turn.** It must be followed continuously
   (2π unwrap). Unwrapping modulo π took the 64° short way across a 180° turn,
   leaving the span along the velocity mid-turn.
+- **The flatness solve's pitch branch** (θ or θ + π) is chosen by continuity
+  with the current nose, with T clipped at 0. Their rule picks T ≥ 0, but where
+  the wing carries the weight the required thrust is about 0, and on noise that
+  rule flipped the commanded nose by 180° while decelerating out of forward
+  flight. Figure-eight results are unchanged, except one randomized episode now
+  crashes late (4/12, same mean return).
 - **No pinned-pose hold at the start.** INDI winds up against a pinned airframe.
 - **Servo lead.** Command d + 0.5·τ·ḋ. This was the decisive control fix: the
   wing is statically unstable in pitch at cruise angles of attack (about 15 rad/s
