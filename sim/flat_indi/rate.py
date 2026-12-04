@@ -139,8 +139,18 @@ class BFPID:
 class RateINDI(FlatINDI):
     """FlatINDI's inner loop alone: body-rate reference -> angular
     acceleration -> moment -> actuators, total thrust held at the trim's.
-    airspeed: "true", a float (the estimate is that times the truth), or
-    None (no estimate: the model at zero airspeed)."""
+    airspeed: "true", a float (the estimate is that times the truth), None
+    (no estimate: the model at zero airspeed), or (mode, scale) with the
+    speed's magnitude times scale (a stand-in for Betaflight's speed
+    estimate) and its direction from mode:
+      "vector": the true direction;
+      "nose":   along the body x axis (magnitude only);
+      "accel":  angle of attack solved from the accelerometer -- the alpha at
+                which the model's body normal force matches the measured
+                specific force at that speed (no sideslip);
+      "bf":     the magnitude from Betaflight's own speed estimate
+                (sim/flat_indi/bf_speed.py, the flown settings; started at its
+                steady state), along the nose; scale unused."""
 
     def __init__(self, P, x0, u0, ref, model, airspeed="true", k_rate=(150.0, 150.0, 75.0), **kw):
         super().__init__(P, x0, u0, lambda t: (np.zeros(3),) * 3, dt=DT, model=model, **kw)
@@ -156,14 +166,56 @@ class RateINDI(FlatINDI):
     def _vb_est(self, vb):
         if self.airspeed is None:
             return np.zeros(3)
+        if isinstance(self.airspeed, tuple):
+            mode, scale = self.airspeed
+            U = np.linalg.norm(vb) * scale
+            if mode == "nose":
+                return np.array([U, 0.0, 0.0])
+            return vb * scale                                  # "vector"; "accel" starts from the truth
         return vb * (1.0 if self.airspeed == "true" else float(self.airspeed))
+
+    def _estimate(self, x, R):
+        vb_true = R.T @ x[IV]
+        if isinstance(self.airspeed, tuple) and self.airspeed[0] == "bf":
+            from sim.flat_indi.bf_speed import BFSpeed, pitch_bf
+            vbat = float(self.P.vbat(x[IF], x[IR]))
+            if getattr(self, "_bfs", None) is None:
+                self._bfs = BFSpeed()
+                self._bfs.v = self._bfs.steady(x[IF], pitch_bf(R), vbat)
+            else:
+                self._bfs.step(self.dt, np.asarray(self.u_prev[2:4]), pitch_bf(R), vbat)
+            return np.array([self._bfs.v, 0.0, 0.0])
+        if not (isinstance(self.airspeed, tuple) and self.airspeed[0] == "accel"):
+            return self._vb_est(vb_true)
+        U = np.linalg.norm(vb_true) * self.airspeed[1]
+        # the accelerometer: specific force, body frame, filtered
+        if getattr(self, "_v_prev", None) is None:
+            self._v_prev = x[IV].copy()
+            self._f_sf = Biquad(40.0, 1.0 / DT, R.T @ np.array([0.0, 9.81, 0.0]))
+        sf = R.T @ ((x[IV] - self._v_prev) / DT + np.array([0.0, 9.81, 0.0]))
+        self._v_prev = x[IV].copy()
+        fz_meas = self.mass * self._f_sf(sf)[2]
+        T_rl = self.thrust(x[IR], getattr(self, "_vb_last", np.array([U, 0.0, 0.0]))[0])
+        fz = lambda a: self.m.force(T_rl, self.servo, U * np.array([np.cos(a), 0.0, np.sin(a)]))[2]
+        lo, hi = np.radians(-15.0), np.radians(85.0)
+        if U < 0.5:
+            vb = np.zeros(3)
+        else:
+            # Fz falls (more lift, more negative) with alpha over this range
+            for _ in range(30):
+                mid = 0.5 * (lo + hi)
+                lo, hi = (mid, hi) if fz(mid) > fz_meas else (lo, mid)
+            a = 0.5 * (lo + hi)
+            vb = U * np.array([np.cos(a), 0.0, np.sin(a)])
+        self._vb_last = vb
+        return vb
 
     def __call__(self, t, x):
         x, dt, m = np.asarray(x), self.dt, self.m
         sp, spd = self.rate_ref(max(t, 0.0))
         om_ref, omd_ref = body_from_bf(sp), body_from_bf(spd)
         R = qrot_np(x[IQ])
-        vb = self._vb_est(R.T @ x[IV])
+        vb = self._estimate(x, R)
         om, rpm = x[IW], x[IR]
         om_lpf = self.f_om(om)
         omd_lpf = (om_lpf - self.om_lpf_prev) / dt
@@ -188,6 +240,90 @@ class RateINDI(FlatINDI):
         u = np.concatenate([d_lr, pwm])
         self.u_prev = u
         return u
+
+
+class BFIndi(RateINDI):
+    """RateINDI as the Betaflight port would run it: in Betaflight's units
+    (gyro deg/s, output PID-sum per axis through the CUSTOMAIRPLANE mixer),
+    with the actuator estimate kept in PID-sum units, a 3x3 effectiveness
+    B (deg/s^2 per PID-sum unit) from the model at the current airspeed and
+    thrust, and the airframe-moment NDI term as an angular acceleration.
+    The reference for the C code."""
+
+    def __init__(self, P, x0, u0, ref, model, tau_yaw=0.03, **kw):
+        super().__init__(P, x0, u0, ref, model, **kw)
+        self.thr = float(u0[2])
+        self.tau_yaw = tau_yaw
+        pitch0 = float(u0[0]) / C_ELEV
+        self.act = np.array([0.0, pitch0, 0.0])           # actuator estimate, PID-sum units
+        self.f_act = Biquad(40.0, 1.0 / DT, self.act.copy())
+        self.cmd_prev = self.act.copy()
+        self.Jinv = np.linalg.inv(self.J)
+        self.S = np.diag([1.0, -1.0, -1.0])                # body <-> BF axes (deg scaling below)
+
+    def mix(self, ps):
+        roll, pitch, yaw = ps
+        return np.array([C_ELEV * (roll + pitch), C_ELEV * (pitch - roll)]), \
+            np.array([self.thr + C_YAW * yaw, self.thr - C_YAW * yaw])
+
+    def thrust_of_pwm(self, pwm, vax):
+        """Per-side thrust at steady rpm for a PWM (inverting pwm_for by bisection)."""
+        out = []
+        for p in pwm:
+            lo, hi = 0.0, 60000.0
+            for _ in range(40):
+                r = 0.5 * (lo + hi)
+                lo, hi = (r, hi) if self.pwm_for(np.array([r]), vax)[0] < p else (lo, r)
+            out.append(float(self.thrust(np.array([lo]), vax)[0]))
+        return np.array(out)
+
+    def B_matrix(self, ps, vb):
+        """d(omega_dot, BF deg/s^2) / d(PID-sum) at the actuator state ps."""
+        m = self.m
+
+        def omd(p):
+            d_lr, pwm = self.mix(p)
+            T = self.thrust_of_pwm(pwm, vb[0])
+            return np.degrees(self.S @ (self.Jinv @ m.moment_act(T, d_lr, vb)))
+
+        base = omd(ps)
+        h = np.array([5.0, 5.0, 20.0])
+        return np.column_stack([(omd(ps + h[i] * np.eye(3)[i]) - base) / h[i] for i in range(3)])
+
+    def __call__(self, t, x):
+        x, dt, m = np.asarray(x), self.dt, self.m
+        sp, spd = self.rate_ref(max(t, 0.0))
+        R = qrot_np(x[IQ])
+        vb = self._estimate(x, R)
+        om = x[IW]
+        w = bf_from_body(om)
+        om_lpf = self.f_om(om)
+        wd_lpf = bf_from_body((om_lpf - self.om_lpf_prev) / dt)
+        self.om_lpf_prev = om_lpf
+        vb_lpf = self.f_vb(vb)
+        act_lpf = self.f_act(self.act)
+        # the airframe's moment now vs in the filtered (synchronised) signals
+        aero = np.degrees(self.S @ (self.Jinv @ (m.moment_aero(vb, om) - m.moment_aero(vb_lpf, om_lpf))))
+        if self._B is None or self._kB % 10 == 0:          # the effectiveness, at 100 Hz
+            self._B = self.B_matrix(act_lpf, vb)
+        self._kB += 1
+        nu = np.degrees(self.K * np.radians(sp - w)) + spd
+        cmd = act_lpf + np.linalg.solve(self._B, nu - wd_lpf - aero)
+        cmd = np.clip(cmd, -U_LIM, U_LIM)
+        out = cmd.copy()
+        if self.servo_lead:
+            out[:2] = cmd[:2] + self.servo_lead * self.P.servo_tau * (cmd[:2] - self.cmd_prev[:2]) / dt
+            out = np.clip(out, -U_LIM, U_LIM)
+        self.cmd_prev = cmd
+        # the actuator estimate: elevons the servo model, yaw (thrust) a first-order lag
+        rate = np.clip((out[:2] - self.act[:2]) / self.P.servo_tau, -self.P.servo_rate / C_ELEV,
+                       self.P.servo_rate / C_ELEV)
+        self.act[:2] = self.act[:2] + rate * dt
+        self.act[2] += (out[2] - self.act[2]) * dt / self.tau_yaw
+        d_lr, pwm = self.mix(out)
+        return np.concatenate([d_lr, np.clip(pwm, self.pwm_min, 1.0)])
+
+    _B, _kB = None, 0
 
 
 def perturbed(P, servo_tau=1.0, elevon=1.0):

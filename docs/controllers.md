@@ -131,6 +131,28 @@ rms error, roll / pitch, °/s (X = diverged):
   envelope. The transition regime needs either a model fitted there or INDI's
   model-free fallback.
 
+**Which airspeed does it need?** Betaflight has no airspeed vector, only a
+model-based speed *magnitude* (`tpaSpeed`, ported in `sim/flat_indi/bf_speed.py`).
+Pitch rms error, °/s, nominal case:
+
+| airspeed input | 10 m/s | 15 m/s | 18 m/s |
+|---|---|---|---|
+| true vector | 25 | 19 | 18 |
+| magnitude only, along the nose | 25 | 19 | 18 |
+| magnitude + α solved from the accelerometer | 24 | 18 | 18 |
+| **Betaflight's estimate** | **27** | **21** | **17** |
+| none | 34 | 35 | 35 |
+
+- **The magnitude carries the benefit.** It stands in for dynamic pressure,
+  which scales the elevon effectiveness. The α-dependent pitch-stiffness term
+  hardly matters at rate level, because INDI's increment absorbs it.
+- **Betaflight's estimate in steady flight** reads 5–10% low at every trim from
+  5 to 18 m/s (the safe side: reading 20% high is what hurts).
+- **On the planned lap above 6 m/s** it is −3% mean and 14% rms, but +31% in the
+  banked turn, where its 1D model misses the turn's drag.
+- **Through the transitions** it lags (−60% → +80%), but only by about 1 m/s.
+- **5 m/s rate doublets** are mixed with it. Same transition weakness as above.
+
 **Fitting the transition** (`phi_model.fit_flight`). The first fit's envelope
 stopped short of the transition's level-flight angles of attack: 63° at 2 m/s,
 39° at 5 m/s, about 12° at 7 m/s. At the 5 m/s trim the model was 40% low on
