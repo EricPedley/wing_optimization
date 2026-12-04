@@ -49,6 +49,21 @@ class PhiModel:
     r2: dict
     alpha0: float = 0.0    # rad, the zero-lift angle: the model lives in the zero-lift frame
     Wa: np.ndarray = None  # (3, 7) the airframe's own moment on the airstream (fit(aero_moment=True))
+    Ws: np.ndarray = None  # (3, 2) post-stall elevon terms (fit(stall_blend=...)); Wa is then (3, 14)
+    stall: tuple = None    # (a0, a1) deg: the blend's ramp in angle of attack
+
+    def s_stall(self, vb):
+        """0 pre-stall .. 1 post-stall: a smoothstep in the body angle of attack
+        over the `stall` ramp, taken as post-stall below ~1 m/s (prop-wash
+        flight, where there is no angle of attack to speak of)."""
+        if self.stall is None:
+            return 0.0
+        vb = np.asarray(vb)
+        U = float(np.linalg.norm(vb))
+        a = np.degrees(np.arctan2(vb[2], vb[0])) if U > 1e-6 else 90.0
+        x = np.clip((abs(a) - self.stall[0]) / (self.stall[1] - self.stall[0]), 0.0, 1.0)
+        wU = np.clip((U - 0.5) / 1.5, 0.0, 1.0)
+        return float(1.0 - wU + wU * x * x * (3 - 2 * x))
 
     def C(self):
         """Body -> zero-lift frame (x along the zero-lift line)."""
@@ -85,13 +100,19 @@ class PhiModel:
         """The actuators' part of the moment."""
         g = self.gains(T_rl, vb)
         d, s = g[0] * d_lr[1] - g[1] * d_lr[0], g[0] * d_lr[1] + g[1] * d_lr[0]
-        return self.W[:, :4] @ np.array([T_rl[0] - T_rl[1], T_rl[0] + T_rl[1], d, s])
+        m = self.W[:, :4] @ np.array([T_rl[0] - T_rl[1], T_rl[0] + T_rl[1], d, s])
+        if self.Ws is not None:
+            m = m + self.s_stall(vb) * (self.Ws @ np.array([d, s]))
+        return m
 
     def moment_aero(self, vb, om=np.zeros(3)):
         """The airframe's own part (a constant without the airstream terms)."""
         if self.Wa is None:
             return self.W[:, 4].copy()
-        return self.Wa @ self.aero_features(self.C() @ np.asarray(vb), om)
+        f = self.aero_features(self.C() @ np.asarray(vb), om)
+        if self.Ws is not None:
+            f = np.r_[f, self.s_stall(vb) * f]
+        return self.Wa @ f
 
     def moment(self, T_rl, d_lr, vb, om=np.zeros(3)):
         return self.moment_act(T_rl, d_lr, vb) + self.moment_aero(vb, om)
@@ -103,7 +124,9 @@ class PhiModel:
         thrust T_c (their moment inversion: the thrust difference, then the
         elevons from what is left), saturated."""
         W = self.W
-        A = W[:, [0, 2, 3]]
+        A = W[:, [0, 2, 3]].copy()
+        if self.Ws is not None:
+            A[:, 1:] += self.s_stall(vb) * self.Ws
         rhs = m_c - W[:, 1] * T_c - (self.moment_aero(vb) if m_aero is None else m_aero)
         dT, d, s = np.linalg.solve(A, rhs)
         T_r = np.clip(0.5 * (T_c + dT), 0.0, T_max)
@@ -115,7 +138,7 @@ class PhiModel:
 
 
 def fit(P, n=6000, seed=0, speed=(0.0, 10.0), alpha_deg=(-30.0, 100.0), envelope=None,
-        alpha0_deg=np.arange(-10.0, 2.01, 0.5), aero_moment=False, rate_std=1.5):
+        alpha0_deg=np.arange(-10.0, 2.01, 0.5), aero_moment=False, rate_std=1.5, band=None, stall_blend=None):
     """Least squares on the plant's loads at random air velocities in (near)
     the symmetry plane, thrusts and elevon deflections, zero body rate.
 
@@ -131,6 +154,16 @@ def fit(P, n=6000, seed=0, speed=(0.0, 10.0), alpha_deg=(-30.0, 100.0), envelope
     frame; our wing is cambered (zero lift near -6 deg), and at alpha0 = 0 the
     model misses ~1 W of lift at 11 m/s.
 
+    envelope may also be knots [(U, a_hi), ...] interpolated in speed (the
+    transition corridor: level flight is at 63 deg of alpha at 2 m/s, 39 at 5,
+    ~12 at 7, ~0 from 10).  band=(frac, lo, hi): that fraction of the samples'
+    speeds drawn from [lo, hi] instead (the corridor is a thin slice of a
+    uniform 0-20 m/s draw).  stall_blend=(a0, a1) deg: a second copy of the
+    elevon and airframe moment terms weighted by a smoothstep in alpha from
+    a0 to a1 -- one set of linear coefficients cannot serve both the
+    pre-stall cruise and the post-stall transition (the force model, which
+    the closed-form flatness solve needs bilinear, is unchanged).
+
     aero_moment: also fit the airframe's own moment on the airstream (Wa;
     their model has none, leaving it all to INDI's lagged estimate -- too late
     for this wing's pitch divergence at cruise), with body rates (rate_std,
@@ -138,11 +171,18 @@ def fit(P, n=6000, seed=0, speed=(0.0, 10.0), alpha_deg=(-30.0, 100.0), envelope
     xs, us, _, _ = L.hover_trim(P)
     rng = np.random.default_rng(seed)
     U = rng.uniform(*speed, n)
+    if band is not None:
+        k = rng.random(n) < band[0]
+        U[k] = rng.uniform(band[1], band[2], int(k.sum()))
     if envelope is None:
         a = np.radians(rng.uniform(*alpha_deg, n))
     else:
-        U0, U1, a_hi = envelope
-        hi = np.interp(U, [U0, U1], [alpha_deg[1], a_hi])
+        if np.ndim(envelope) == 2:
+            kn = np.asarray(envelope, float)
+            hi = np.interp(U, kn[:, 0], kn[:, 1])
+        else:
+            U0, U1, a_hi = envelope
+            hi = np.interp(U, [U0, U1], [alpha_deg[1], a_hi])
         a = np.radians(rng.uniform(alpha_deg[0], hi))
     b = np.radians(rng.normal(0.0, 3.0, n))
     VB = U[:, None] * np.stack([np.cos(b) * np.cos(a), np.sin(b), np.cos(b) * np.sin(a)], 1)
@@ -188,12 +228,20 @@ def fit(P, n=6000, seed=0, speed=(0.0, 10.0), alpha_deg=(-30.0, 100.0), envelope
     g = c_dT * thr + c_dV * (Un * VA[:, 0])[:, None]
     Xm = np.stack([thr[:, 0] - thr[:, 1], T, g[:, 0] * D[:, 1] - g[:, 1] * D[:, 0],
                    g[:, 0] * D[:, 1] + g[:, 1] * D[:, 0], np.ones(n)], 1)
-    Wa = None
+    Wa, Ws = None, None
     if aero_moment:
         Xa = np.stack([PhiModel.aero_features(va, om) for va, om in zip(VA, OM)])
-        Wf = np.stack([lsq(np.hstack([Xm[:, :4], Xa]), M[:, i], "M" + "xyz"[i]) for i in range(3)])
-        W = np.hstack([Wf[:, :4], np.zeros((3, 1))])
-        Wa = Wf[:, 4:]
+        if stall_blend is not None:
+            probe = PhiModel(0, 0, 0, 0, 0, 0, None, 0, {}, stall=tuple(stall_blend))
+            S = np.array([probe.s_stall(vb) for vb in VB])[:, None]
+            X = np.hstack([Xm[:, :4], S * Xm[:, 2:4], Xa, S * Xa])
+            Wf = np.stack([lsq(X, M[:, i], "M" + "xyz"[i]) for i in range(3)])
+            W = np.hstack([Wf[:, :4], np.zeros((3, 1))])
+            Ws, Wa = Wf[:, 4:6], Wf[:, 6:]
+        else:
+            Wf = np.stack([lsq(np.hstack([Xm[:, :4], Xa]), M[:, i], "M" + "xyz"[i]) for i in range(3)])
+            W = np.hstack([Wf[:, :4], np.zeros((3, 1))])
+            Wa = Wf[:, 4:]
     else:
         W = np.stack([lsq(Xm, M[:, i], "M" + "xyz"[i]) for i in range(3)])
     # static thrust per rpm^2
@@ -201,7 +249,27 @@ def fit(P, n=6000, seed=0, speed=(0.0, 10.0), alpha_deg=(-30.0, 100.0), envelope
     Ts = np.array([float(P.prop(r, 0.0)[0]) for r in rpm])
     cT = float(np.sum(Ts * rpm ** 2) / np.sum(rpm ** 4))
     return PhiModel(kx=float(kx), kz=float(kz), c_DV=float(-mdv), c_LV=float(-mlv), c_dT=float(c_dT),
-                    c_dV=float(c_dV), W=W, cT=cT, r2=r2, alpha0=float(a0), Wa=Wa)
+                    c_dV=float(c_dV), W=W, cT=cT, r2=r2, alpha0=float(a0), Wa=Wa, Ws=Ws,
+                    stall=None if stall_blend is None else tuple(stall_blend))
+
+
+# the transition corridor (level-flight trims of pod_abs_trim: alpha 63 deg at
+# 2 m/s, 39 at 5, ~12 at 7, ~0 from 10) with margin, as (speed, alpha_hi) knots
+CORRIDOR = [(0.0, 100.0), (3.0, 85.0), (5.0, 65.0), (6.0, 50.0), (7.0, 30.0), (8.0, 22.0), (10.0, 15.0), (20.0, 10.0)]
+
+
+def fit_flight(P, stall_blend=None, **kw):
+    """The model for hover through 20 m/s: the corridor sampled (half the
+    samples at 2-9 m/s) and the airstream moment terms.  That alone took the
+    planned oblong lap from 0.38 to 0.32 m rms.  The stall blend (e.g.
+    (10, 20)) brings the transition's pitch effectiveness from 40% to 20% low
+    but adds nothing to the lap and costs 30-40 deg/s of pitch error on 5 m/s
+    rate doublets, whose +-30 deg alpha swing crosses the blend -- off by
+    default."""
+    args = dict(speed=(0.0, 20.0), alpha_deg=(-10.0, 100.0), envelope=CORRIDOR, band=(0.5, 2.0, 9.0),
+                aero_moment=True, stall_blend=stall_blend)
+    args.update(kw)
+    return fit(P, **args)
 
 
 def main():

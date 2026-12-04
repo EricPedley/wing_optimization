@@ -29,7 +29,7 @@ import numpy as np
 from scipy.optimize import least_squares
 
 from sim.flat_indi.controller import Biquad, FlatINDI, qrot_np
-from sim.flat_indi.phi_model import fit
+from sim.flat_indi.phi_model import fit, fit_flight
 from sim.mpc import fig8 as F
 from sim.mpc import linearize as L
 from sim.mpc.plant import IF, IP, IQ, IR, IS, IV, IW, NX, Plant, Sim, rot2q
@@ -220,7 +220,7 @@ def main():
     a = ap.parse_args()
     P = Plant(F.WING)
     xs, us, _, _ = L.hover_trim(P)
-    model = fit(P, speed=(0.0, 20.0), alpha_deg=(-10.0, 100.0), envelope=(2.0, 6.0, 8.0), aero_moment=True)
+    model = fit_flight(P)
     ref = Doublets()
     indi_kw = dict(f_lpf=40.0, servo_lead=0.5)
     ctrls = {

@@ -12,7 +12,7 @@ import numpy as np
 from sim.flat_indi import plan as PL
 from sim.flat_indi.controller import FlatINDI, qrot_np
 from sim.flat_indi.oblong import fly, with_heading
-from sim.flat_indi.phi_model import fit
+from sim.flat_indi.phi_model import fit, fit_flight
 from sim.minsnap import MinSnap
 from sim.mpc import fig8 as F
 from sim.mpc import linearize as L
@@ -31,7 +31,7 @@ def main():
 
     P = Plant(F.WING)
     xs0, us, _, _ = L.hover_trim(P)
-    model = fit(P, speed=(0.0, 12.0), alpha_deg=(-10.0, 100.0), envelope=(2.0, 6.0, 8.0), aero_moment=True)
+    model = fit_flight(P)
     traj = PL.make_traj()
     xs = with_heading(xs0, traj.psi(0.0))
     traj.fit_time(PL.make_feasible(FlatINDI(P, xs, us, traj, model=model, heading="ref"), PL.thrust_max_table(P)))

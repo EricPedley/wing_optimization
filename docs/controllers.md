@@ -131,6 +131,23 @@ rms error, roll / pitch, °/s (X = diverged):
   envelope. The transition regime needs either a model fitted there or INDI's
   model-free fallback.
 
+**Fitting the transition** (`phi_model.fit_flight`). The first fit's envelope
+stopped short of the transition's level-flight angles of attack: 63° at 2 m/s,
+39° at 5 m/s, about 12° at 7 m/s. At the 5 m/s trim the model was 40% low on
+pitch effectiveness.
+- **Corridor sampling** (speed/angle-of-attack knots, half the samples at
+  2–9 m/s). It barely changes the effectiveness, but it takes the planned
+  oblong lap from 0.38 / 1.70 m to 0.32 / 1.46 m, so it is the default now.
+- **Stall blend** (an optional second set of elevon and airframe-moment
+  coefficients weighted by a 10–20° smoothstep in α). It brings the
+  transition's effectiveness to 20% low. But it adds nothing to the lap and
+  makes 5 m/s rate doublets worse (pitch about 90–100 vs 55–60 °/s), because
+  their ±30° α swing crosses the blend. It is off by default.
+- **What still doesn't fit.** At 3 m/s (58°) the airframe's pitch moment
+  changes the other way with α in every fit, and the cruise stiffness is
+  1.4–2× too high. At 5 m/s the best INDI pitch error is about 55 °/s against
+  the scheduled PID's 27, at any gain, with or without the blend.
+
 **Caveats.**
 - Noise-free sim, with the true state apart from the airspeed variants.
 - Short doublets with no attitude loop.
@@ -361,7 +378,8 @@ deferred while the design-optimization run uses this environment.
 **Result: flatness + INDI flies it.**
 - **Path:** a hover lobe, a transition to wing-borne flight (11.8 m/s; nose down
   to −2° above the horizon), a turn, a transition back, and hover again.
-- **Error:** 0.38 m rms / 1.70 m max over a 22.9 s lap, 8 kHz physics, true state.
+- **Error:** 0.32 m rms / 1.46 m max over a 23.0 s lap (0.38 / 1.70 with the first
+  model fit), 8 kHz physics, true state.
 - **Waypoints:** 19, with the direction of travel pinned at the 45° crossing,
   along the long lobe's legs and at its far apex. The first plan (12 waypoints,
   free velocities) gave a fish-shaped lobe and flew at 0.56 / 2.44 m.
