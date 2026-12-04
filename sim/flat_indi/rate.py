@@ -326,6 +326,75 @@ class BFIndi(RateINDI):
     _B, _kB = None, 0
 
 
+class FwIndi:
+    """The firmware's INDI_G_MODEL law (Betaflight flight/indi.c), line for line,
+    with export_bf.constants: per axis u = act + (K (sp - gyro) - alpha - aero) / G,
+    G_roll/pitch = E * (C_DT T + C_DVC U^2) from Betaflight's speed estimate U and
+    per-motor thrust from rpm, aero = U * D_BF @ (gyro - gyro_filtered), yaw a
+    fixed G; servo lead on the output; the actuator estimate is the output through
+    the command filter and the servo lag (a PT1), as indi.c's chain."""
+
+    def __init__(self, P, x0, u0, ref, k, K=(150.0, 150.0, 75.0), f_alpha=40.0, lead=0.5,
+                 tau_ms=None, tau_yaw_ms=30.0, g_yaw=None, use_rpm=True):
+        from sim.flat_indi.bf_speed import BFSpeed, pitch_bf
+        self.P, self.ref, self.k = P, ref, k
+        self.K = np.asarray(K, float)
+        self.thr = float(u0[2])
+        self.lead = lead
+        tau = (P.servo_tau if tau_ms is None else tau_ms * 1e-3)
+        self.tau = np.array([tau, tau, tau_yaw_ms * 1e-3])
+        self.aA = 1 - np.exp(-DT / self.tau)
+        self.g_yaw = k["G_YAW"] if g_yaw is None else g_yaw
+        self.use_rpm = use_rpm
+        u_trim = np.array([0.0, float(u0[0]) / C_ELEV, 0.0])
+        self.act = u_trim.copy()
+        self.f_alpha = Biquad(f_alpha, 1.0 / DT, np.zeros(3))
+        self.f_cmd = Biquad(f_alpha, 1.0 / DT, u_trim.copy())
+        self.f_gyro = Biquad(f_alpha, 1.0 / DT, np.zeros(3))
+        self.f_lead = Biquad(f_alpha, 1.0 / DT, np.zeros(3))
+        self.q_prev = np.zeros(3)
+        self.u_prev = u_trim.copy()
+        self.out_prev_pwm = np.array([self.thr, self.thr])
+        self._pitch_bf = pitch_bf
+        self.spd = BFSpeed()
+        R = qrot_np(x0[IQ])
+        self.spd.v = self.spd.steady(x0[IF], pitch_bf(R), float(P.vbat(x0[IF], x0[IR])))
+
+    def G(self, rpm, U):
+        k = self.k
+        if self.use_rpm:
+            n, vd = rpm / 60.0, U / k["PROP_D"]
+            T = float(np.mean(k["RHO_D4"] * (k["CT"][0] * n * n + k["CT"][1] * n * vd + k["CT"][2] * vd * vd)))
+        else:
+            T = k["T_HOVER"]
+        g = k["C_DT"] * max(T, 0.0) + k["C_DVC"] * U * U
+        return np.array([k["E_ROLL"] * g, k["E_PITCH"] * g, self.g_yaw])
+
+    def __call__(self, t, x):
+        x = np.asarray(x)
+        sp, _ = self.ref(max(t, 0.0))
+        R = qrot_np(x[IQ])
+        U = self.spd.step(DT, self.out_prev_pwm, self._pitch_bf(R), float(self.P.vbat(x[IF], x[IR])))
+        q = bf_from_body(x[IW])
+        alpha = self.f_alpha((q - self.q_prev) / DT)
+        self.q_prev = q
+        qf = self.f_gyro(q)
+        aero = U * (self.k["D_BF"] @ (q - qf))
+        G = np.maximum(self.G(x[IR], U), 1e-3)
+        u = self.act + (self.K * (sp - q) - alpha - aero) / G
+        u = np.clip(u, -U_LIM, U_LIM)
+        out = u.copy()
+        if self.lead:
+            du = self.f_lead((u - self.u_prev) / DT)
+            out[:2] = np.clip(u[:2] + self.lead * self.tau[:2] * du[:2], -U_LIM, U_LIM)
+        self.u_prev = u
+        self.act = self.act + self.aA * (self.f_cmd(out) - self.act)
+        roll, pitch, yaw = out
+        pwm = np.array([self.thr + C_YAW * yaw, self.thr - C_YAW * yaw])
+        self.out_prev_pwm = pwm
+        return np.array([C_ELEV * (roll + pitch), C_ELEV * (pitch - roll), *np.clip(pwm, 0.05, 1.0)])
+
+
 def perturbed(P, servo_tau=1.0, elevon=1.0):
     """The plant with a slower servo or a different elevon effectiveness than
     the controllers' models (sim/rl/env.Perturbed)."""
