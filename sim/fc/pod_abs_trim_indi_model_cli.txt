@@ -195,12 +195,30 @@ set indi_k_yaw = 150
 
 profile 3
 
-# INDI_G_MODEL (sim/flat_indi/export_bf.py): roll/pitch G from the fitted model at the
-# TPA speed estimate, rate-damping NDI, servo lead; yaw keeps its fixed G
+# INDI_G_MODEL in every PID profile: load_cli's sim-only lines end on `profile 0`,
+# so the sim flies profile 0, not the flown config's profile 3
+profile 0
 set indi_g_mode = MODEL
-# INDI's output clamp: the PID's own sums reach ~850 in roll at speed
 set pidsum_limit = 1000
-set indi_k = 1000
+set indi_k = 600
+set indi_f_alpha = 400
+set indi_tau_ms = 60
+profile 1
+set indi_g_mode = MODEL
+set pidsum_limit = 1000
+set indi_k = 600
+set indi_f_alpha = 400
+set indi_tau_ms = 60
+profile 2
+set indi_g_mode = MODEL
+set pidsum_limit = 1000
+set indi_k = 600
+set indi_f_alpha = 400
+set indi_tau_ms = 60
+profile 3
+set indi_g_mode = MODEL
+set pidsum_limit = 1000
+set indi_k = 600
 set indi_f_alpha = 400
 set indi_tau_ms = 60
 
@@ -226,6 +244,11 @@ rateprofile 0
 # servo lead off: at the SITL's 8 kHz loop its derivative saturates the output
 # on transients (the watchdog then hands back to PID)
 set indi_lead = 0
+# the model's roll/pitch G x 0.3: SITL sweep (sim/flat_indi/sitl_check.py) at 10-18 m/s --
+# with the matched G the loop has no phase lead through the 60 ms servo (pitch at
+# 18 m/s 18 vs the PID's 9 deg/s rms); at 30% each increment overdrives the servo
+# and it beats the PID everywhere (20% still works, 15% does not)
+set indi_g_scale = 30
 # the SITL's virtual FC: its board orientation and accelerometer calibration (from
 # the stock sim eeprom), not the real board's -- without them the gyro signs flip
 set align_board_yaw = 180

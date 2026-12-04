@@ -45,8 +45,12 @@ def always_on(src, dst, extra=()):
 
 
 def fly(eeprom, axis, vel, throttle):
+    """vel 0: hover (nose up, from wing_tune's hover start)."""
     lead = HOLD + 0.4
-    d = wt.replay(WING, eeprom, wt.doublets(axis, throttle, AMPS[axis], lead=lead), vel=vel, hold=HOLD)
+    if vel > 0:
+        d = wt.replay(WING, eeprom, wt.doublets(axis, throttle, AMPS[axis], lead=lead), vel=vel, hold=HOLD)
+    else:
+        d = wt.replay(WING, eeprom, wt.doublets(axis, throttle, (0.25, 0.5), lead=lead), start=wt.HOVER_START, hold=HOLD)
     k = {"roll": 0, "pitch": 1}[axis]
     m = d["ts"] > lead
     stick = d[f"rcCmd{k}"][m] / 500.0                   # rcCommand: +-500 full stick
@@ -59,13 +63,13 @@ def fly(eeprom, axis, vel, throttle):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--speeds", nargs="*", type=float, default=[10.0, 15.0, 18.0])
+    ap.add_argument("--speeds", nargs="*", type=float, default=[0.0, 10.0, 15.0, 18.0])   # 0 = hover
     a = ap.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         on = always_on(EEPROM, os.path.join(tmp, "indi_on.bin"))
         print("rms rate error vs stick (deg/s), peak |gyro|, peak |PID sum|; X = diverged")
         for V in a.speeds:
-            thr = wt.cruise_throttle(WING, EEPROM, V)
+            thr = wt.cruise_throttle(WING, EEPROM, V) if V > 0 else wt.hover_throttle(WING, EEPROM)
             for axis in ("roll", "pitch"):
                 row = f"{V:4.0f} m/s {axis:5s} (throttle {thr:+.2f}):"
                 for name, eep in (("PID (flown profile)", EEPROM), ("INDI_G_MODEL", on)):

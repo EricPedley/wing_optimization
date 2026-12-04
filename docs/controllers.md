@@ -195,7 +195,8 @@ in the in-repo `SimITL` checkout; `main` still pins `flap-main`) adds
 **Eeprom.** `sim/wings/pod_abs_trim_indi_model.bin`, built by `load_cli` from
 `sim/fc/pod_abs_trim_indi_model_cli.txt`:
 - **Base:** the flown config.
-- **INDI settings:** MODEL mode, K 100, f_α 40 Hz, τ 60 ms, `pidsum_limit` 1000.
+- **INDI settings** (every PID profile): MODEL mode, K 60, f_α 40 Hz, τ 60 ms,
+  `pidsum_limit` 1000, `indi_g_scale` 30, lead off.
 - **Switch:** INDI on **AUX3 (ch7) high**. In the sim, ch6 is the
   passthru/acro/angle switch.
 - **Sim-only lines:** the SITL's `align_board_yaw = 180` and `acc_calibration`.
@@ -205,26 +206,42 @@ Fly it:
 `sim/frontend/build/wingsim --wing pod_abs_trim --eeprom sim/wings/pod_abs_trim_indi_model.bin`.
 
 **Headless check** in the real SITL (`python -m sim.flat_indi.sitl_check`): rms
-rate error vs stick, °/s, flown PID → INDI:
+rate error vs stick, °/s, the profile the sim flies (PID) → INDI with K 60,
+G × 0.3, no lead:
 
-| speed | roll | pitch |
+| condition | roll | pitch |
 |---|---|---|
-| 10 m/s | 38.5 → 38.6 | 19.2 → **8.2** |
-| 15 m/s | 32.6 → 34.4 | 11.0 → **6.4** |
-| 18 m/s | 31.5 → 32.4 | 9.4 → **20.5** (worse; saturating) |
+| hover | 70.3 → 70.4 | 85.7 → **62.6** |
+| 10 m/s | 38.6 → 35.1 | 19.3 → **5.8** |
+| 15 m/s | 32.6 → 31.2 | 11.0 → **6.0** |
+| 18 m/s | 31.5 → 29.5 | 9.4 → **6.2** |
 
-- **Pitch:** about twice as good at 10–15 m/s, but worse at 18 m/s. The Python
-  twin doesn't show the 18 m/s problem. Open.
-- **Roll:** about the same, more damped.
-- **Servo lead** is off. At the SITL's 8 kHz loop its derivative saturated the
-  output on the release transient and the watchdog handed back to PID (with it
-  on, INDI never kept control at 15–18 m/s).
-- **Speed estimate at engagement.** Betaflight's estimate starts at 0 at boot and
-  settles with a ~0.6 s lag. INDI engaged before it settles sees too small a G.
+**How the "pitch worse at speed" was found and fixed** (the replay log now carries
+Betaflight's `debug[]` and its TPA speed):
+
+1. **The sim never flew the INDI settings.** `load_cli`'s sim-only lines end on
+   `profile 0`, and the MODEL settings were only in profile 3. Every earlier
+   "INDI" run was the flown profile 0: FIXED G (pitch 8.0), K 30. At 18 m/s the
+   true G is about 50, so that was about 6× over-gained: an 11 Hz limit cycle.
+   The settings now go in every profile.
+2. **With MODEL really active**, the matched G (about 50 at 18 m/s) left the loop
+   without phase lead through the 60 ms servo. Pitch was worse than PID at
+   15–18 m/s, and lowering K made it worse.
+3. **Two firmware knobs fixed it:**
+   - **A bounded lead:** out = u + lead·(u − PT1_τ(u)). The raw-derivative lead
+     saturated on transients at 8 kHz.
+   - **`indi_g_scale`**: the model G scaled down, so each increment overdrives
+     the servo.
+
+   Lead 50% with full G gives pitch 8.7–9.6 at 10–18 m/s (about the PID's). G at
+   30% without lead is best and beats the PID in every cell. 20% still works and
+   15% breaks.
+
+The SITL's servo chain was checked against the model: 0.063°/unit (the model
+assumes 0.0697), a 60 ms first-order lag, 1 ms delay. So the actuator model was
+never the problem.
 
 **Not done yet:**
-- Fix 18 m/s pitch.
-- A lead that survives 8 kHz (lower-rate or filtered).
 - The real FC: real airspeed-estimate error and gyro noise.
 - Moving `main` to this firmware: the PID-profile version bump means every other
   `sim/wings/*.bin` must be regenerated first.
