@@ -32,6 +32,34 @@ the board. `--dry-run` shows what it would erase.
 If the new firmware bumps a parameter-group version (e.g. the INDI build's pidProfile PG 12->13), that
 group resets on first boot: restore it from the backup.
 
+## INDI_G_MODEL build (2026-12-04)
+
+`firmware/betaflight_indi-model_pod_abs_trim[_gps]_BETAFPVG473_WING.hex`: the flashed indi-mpc firmware
+plus model-based INDI rate control (`indi_g_mode = MODEL`, docs/controllers.md 2c). Built from Betaflight
+branch `fc-indi-model` (worktree `~/code/flap_simulation-wt/bf-fc-indi-model`):
+
+- `rate-indi-model` (flap-main + indi-flight + INDI_G_MODEL, bounded lead, `indi_g_scale`),
+- plus the TinyMPC flight mode that was uncommitted in the `bf-indi-mpc` working tree, now committed (48f7f63).
+- The GPS hex: `src/config` at `matrix-wing-2025.12-gps` (695cdca), the uncommitted GPS/servo-pin
+  `config.h` change from `bf-indi-mpc`, now committed there.
+- The no-GPS hex: `src/config` at 35b0638.
+
+`make BETAFPVG473_WING TOOLS_DIR=/home/miller/code/betaflight/tools`. The model constants
+(`flight/indi_model.h`) are for pod_abs_trim; regenerate with `python -m sim.flat_indi.export_bf <path>` for
+another airframe.
+
+Flash it as above (back up first). The PID profiles carry over (same pidProfile PG version, 13). INDI's global
+settings reset (PG 0 -> 2). Then apply `indi_model_lines.txt`:
+
+```
+python -m sim.fc.restore_lines backup.txt --extra sim/fc/indi_model_lines.txt > lines.txt
+uv run --with pyserial python -m sim.fc.fc_restore lines.txt --save --active-profile 3
+```
+
+First flights: `indi_g_scale = 50` (the SITL tune is 30; lower is more aggressive), the watchdog on, the INDI
+switch unchanged (AUX2 low), `debug_mode = INDI` to check G and the output in the blackbox
+(`sim/bbl_analysis.py`).
+
 ## Change or restore config
 
 ```
