@@ -24,7 +24,7 @@ from sim import wing_jax as wj
 from sim.flat_indi.controller import FlatINDI
 from sim.flat_indi.oblong import fly, with_heading
 from sim.flat_indi.phi_model import fit_flight
-from sim.flat_indi.plan import flatness_profile, make_feasible, make_traj, thrust_max_table
+from sim.flat_indi.plan import DIRS, SPEEDS, WAYPOINTS, flatness_profile, make_feasible, make_traj, thrust_max_table
 from sim.mpc import fig8 as F
 from sim.mpc import linearize as L
 from sim.mpc.plant import ESC_DELAY, IQ, IS, Plant, qrot
@@ -172,6 +172,12 @@ def main():
         trim_x=xs0, trim_u=us, start_x=xs,
         ctrl_dt=CTRL_DT, lap_period=traj.period, n_ref=len(ts),
         ref_pva=pva, ref_R=Rs, ref_X=X, ref_u=uff, indi_U=U,
+        # the planner's waypoints (world, y up), the direction of travel pinned
+        # at some (zero where free), and when the planned lap passes each
+        n_wp=len(WAYPOINTS), wp=np.array(WAYPOINTS, float),
+        wp_dir=np.array([np.zeros(3) if d is None else d for d in DIRS], float), wp_t=traj.t0,
+        # the planner's nominal speed into each waypoint (its input, before time scaling)
+        wp_v=np.r_[0.0, SPEEDS] / traj.c,
     )
     assert P.Rb > 0.0, "the C plant ports the resistive pack only"
     recs = dict(sc)
