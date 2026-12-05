@@ -857,6 +857,74 @@ hyperparameters; the sweep did the rest.
 - **Not on the FC yet:** inference is a 52 → 256 matmul and two 768 × 256
   layers per 4 ms tick.
 
+## 5d. Replacing the planner too: waypoint racing (PufferLib, `tailsitter_wp`)
+
+**Result: without the planner the policy flies the lap faster but is much
+less robust.** Here the policy sees only the next three of plan.py's sparse
+waypoints, as in drone racing: no min-snap trajectory, no timing, no flatness
+feedforward.
+- **Nominal:** it flies the lap in 20.0 s against the planned 22.6 s.
+- **Gate error:** 0.44 m mean, against FlatINDI's 0.09 m on the planned path.
+- **Randomized:** it fails far more often (scale ×1.0: 20/24 against 12/24).
+
+Robustness comes first, so planner + FlatINDI — or planner + the tracking RNN
+of §5c — remains the better system.
+
+**Benchmark** (`python -m sim.rl.puffer.bench_wp`, the 8 kHz JAX plant, true
+state, held-out seeds):
+- **Course:** one lap from the start podium through gates 1–18.
+- **Gates:** each is a plane through a waypoint, normal to plan.py's pinned
+  direction of travel or to the chord of its neighbours, passed within 1 m.
+- **Scoring:** both controllers are scored through the same C gate code.
+- **Failure:** a crash, or any gate crossed outside the radius.
+
+| | planner + FlatINDI | RNN on waypoints (`wp5`, 400 M steps) |
+|---|---|---|
+| nominal: lap, gate error mean / max | 22.56 s, 0.09 / 0.55 m | **19.96 s**, 0.44 / 0.79 m |
+| ×0.5: failed (24) | **3** (gate misses only) | 16 |
+| ×1.0: failed (24) | **12** (7 crashes) | 20 |
+| clean laps at ×0.5 / ×1.0 | 22.8 / 22.8 s | 21.8 / 20.7 s |
+
+**Environment** (`ocean/tailsitter_wp`): the same plant, randomization and
+sensor noise as §5c.
+- **Observation (42), all in the body frame:**
+  - the next three gates' positions, normals and nominal speeds;
+  - velocity, attitude, gyro, rpm, the previous action.
+- **Action:** elevons and PWM about the hover trim.
+- **Reward:** progress toward the next gate, plus a gate bonus scaled by how
+  central the pass is.
+  - A miss costs 0.5 and is not fatal. Making misses fatal taught it to stay
+    away from the planes and hover.
+  - A crash (> 5 m from the leg, > 30 rad/s) is −1.
+- **Starts:** 30% from the podium, the rest mid-lap from FlatINDI's flight.
+- **Curriculum:** the gate radius shrinks from 3 m to 1 m over the ramp.
+
+**What it took:**
+- **Pure progress reward:** gives a kamikaze racer. At ~12 m/s average, with
+  laps of ~18 s in the C env, it crashed in 96% of episodes. Most crashes came
+  arriving at the hover lobe, a 1.4 m turn the planner flies at 1–3 m/s.
+  - A heavier crash penalty did not help: γ = 0.998 is a ~2 s horizon, shorter
+    than "too fast into the last legs".
+- **Nominal speeds:** what made it work is the planner's own input besides the
+  waypoints, its nominal speed per segment.
+  - Each gate's speed goes into the observation.
+  - Paid progress is capped at 1.2× the leg's speed (and at 11 m/s), with a
+    soft penalty past 1.5× + 1 m/s.
+  - Also γ 0.999.
+- **Fine-tuning:** continuing `wp5` for another 400 M steps (`wp6`) collapsed
+  to ~100% crashes. It was not tuned further: no sweep was run for this env.
+
+**Open:**
+- A Protein sweep (the tracking env's jump came from one).
+- More gates of lookahead.
+- A privileged teacher (the planned lap) distilled into the waypoint student.
+- Or keep the planner and use RL only for tracking (§5c), which is the robust
+  combination so far.
+
+The build holds one env at a time. To retrain the tracking policy, rebuild with
+`./local/build.sh tailsitter --float` (plus the flags in `CLAUDE.md` / the
+memory note).
+
 ## 6. Comparison (same plant, same figure-eight, true state)
 
 Run with `python -m sim.flat_indi.compare --random 12`. The figure-eight is 2 laps
