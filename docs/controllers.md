@@ -246,6 +246,56 @@ never the problem.
 - Moving `main` to this firmware: the PID-profile version bump means every other
   `sim/wings/*.bin` must be regenerated first.
 
+### 2d. Angle modes with INDI: a native attitude law
+
+Switches (real FC and sim alike):
+
+| switch | positions |
+|---|---|
+| AUX3 (ch7) | low: hover angle (TAILSITTER ANGLE) · mid: acro · high: forward angle (ANGLE) |
+| AUX4 (ch8) | low: PID · high: INDI |
+
+Max tilt `angle_limit = 45`. The lines are in `sim/fc/indi_angle_switches.txt`.
+
+**With the PID**, the angle modes are Betaflight's level loop. Its outer loop is a
+P on the Euler angle error (`p_level`) → rate setpoint, through a 50 Hz PT3, on a
+500 Hz attitude. **INDI under that loop** is structurally the tracker's attitude
+PD (K_ξ = K_rate · K_level), but not the law the trajectory tracker uses.
+
+**Native law** (`indi_att = ON`, Betaflight `flight/indi.c`; Python twin
+`sim/flat_indi/att_indi.py`):
+
+ν = K_Ω · (min(K_ξ/K_Ω · ζ, rate cap) + Ω_ref − ω)
+
+- **ζ** is the rotation-vector error to the stick-commanded attitude.
+- **The command** is the level loop's targets in its frame (hover or plain), with
+  the frame's heading kept (held near vertical) and the combined tilt capped at
+  45°.
+- **Ω_ref** is the hover spin (roll stick) or the forward yaw rate (yaw stick).
+- **Gains:** K_ξ / K_Ω are 60/12 in hover and 150/25 fast, blended over the TPA
+  speed 2–6 m/s (the tracker's), with a 250 °/s rate cap.
+
+SITL, 13° steps (`python -m sim.flat_indi.sitl_angle`), angle error ° rms:
+
+| mode / axis | PID | INDI under level loop | INDI native |
+|---|---|---|---|
+| hover belly/back | 20.5 | 23.5 | **4.4** |
+| hover sideways | 4.1 | 4.4 | 4.4 |
+| forward pitch | 31.5 | 6.5 | **3.7** |
+| forward bank | 5.9 | 4.9 | **3.9** |
+
+**Full stick (45°):**
+- **Hover**, both axes: reaches 43–44° with less than 1° overshoot.
+- **Forward bank:** holds 45°.
+- **Forward pitch:** steps past about 25° at 15 m/s depart for **every** controller
+  (PID and the cascade already at 18°; the native law holds 18° and departs from
+  30°). The elevons saturate the other way while the nose keeps going: the wing's
+  negative-α pitch, not the law. `indi_att_fwd_pitch_max` (default 0 =
+  `angle_limit`) caps forward pitch alone; about 20° is what the sim supports.
+
+Also found: the level-loop hover pitch oscillation (about 2.5 Hz, ±30°) is the same
+with PID and INDI as the inner loop. It belongs to the outer loop.
+
 ## 3. TinyMPC (linear MPC, ADMM) — hover attitude and position
 
 - **Where:** `sim/mpc/`. A JAX copy of SimITL's tailsitter physics is in

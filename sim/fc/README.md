@@ -49,12 +49,19 @@ branch `fc-indi-model` (worktree `~/code/flap_simulation-wt/bf-fc-indi-model`):
 another airframe.
 
 Flash it as above (back up first). The PID profiles carry over (same pidProfile PG version, 13). INDI's global
-settings reset (PG 0 -> 2). Then apply `indi_model_lines.txt`:
+settings reset (PG 0 -> 5). Then apply `indi_model_lines.txt` and the mode switches in `indi_angle_switches.txt`
+(they reassign aux slots 1 and 2, so drop the backup's):
 
 ```
-python -m sim.fc.restore_lines backup.txt --extra sim/fc/indi_model_lines.txt > lines.txt
+cat sim/fc/indi_model_lines.txt sim/fc/indi_angle_switches.txt > extra.txt
+python -m sim.fc.restore_lines backup.txt --drop "aux 1 " --drop "aux 2 " --extra extra.txt > lines.txt
 uv run --with pyserial python -m sim.fc.fc_restore lines.txt --save --active-profile 3
 ```
+
+Switches: AUX1 (ch5) arm; AUX3 (ch7) low / mid / high = hover angle (TAILSITTER ANGLE) / acro / forward angle
+(ANGLE); AUX4 (ch8) low / high = PID / INDI. Under an angle mode, INDI flies the native attitude law
+(`indi_att`, docs/controllers.md 2d); with the PID the angle modes are Betaflight's level loop. `angle_limit 45`.
+Forward-flight pitch: see 2d before flying 45 deg there (`indi_att_fwd_pitch_max`).
 
 First flights: `indi_g_scale = 50` (the SITL tune is 30; lower is more aggressive), the watchdog on, the INDI
 switch unchanged (AUX2 low), `debug_mode = INDI` to check G and the output in the blackbox

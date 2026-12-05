@@ -381,7 +381,8 @@ class FwIndi:
         qf = self.f_gyro(q)
         aero = U * (self.k["D_BF"] @ (q - qf))
         G = np.maximum(self.G(x[IR], U), 1e-3)
-        u = self.act + (self.K * (sp - q) - alpha - aero) / G
+        nu = self.K * (sp - q) if getattr(self, "nu_cmd", None) is None else self.nu_cmd(t, x, q)
+        u = self.act + (nu - alpha - aero) / G
         u = np.clip(u, -U_LIM, U_LIM)
         out = u.copy()
         if self.lead:
