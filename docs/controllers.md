@@ -741,6 +741,29 @@ crashes / rms of the survivors (m):
 | true state ×1.25 (24, beyond training) | 12/24, 0.57 | 7/24, 0.55 | **5/24, 0.44** |
 | true state ×1.5 (24, beyond training) | 16/24, 0.52 | **12/24**, 0.95 | 13/24, 0.75 |
 
+**Robustness against precision: wider training.** Two fine-tunes of `final600`
+at ×1.5 randomization, 400 M steps each:
+- **wide15:** the sensor noise also ×1.5.
+- **wide15n:** the noise capped at ×1.0 (`noise_cap`).
+
+Both buy robustness and give up tracking error. The same benchmark:
+
+| condition | FlatINDI | final600 | wide15n | wide15 |
+|---|---|---|---|---|
+| nominal rms / max (m) | 0.36 / 1.61 | **0.19 / 0.41** | 0.40 / 0.78 | 0.57 / 1.39 |
+| true state ×1.0 (48) | 9, 0.45 | 1, **0.37** | 1, 0.47 | **0**, 0.64 |
+| + noise ×1.0 (48) | 48 | 3, **0.31** | **0**, 0.47 | **0**, 0.63 |
+| true state ×1.25 (24) | 12, 0.57 | 5, **0.44** | 4, 0.56 | **3**, 0.77 |
+| true state ×1.5 (24) | 16, 0.52 | 13, 0.75 | 9, 0.67 | **7**, 0.92 |
+
+(crashes, rms of the survivors; ×0.5 and ×0.75 are crash-free for all three
+RNNs.)
+- **`final600`** is the one that beats FlatINDI on every axis inside the
+  training range.
+- **`wide15n`** has FlatINDI's nominal rms with half its max error, and it is
+  much more robust past the range.
+- **`wide15`** is the most robust and the least precise.
+
 **Where the nominal rms comes from** (figure, left):
 - In the hover lobe and along the straight legs FlatINDI is the more precise of
   the two (≈0.05 m against the RNN's 0.1–0.3 m).
