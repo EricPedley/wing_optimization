@@ -38,7 +38,6 @@ BACKUP = os.path.join(ROOT, "sim", "fc", "backups", "fc_diff_all_wing_gps_202612
 EXTRA = [os.path.join(ROOT, "sim", "fc", f) for f in ("indi_model_lines.txt", "indi_angle_switches.txt")]
 LIMIT, MAXR = 45.0, 400.0
 HOLD = 3.0
-SIM_EXTRA = ["set indi_watchdog = OFF"]
 
 
 def fc_lines():
@@ -46,10 +45,7 @@ def fc_lines():
     for f in EXTRA:
         extra += open(f).read().splitlines()
     # pid_process_denom: the SITL target keeps its own (it reads back 16); the real FC's 2 is its 4 kHz loop
-    # the watchdog off in the sim only (the FC keeps indi_model_lines.txt's ON): a trip hands
-    # control to the PID for the rest of the flight, which hid INDI in hand-flown tests
-    return (RL.lines(BACKUP, extra, drop=("aux 0 ", "aux 1 ", "aux 2 ", "set pid_process_denom"))
-            + RL.SIM_ONLY + SIM_EXTRA)
+    return RL.lines(BACKUP, extra, drop=("aux 0 ", "aux 1 ", "aux 2 ", "set pid_process_denom")) + RL.SIM_ONLY
 
 
 def build(dst=EEPROM):

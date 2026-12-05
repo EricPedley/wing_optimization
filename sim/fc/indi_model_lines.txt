@@ -37,8 +37,12 @@ set pidsum_limit = 1000
 # better than the PID at 10-18 m/s -- and step to 30 once the blackbox (debug_mode INDI) looks clean.
 set indi_g_scale = 50
 set indi_lead = 0
-set indi_watchdog = ON
-set indi_engage_stick = 30
+# watchdog off: a trip handed control to the PID until the switch was cycled, which in the sim
+# flew most "INDI" time on the PID
+set indi_watchdog = OFF
+# TEMPORARY (test): no takeoff latch -- INDI engages at arming instead of after 30% roll/pitch stick.
+# Restore with indi_engage_stick = 30
+set indi_engage_stick = 0
 set debug_mode = INDI
 
 # keep the flown profile active

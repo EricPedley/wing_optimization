@@ -63,8 +63,8 @@ Switches (the order the FC gets over ELRS): AUX2 (ch6) arm; AUX1 (ch5) unused; A
 (`indi_att`, docs/controllers.md 2d); with the PID the angle modes are Betaflight's level loop. `angle_limit 45`.
 Forward-flight pitch: see 2d before flying 45 deg there (`indi_att_fwd_pitch_max`).
 
-First flights: `indi_g_scale = 50` (the SITL tune is 30; lower is more aggressive), the watchdog on, the INDI
-switch unchanged (AUX2 low), `debug_mode = INDI` to check G and the output in the blackbox
+First flights: `indi_g_scale = 50` (the SITL tune is 30; lower is more aggressive), the watchdog off, the takeoff
+latch off for now (`indi_engage_stick = 0`, temporary: INDI flies from arming; 30 restores it), `debug_mode = INDI` to check G and the output in the blackbox
 (`sim/bbl_analysis.py`).
 
 ## Change or restore config
