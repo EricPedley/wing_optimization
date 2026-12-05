@@ -296,6 +296,17 @@ SITL, 13° steps (`python -m sim.flat_indi.sitl_angle`), angle error ° rms:
   negative-α pitch, not the law. `indi_att_fwd_pitch_max` (default 0 =
   `angle_limit`) caps forward pitch alone; about 20° is what the sim supports.
 
+**Coordinated turns (forward angle).** Holding the commanded attitude at zero
+body rate damps the yaw and pitch rates a banked turn needs. The lift curves the
+path away from the nose, and with the sim airframe's near-zero weathercock
+stiffness (Cnβ −0.0006; AVL +0.009) the sideslip grows to 50–70° within about 2 s
+of held bank before the wing departs. That is what hand-flown forward angle mode
+did, with INDI and PID alike. The figure-eight tracker never saw it: it pointed
+the nose along the true velocity. The law now adds the coordinated turn's body
+rate, Rᵀ(x_nose × g·z_h / (z·up · V)), with V the TPA speed estimate (floored at
+6 m/s) and a 120 °/s cap. SITL at 15 m/s with a 45° bank held for 4 s: sideslip
+about −4°. The PID level loop at an 18° bank reaches 45°.
+
 Also found: the level-loop hover pitch oscillation (about 2.5 Hz, ±30°) is the same
 with PID and INDI as the inner loop. It belongs to the outer loop.
 
