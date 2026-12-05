@@ -16,6 +16,8 @@ stability and control derivatives at a cruise attitude:
   Clb Cnb  roll and yaw from sideslip, /rad, in stability axes as AVL
            reports them (stable roll negative, weathercock positive)
   Cm_e     pitch per degree of symmetric elevon
+  Cmq      pitch damping, per q c / 2V (stable negative)
+  Clp Cnr  roll and yaw damping, per p b / 2V and r b / 2V (stable negative)
   Cl_a     roll per degree of differential elevon
 
 Each section goes to AVL with our airfoil (airfoil_model.thickness_at and
@@ -144,10 +146,10 @@ def strip_derivs(p, mac):
     strips = wj.strips(w, p.num_strips)
     q, S, b = 0.5 * wm.RHO * V ** 2, p.wing_area, p.span
 
-    def fm(alpha, beta=0.0, de=0.0, da=0.0):
+    def fm(alpha, beta=0.0, de=0.0, da=0.0, om=(0.0, 0.0, 0.0)):
         vel = wj.wind(V, alpha, beta)
         # elevons {left, right}: elevator both down, aileron right down
-        F, M = wj.forces_moments(w, strips, vel, np.zeros(3), np.array([de - da, de + da]))
+        F, M = wj.forces_moments(w, strips, vel, np.asarray(om, float), np.array([de - da, de + da]))
         return np.asarray(F), np.asarray(M)
 
     def lift(F, alpha):
@@ -171,9 +173,21 @@ def strip_derivs(p, mac):
     _, Me0 = fm(ALPHA, de=-2.0)
     _, Ma = fm(ALPHA, da=2.0)
     _, Ma0 = fm(ALPHA, da=-2.0)
+    # rate damping: body rates of +-0.5 rad/s (q c / 2V ~ 0.003, small); AVL's
+    # are in stability axes, the same rotation by alpha as for Clb / Cnb
+    wr = 0.5
+    dM = lambda i: (fm(ALPHA, om=wr * np.eye(3)[i])[1] - fm(ALPHA, om=-wr * np.eye(3)[i])[1]) / (2 * wr)
+    Mp_, Mq_, Mr_ = dM(0), dM(1), dM(2)
+    cmq = Mq_[1] * 2 * V / (q * S * mac * mac)
+    clp_b, clr_b = Mp_[0] * 2 * V / (q * S * b * b), Mr_[0] * 2 * V / (q * S * b * b)
+    cnp_b, cnr_b = Mp_[2] * 2 * V / (q * S * b * b), Mr_[2] * 2 * V / (q * S * b * b)
+    # body -> stability axes for the p/r block: R = [[ca, sa], [-sa, ca]] on (x, z)
+    Rm = np.array([[ca, sa], [-sa, ca]])
+    D = Rm @ np.array([[clp_b, clr_b], [cnp_b, cnr_b]]) @ Rm.T
     return {"CLa": cla, "Xnp": p.cgX - cma / cla * mac, "Clb": clb, "Cnb": cnb,
             "Cm_e": (Me[1] - Me0[1]) / 4.0 / (q * S * mac),
-            "Cl_a": (Ma[0] - Ma0[0]) / 4.0 / (q * S * b)}
+            "Cl_a": (Ma[0] - Ma0[0]) / 4.0 / (q * S * b),
+            "Cmq": cmq, "Clp": D[0, 0], "Cnr": D[1, 1]}
 
 
 def check(path):
@@ -189,7 +203,8 @@ def check(path):
     # AVL's control derivatives are per unit of control variable = per deg
     # (gain 1); its Cm and Cl signs are the standard ones, as ours
     avl = {"CLa": a["CLa"], "Xnp": a["Xnp"], "Clb": a["Clb"], "Cnb": a["Cnb"],
-           "Cm_e": a.get("Cmd01", np.nan), "Cl_a": a.get("Cld02", np.nan)}
+           "Cm_e": a.get("Cmd01", np.nan), "Cl_a": a.get("Cld02", np.nan),
+           "Cmq": a.get("Cmq", np.nan), "Clp": a.get("Clp", np.nan), "Cnr": a.get("Cnr", np.nan)}
     return doc.get("label", path), p.cgX, mac, strip_derivs(p, mac), avl
 
 

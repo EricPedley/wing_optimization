@@ -507,12 +507,20 @@ def _frame(w, s, vel, omega, thrust_rl):
     v2 = un * un + wn * wn
     vn = jnp.sqrt(v2)
     rev = un < 0.0
+    # Pitch rate turns the onset flow along the chord: a cambered flow, which
+    # thin-airfoil theory answers with the lift of the 3/4-chord angle (a_q
+    # past the c/4 one) and a Cm_c/4 of -pi/4 a_q -- the tailless wing's
+    # pitch damping.  The lattice sees it in its right-hand side, but the
+    # stall clip below replaces each strip's 2D input with the section's
+    # angle, so the section has to carry it (none in reversed flow)
+    dv = jnp.cross(omega[None, :], jnp.stack([-0.5 * chord, 0.0 * chord, 0.0 * chord], 1))
+    a_q = jnp.where(rev, 0.0, jnp.sum(dv * n_hat, 1) / jnp.maximum(vn, 0.5))
     # the same onset flow at every panel's flow-tangency point: body motion,
     # rotation about the CG there, and the strip's prop wash
     vp = vel[None, :] + jnp.cross(omega[None, :], s["vlm_P"])
     vp = vp.at[:, 0].add(jnp.repeat(in_wash * w["slipstream_dev"] * 2.0 * wash, N_CHORD))
     return dict(c_hat=c_hat, s_hat=s_hat, n_hat=n_hat, un=un, wn=wn, vs=vs,
-                v2=v2, vn=vn, rev=rev, lam=lam, vp=vp, c_flat=c_flat, z_down=z_down)
+                v2=v2, vn=vn, rev=rev, lam=lam, vp=vp, c_flat=c_flat, z_down=z_down, a_q=a_q)
 
 
 def flow(w, s, vel, omega, elevons, thrust_rl):
@@ -578,7 +586,7 @@ def flow(w, s, vel, omega, elevons, thrust_rl):
         # zero-lift angle against the chord line the section is drawn on
         # (leading edge to trailing edge, airfoil_model.alpha_zero_lift)
         alpha_l0 = jnp.where(rev, 0.0, -0.5 * s["a1"] + s["a2"] / 3.0)
-        shift = fls * delta / (2.0 * jnp.pi) - alpha_l0
+        shift = fls * delta / (2.0 * jnp.pi) - alpha_l0 + q["a_q"]
         # the flap's share that shifts the lift curve (Cl_max) rather than
         # the incidence (airfoil_model.FLAP_CLMAX_KEEP)
         kf = jnp.where(rev, 0.0, w["flap_clmax_keep"] * fls * delta / (2.0 * jnp.pi))
@@ -635,6 +643,7 @@ def flow(w, s, vel, omega, elevons, thrust_rl):
                    alpha=alpha, clmax=clmax, a_stall=a_s)
     out.update(a_ind=alpha + e["shift"] - e["a_eff"], shift=e["shift"], kf=e["kf"],
                flap_m=e["flap_m"], flap_cd=e["flap_cd"], a_eff=e["a_eff"], gam=e["gam"])
+    out["a_q"] = jnp.broadcast_to(q["a_q"], out["alpha"].shape)
     out["vel"] = jnp.broadcast_to(vel, (elevons.shape[0], 3)) if elevons.ndim == 2 else vel
     out["vp"] = jnp.broadcast_to(q["vp"], (elevons.shape[0],) + q["vp"].shape) \
         if elevons.ndim == 2 else q["vp"]
@@ -684,7 +693,7 @@ def _forces(w, s, q, thrust_rl):
     cl = cl + 2.0 * jnp.pi * q["kf"] * flap_fade(w, a_c, q["a_stall"])
     cl = cl * s["lift"]                     # drag stays: see LIFT_FADE_DEG
     cd = cd + q["flap_cd"]
-    cm = jnp.where(q["rev"], 0.0, 0.25 * jnp.pi * (s["a2"] - s["a1"]) + q["flap_m"]) * s["lift"]
+    cm = jnp.where(q["rev"], 0.0, 0.25 * jnp.pi * (s["a2"] - s["a1"] - q["a_q"]) + q["flap_m"]) * s["lift"]
     qd = 0.5 * RHO * q["v2"]
     dA = chord * s["ds"]                          # along the panel
     sa, ca = jnp.sin(a_flow)[:, None], jnp.cos(a_flow)[:, None]

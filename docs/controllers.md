@@ -280,10 +280,12 @@ SITL, 13° steps (`python -m sim.flat_indi.sitl_angle`), angle error ° rms:
 
 | mode / axis | PID | INDI under level loop | INDI native |
 |---|---|---|---|
-| hover belly/back | 20.5 | 23.5 | **4.4** |
+| hover belly/back | 20.5 → 13.5 | 23.5 → 9.5 | **4.4 → 4.5** |
 | hover sideways | 4.1 | 4.4 | 4.4 |
-| forward pitch | 31.5 | 6.5 | **3.7** |
+| forward pitch | 31.5 → 8.1 | 6.5 → 5.2 | **3.7 → 3.8** |
 | forward bank | 5.9 | 4.9 | **3.9** |
+
+(before → after the pitch-damping fix of section 2e)
 
 **Full stick (45°):**
 - **Hover**, both axes: reaches 43–44° with less than 1° overshoot.
@@ -296,6 +298,46 @@ SITL, 13° steps (`python -m sim.flat_indi.sitl_angle`), angle error ° rms:
 
 Also found: the level-loop hover pitch oscillation (about 2.5 Hz, ±30°) is the same
 with PID and INDI as the inner loop. It belongs to the outer loop.
+
+### 2e. Sim fidelity: the strip model had no pitch damping
+
+`python -m sim.avl_check` now also compares the rate derivatives with AVL.
+`pod_abs_trim`, 12 m/s, α 4°, stability axes:
+
+| | CLα | margin | Cmq | Clp | Cnr |
+|---|---|---|---|---|---|
+| strip model, before | 1.52 | −4.5% | **+0.017** | −0.49 | −0.026 |
+| strip model, now | 1.52 | −4.5% | −0.55 | −0.49 | −0.025 |
+| AVL | 2.71 | −14.1% | −0.35 | −0.24 | −0.012 |
+
+**Cause.** For a tailless wing, pitch damping comes mostly from the chordwise
+curvature that a pitch rate gives the onset flow. Thin-airfoil theory turns that
+into lift at the 3/4-chord angle (a_q above the c/4 angle) and a moment
+Cm_c/4 = −π/4·a_q. The lattice saw this in its right-hand side. The stall clip
+then replaced each strip's 2D input with the section's c/4 angle and threw it
+away. The section now carries a_q (`sim/wing_jax._frame`, and the C++ twin in
+SimITL `tailsitter.cpp`; parity test passes). It only acts when the airframe
+is rotating, so trim and the static derivatives are unchanged.
+
+**Effect.** The sim airframe had near-zero (slightly destabilising) pitch
+damping. The PID angle modes paid for it most:
+- hover angle: 20.5 → 13.5° rms
+- forward angle: 31.5 → 8.1° rms
+- PID pitch-rate error at 10/15/18 m/s: 19.3/11.0/9.4 → 12.0/7.5/6.8 °/s
+
+The INDI model constants were refitted. Its pitch rate damping went from +0.055
+to −1.21 (`indi_model.h`). The sim build and both FC hexes were rebuilt.
+
+**Still off vs AVL** (not fixed; the design optimizer shares this model):
+- CLα and elevon power are about half of AVL's: simple sweep theory at a 75°
+  leading edge.
+- The neutral point is 10% MAC further aft.
+- Roll and yaw damping are about 2× AVL's.
+- Cmq overshoots AVL by about 1.6×.
+
+So the sim is still too sluggish in lift and elevon response and overdamped in
+roll. The full-stick forward-pitch departure above was found before this fix
+and has not been re-checked.
 
 ## 3. TinyMPC (linear MPC, ADMM) — hover attitude and position
 
