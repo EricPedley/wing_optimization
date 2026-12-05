@@ -695,10 +695,15 @@ position-only MPC was the reference, not the control law.
 ## 5c. A recurrent policy vs FlatINDI on the oblong lap (PufferLib 4.0)
 
 **Result: a 2-layer MinGRU trained with PPO in PufferLib beats FlatINDI on the
-planned oblong lap (§5b) on every benchmark condition.** Robustness was the
-target and tracking error the tiebreak. It crashes less under model error and
-disturbances, it is not affected by sensor noise (which crashes FlatINDI), and
-its nominal error is lower (0.20 vs 0.36 m rms, 0.63 vs 1.61 m max).
+planned oblong lap (§5b).** Robustness was the target and tracking error the
+tiebreak.
+- **Inside the training range:** fewer crashes at every randomization scale
+  (×1.0, true state: 1/48 against 9/48) and lower error (0.19 vs 0.36 m rms,
+  0.41 vs 1.61 m max nominal).
+- **Sensor noise:** the RNN is unaffected; FlatINDI crashes almost every
+  episode.
+- **Past the range** (×1.25–1.5): still fewer crashes than FlatINDI, though the
+  survivors' error grows faster.
 
 ![RNN vs FlatINDI](rnn_vs_indi_oblong.png)
 
