@@ -254,6 +254,7 @@ Switches (real FC and sim alike):
 |---|---|
 | AUX3 (ch7) | low: hover angle (TAILSITTER ANGLE) · mid: acro · high: forward angle (ANGLE) |
 | AUX4 (ch8) | low: PID · high: INDI |
+| AUX2 (ch6) | arm (AUX1 unused): the order the FC gets over ELRS. The USB remote in `wingsim` is mapped to it by `sim/frontend/calib.json` |
 
 Max tilt `angle_limit = 45`. The lines are in `sim/fc/indi_angle_switches.txt`.
 

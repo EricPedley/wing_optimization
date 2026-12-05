@@ -7,7 +7,7 @@ limit.
 
 The sim eeprom (sim/wings/pod_abs_trim_indi_model.bin) mirrors the real FC:
 its latest backup (sim/fc/backups/fc_diff_all_wing_gps_20261203.txt) with
-aux 1 / aux 2 reassigned, plus sim/fc/indi_model_lines.txt and
+aux 0-2 reassigned (arm on AUX2), plus sim/fc/indi_model_lines.txt and
 indi_angle_switches.txt, plus only restore_lines.SIM_ONLY -- not load_cli's
 sim switch layout, so the SITL flies the FC's own profile and switches.
 
@@ -45,7 +45,7 @@ def fc_lines():
     for f in EXTRA:
         extra += open(f).read().splitlines()
     # pid_process_denom: the SITL target keeps its own (it reads back 16); the real FC's 2 is its 4 kHz loop
-    return RL.lines(BACKUP, extra, drop=("aux 1 ", "aux 2 ", "set pid_process_denom")) + RL.SIM_ONLY
+    return RL.lines(BACKUP, extra, drop=("aux 0 ", "aux 1 ", "aux 2 ", "set pid_process_denom")) + RL.SIM_ONLY
 
 
 def build(dst=EEPROM):
@@ -68,6 +68,7 @@ def variant(dst, mode, indi, att=True, extra=()):
         lines.append("aux 2 1 2 900 2100 0 0")
     lines.append("aux 3 101 3 900 2100 0 0" if indi else "aux 3 101 3 1700 2100 0 0")
     lines.append("set indi_engage_stick = 0")
+    lines.append("aux 0 0 0 1700 2100 0 0")     # replay arms on ch5; the config arms on AUX2 (ch6)
     lines.append(f"set indi_att = {'ON' if att else 'OFF'}")
     lines += list(extra)
     _, _, errors, _ = load_cli.load(dst, lines)
@@ -146,7 +147,8 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         print("angle error vs Betaflight's target (deg rms; steps to 13 deg), median |angle| while commanded")
         for mode, vel in (("hover", None), ("forward", 15.0)):
-            thr = wt.hover_throttle(WING, EEPROM) if mode == "hover" else wt.cruise_throttle(WING, EEPROM, vel)
+            base = variant(os.path.join(tmp, f"{mode}_trim.bin"), mode, False)
+            thr = wt.hover_throttle(WING, base) if mode == "hover" else wt.cruise_throttle(WING, base, vel)
             for axis in ("pitch", "roll"):
                 row = f"{mode:7s} {axis:5s}:"
                 for name, indi, att in (("PID", False, True), ("INDI+level", True, False), ("INDI att", True, True)):

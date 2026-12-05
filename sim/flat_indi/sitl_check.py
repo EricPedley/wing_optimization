@@ -31,12 +31,25 @@ AMPS = {"roll": (0.25, 0.5), "pitch": (0.1, 0.2)}
 HOLD = 3.0
 
 
+ARM_CH5 = "aux 0 0 0 1700 2100 0 0"      # replay arms on ch5; the config arms on AUX2 (ch6)
+
+
+def pid_copy(src, dst):
+    """The eeprom as the pilot flies it with INDI off, arming on ch5 for replay."""
+    shutil.copy(src, dst)
+    _, _, errors, _ = load_cli.load(dst, [ARM_CH5])
+    problems, _ = load_cli.verify_file(dst, [ARM_CH5])
+    if errors or problems:
+        raise RuntimeError(f"could not make the PID eeprom: {errors} {problems}")
+    return dst
+
+
 def always_on(src, dst, extra=()):
     shutil.copy(src, dst)
     # INDI on whatever AUX3 reads, engaged at arming (the pitch doublets never reach
     # the 30% takeoff latch; with zero setpoint and gyro during the hold it has
     # nothing to wind up)
-    lines = ["aux 3 101 2 900 2100 0 0", "set indi_engage_stick = 0", *extra]
+    lines = ["aux 3 101 3 900 2100 0 0", "set indi_engage_stick = 0", ARM_CH5, *extra]
     _, _, errors, _ = load_cli.load(dst, lines)
     problems, _ = load_cli.verify_file(dst, lines)
     if errors or problems:
@@ -67,12 +80,13 @@ def main():
     a = ap.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         on = always_on(EEPROM, os.path.join(tmp, "indi_on.bin"))
+        pid = pid_copy(EEPROM, os.path.join(tmp, "pid.bin"))
         print("rms rate error vs stick (deg/s), peak |gyro|, peak |PID sum|; X = diverged")
         for V in a.speeds:
-            thr = wt.cruise_throttle(WING, EEPROM, V) if V > 0 else wt.hover_throttle(WING, EEPROM)
+            thr = wt.cruise_throttle(WING, pid, V) if V > 0 else wt.hover_throttle(WING, pid)
             for axis in ("roll", "pitch"):
                 row = f"{V:4.0f} m/s {axis:5s} (throttle {thr:+.2f}):"
-                for name, eep in (("PID (flown profile)", EEPROM), ("INDI_G_MODEL", on)):
+                for name, eep in (("PID (flown profile)", pid), ("INDI_G_MODEL", on)):
                     r = fly(eep, axis, V, thr)
                     row += f"   {name}: " + ("X" if not r["ok"] else
                                              f"{r['rms']:5.1f}  peak {r['peak']:4.0f}  sum {r['pid']:3.0f}")
