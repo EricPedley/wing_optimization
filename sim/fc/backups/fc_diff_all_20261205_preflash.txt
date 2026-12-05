@@ -1,0 +1,219 @@
+diff all
+
+# version
+# Betaflight / STM32G47X (SG47) 2025.12.0-beta Nov 28 2026 / 14:40:08 (norevision) MSP API: 1.47
+# config rev: 35b0638
+
+# start the command batch
+batch start
+
+# reset configuration to default settings
+defaults nosave
+
+board_name BETAFPVG473_WING
+manufacturer_id BEFH
+mcu_id 003300534c45501820373958
+signature 
+
+# resources
+resource MOTOR 3 NONE
+resource MOTOR 4 NONE
+resource SERVO 1 A03
+resource SERVO 2 A02
+
+# feature
+feature TELEMETRY
+feature OSD
+
+# serial
+serial UART4 131073 115200 57600 0 115200
+
+# mixer
+mixer CUSTOMAIRPLANE
+mmix 0  1.000  0.000  0.000  1.000
+mmix 1  1.000  0.000  0.000 -1.000
+
+# servo
+servo 2 1000 2000 1600 100 -1
+servo 3 1000 2000 1475 100 -1
+
+# servo mixer
+smix 0 2 0 -100 0 0 100 0
+smix 1 2 1 -100 0 0 100 0
+smix 2 3 0 -100 0 0 100 0
+smix 3 3 1 100 0 0 100 0
+
+# aux
+aux 0 0 0 1700 2100 0 0
+aux 1 100 1 1700 2100 0 0
+aux 2 101 1 900 1300 0 0
+
+# master
+set dyn_notch_count = 1
+set dyn_notch_q = 500
+set acc_calibration = -281,-70,-21,1
+set dshot_bidir = ON
+set motor_pwm_protocol = DSHOT300
+set motor_poles = 12
+set servo_pwm_rate = 333
+set small_angle = 180
+set debug_mode = INDI
+
+profile 0
+
+# profile 0
+set profile_name = P100I120
+set anti_gravity_gain = 0
+set iterm_relax = OFF
+set p_pitch = 100
+set i_pitch = 120
+set d_pitch = 60
+set p_roll = 65
+set d_roll = 65
+set p_yaw = 80
+set i_yaw = 0
+set d_yaw = 120
+set d_max_roll = 65
+set d_max_pitch = 60
+set simplified_pids_mode = OFF
+set simplified_i_gain = 0
+set simplified_d_max_gain = 0
+set tpa_rate = 0
+set tpa_low_rate = 0
+set tpa_speed_basic_delay = 630
+set tpa_speed_basic_gravity = 70
+set tpa_speed_max_voltage = 390
+set indi_enabled = 7
+set indi_g_hover_roll = 1000
+set indi_g_hover_pitch = 800
+set indi_g_hover_yaw = 1400
+set indi_g_fast_roll = 1000
+set indi_g_fast_pitch = 800
+set indi_g_fast_yaw = 1400
+set indi_tau_ms = 60
+set indi_k_yaw = 150
+
+profile 1
+
+# profile 1
+set profile_name = WC_TUNE
+set anti_gravity_gain = 0
+set iterm_relax = OFF
+set p_pitch = 60
+set i_pitch = 100
+set d_pitch = 50
+set p_roll = 65
+set d_roll = 65
+set p_yaw = 80
+set i_yaw = 0
+set d_yaw = 120
+set d_max_roll = 65
+set d_max_pitch = 50
+set simplified_pids_mode = OFF
+set simplified_i_gain = 0
+set simplified_d_max_gain = 0
+set tpa_rate = 0
+set tpa_low_rate = 0
+set tpa_speed_basic_delay = 630
+set tpa_speed_basic_gravity = 70
+set tpa_speed_max_voltage = 390
+set indi_enabled = 7
+set indi_g_hover_roll = 1000
+set indi_g_hover_pitch = 800
+set indi_g_hover_yaw = 1400
+set indi_g_fast_roll = 1000
+set indi_g_fast_pitch = 800
+set indi_g_fast_yaw = 1400
+set indi_tau_ms = 60
+set indi_k_yaw = 150
+
+profile 2
+
+# profile 2
+set profile_name = P80I100
+set anti_gravity_gain = 0
+set iterm_relax = OFF
+set p_pitch = 80
+set i_pitch = 100
+set d_pitch = 50
+set p_roll = 65
+set d_roll = 65
+set p_yaw = 80
+set i_yaw = 0
+set d_yaw = 120
+set d_max_roll = 65
+set d_max_pitch = 50
+set simplified_pids_mode = OFF
+set simplified_i_gain = 0
+set simplified_d_max_gain = 0
+set tpa_rate = 0
+set tpa_low_rate = 0
+set tpa_speed_basic_delay = 630
+set tpa_speed_basic_gravity = 70
+set tpa_speed_max_voltage = 390
+set indi_enabled = 7
+set indi_g_hover_roll = 1000
+set indi_g_hover_pitch = 800
+set indi_g_hover_yaw = 1400
+set indi_g_fast_roll = 1000
+set indi_g_fast_pitch = 800
+set indi_g_fast_yaw = 1400
+set indi_tau_ms = 60
+set indi_k_yaw = 150
+
+profile 3
+
+# profile 3
+set profile_name = P100I120
+set anti_gravity_gain = 0
+set iterm_relax = OFF
+set p_pitch = 100
+set i_pitch = 120
+set d_pitch = 60
+set p_roll = 65
+set d_roll = 65
+set p_yaw = 80
+set i_yaw = 0
+set d_yaw = 120
+set d_max_roll = 65
+set d_max_pitch = 60
+set simplified_pids_mode = OFF
+set simplified_i_gain = 0
+set simplified_d_max_gain = 0
+set tpa_rate = 0
+set tpa_low_rate = 0
+set tpa_speed_basic_delay = 630
+set tpa_speed_basic_gravity = 70
+set tpa_speed_max_voltage = 390
+set indi_enabled = 7
+set indi_g_hover_roll = 1000
+set indi_g_hover_pitch = 800
+set indi_g_hover_yaw = 1400
+set indi_g_fast_roll = 1000
+set indi_g_fast_pitch = 800
+set indi_g_fast_yaw = 1400
+set indi_tau_ms = 60
+set indi_k_yaw = 150
+
+# restore original profile selection
+profile 3
+
+rateprofile 0
+
+# rateprofile 0
+set roll_srate = 40
+set pitch_srate = 40
+set yaw_srate = 40
+
+rateprofile 1
+
+rateprofile 2
+
+rateprofile 3
+
+# restore original rateprofile selection
+rateprofile 0
+
+# save configuration
+save
+# 
