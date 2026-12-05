@@ -467,6 +467,10 @@ hover-linearized MPC means nothing.
 
 ## 5. Reinforcement learning — environment set up, no training yet
 
+*(The JAX environment below is not trained. A recurrent policy trained in a
+PufferLib C port of the same plant flies the oblong lap more robustly than
+FlatINDI: §5c.)*
+
 - **Where:** `sim/rl/env.py` (environment) and `sim/rl/check_mpc.py` (validation
   against the MPC).
 - **Environment:**
@@ -688,6 +692,143 @@ Result: same tracking as FlatINDI on the figure-eight, and the only controller s
 far with no crashes on the randomized episodes (§6). Most of the gap to the
 position-only MPC was the reference, not the control law.
 
+## 5c. A recurrent policy vs FlatINDI on the oblong lap (PufferLib 4.0)
+
+**Result: a 2-layer MinGRU trained with PPO in PufferLib beats FlatINDI on the
+planned oblong lap (§5b) on every benchmark condition.** Robustness was the
+target and tracking error the tiebreak. It crashes less under model error and
+disturbances, it is not affected by sensor noise (which crashes FlatINDI), and
+its nominal error is lower (0.20 vs 0.36 m rms, 0.63 vs 1.61 m max).
+
+![RNN vs FlatINDI](rnn_vs_indi_oblong.png)
+
+**Benchmark** (`python -m sim.rl.puffer.bench`):
+- **Plant:** the JAX plant at 8 kHz that FlatINDI was developed on, not the C
+  port the policy trained in. Policy inference is numpy; its observation and
+  action mapping come from the env's own C code (`bench_lib.c`).
+- **Lap:** plan.py's lap plus 1 s, from plan.py's start.
+- **Episodes:** each draws a randomized plant at a scale *f* of
+  `sim/rl/env.py`'s `Randomization`, the same ranges the C env trains on:
+  - mass ±10%, inertia ±25% per axis, thrust ±5%;
+  - servo τ ×/÷1.5, slew ×/÷1.3;
+  - kv ±5%, motor R ×/÷1.2, prop inertia ×/÷1.3;
+  - elevon effectiveness ×/÷1.3;
+  - pack resistance ×/÷1.5, cell 3.7–4.2 V;
+  - ESC delay 1–4 ms;
+  - mean wind ±1 m/s per axis, plus a 0.5 m/s OU gust;
+  - constant force ±0.03 N and torque ±0.8 mN·m;
+  - sensor noise: gyro 0.05 rad/s, attitude 0.01 rad, position 0.02 m,
+    velocity 0.05 m/s, rpm 200.
+- **Crash:** position error > 5 m (oblong.fly's limit).
+- **Two variants:**
+  - **true state:** everything but the sensor noise, which is FlatINDI's
+    development setting;
+  - **+ noise:** everything.
+- **Seeds:** 48 held-out episodes per cell (seeds 100–147; selection used
+  seeds 0–11).
+
+crashes / rms of the survivors (m):
+
+| condition | FlatINDI | RNN (sweep trial 5, 200 M steps) | RNN (final, 600 M steps, `final600`) |
+|---|---|---|---|
+| nominal, true state | 0/1, 0.355 (max 1.61) | 0/1, **0.197 (max 0.63)** | 0/1, **0.193 (max 0.41)** |
+| true state ×0.5 | 0/48, 0.40 | 0/48, **0.21** | 0/48, 0.21 |
+| true state ×0.75 | 3/48, 0.46 | **0/48, 0.25** | 0/48, 0.24 |
+| true state ×1.0 | 9/48, 0.45 | **2/48, 0.35** | **1/48**, 0.37 |
+| + noise ×0.5 | 45/48, 1.05 | **0/48, 0.21** | 0/48, 0.21 |
+| + noise ×0.75 | 48/48 | **0/48, 0.25** | 0/48, 0.25 |
+| + noise ×1.0 | 48/48 | **2/48, 0.32** | 3/48, **0.31** |
+| true state ×1.25 (24, beyond training) | 12/24, 0.57 | 7/24, 0.55 | **5/24, 0.44** |
+| true state ×1.5 (24, beyond training) | 16/24, 0.52 | **12/24**, 0.95 | 13/24, 0.75 |
+
+**Where the nominal rms comes from** (figure, left):
+- In the hover lobe and along the straight legs FlatINDI is the more precise of
+  the two (≈0.05 m against the RNN's 0.1–0.3 m).
+- The RNN's lower rms and max come from the far turn at 11 m/s, where
+  FlatINDI's error peaks at 1.6 m and the RNN's at 0.4 m.
+
+**What breaks FlatINDI** (one factor at a time at ×1.0, 8 episodes each):
+- Sensor noise crashes all 8. FlatINDI differentiates the gyro and rpm, and its
+  40 Hz filters don't cover noise at these levels.
+- Wind crashes 2. Model error, delay and the constant force/torque crash none.
+- So the like-for-like comparison is the true-state rows: FlatINDI is very
+  robust to model error, and the RNN is still ahead there.
+
+**What broke the first RNNs** (same per-factor test): steady disturbances (the
+constant torque and the mean wind) — a pure feedback law leaves an offset that
+INDI's incremental form removes. A leaky integral of the position error in the
+observation (τ = 2 s) took the C-env crash rate from 84% to 54% at the same
+hyperparameters; the sweep did the rest.
+
+**Environment** (`~/code/PufferLib-tailsitter`, branch `eric/tailsitter`,
+`ocean/tailsitter/`):
+- **Plant:** `plant.h` ports `sim/mpc/plant.py` and the strip + vortex-lattice
+  aero of `sim/wing_jax.py`.
+  - The per-wing constants come from `sim/rl/puffer/export.py`, evaluated
+    there with the JAX code.
+  - It matches the JAX plant to ~1e-7 in force and moment, and to ~1e-8 over
+    0.1 s of steps, nominal and perturbed (`sim/rl/puffer/check_c.py`).
+  - Physics runs at 1 kHz. FlatINDI flies the lap the same at 1, 2 and 8 kHz
+    (0.35 / 1.60 m), and the policies transfer to the 8 kHz JAX plant.
+  - About 150 k steps/s on 14 threads.
+- **Task:** the planned lap, looped with a 1.5 s hover between laps; 12 s
+  episodes.
+  - Episodes start at a random phase from FlatINDI's nominal flight of the lap,
+    with ±0.3 m, ±0.3 m/s, ±0.3 rad/s and ~6° of perturbation. 15% start where
+    the benchmark starts.
+  - The randomization above ramps from 0.2 to full scale over the first ~100 M
+    steps.
+- **Action:** elevons ±29° and PWM ±0.43 about the planner's **flatness
+  feedforward**. This is the same model inversion FlatINDI's planner makes
+  (`plan.flatness_profile`), turned into PWM through the prop and motor
+  equations.
+- **Observation (52):** what the FC has, with noise, in the measured body frame:
+  - position and velocity error;
+  - the reference velocity and acceleration, and the reference 0.2 / 0.5 / 1 s
+    ahead;
+  - gravity's direction and the rest of the attitude;
+  - the flatness nose and belly;
+  - the gyro and rpm;
+  - the previous action and the feedforward;
+  - the error integral.
+
+  World-frame errors trained ~5× slower: a tailsitter's response to a world
+  error flips between hover and wing-borne flight.
+- **Reward:** scaled so returns stay O(1) (PufferLib clamps rewards to ±1).
+  - Survival plus exp(−e/0.26 m) on position, plus velocity and attitude
+    terms, less rate and action-rate costs.
+  - A crash (> 3 m, > 30 rad/s, non-finite) is −1.
+
+**Training:** PufferLib 4.0's CUDA PPO with the Muon optimizer.
+- Muon needs a learning rate of ~0.005–0.02. At 5e-4 the policy didn't move.
+- A Protein sweep of 6 trials at 200 M steps each. Its score is the C env's
+  end-of-run eval at full randomization with noise: survived − 0.2·rms.
+- **Trial 5** (score 0.90: 2.7% crashes, 0.33 m) was the jump, from trial 2's
+  0.43. It used:
+  - lr 0.0043, γ 0.9983, λ 0.982, replay ratio 2.7, clip 0.13;
+  - horizon 128, minibatch 32768;
+  - 2 × 256 MinGRU;
+  - position scale 0.26 m, reward scale 0.045.
+
+  These are the defaults in `config/ocean/tailsitter.ini`.
+- The MinGRU state is zeroed at each episode end (a `RESET_STATE_ON_DONE`
+  patch), as a deployed controller boots.
+- Reproduce:
+  - `./ts_train.sh NAME` (build: see `CLAUDE.md` / the memory note);
+  - `ts_bench/bench_run.sh RUN_ID` for the benchmark.
+
+**Caveats:**
+- **Sim only:** sim-to-sim (C at 1 kHz to JAX at 8 kHz), on the plant both
+  controllers were developed on. Real model error is not in either.
+- **Feedforward:** the policy gets the flatness feedforward and a 1 s
+  reference preview. FlatINDI gets the reference's p/v/a and Ω from flatness.
+  Neither sees the randomized parameters.
+- **Sensor noise:** FlatINDI was tuned on true state. A real FC filters the
+  gyro, and an estimator smooths position and velocity, so its noise row is
+  pessimistic. The true-state rows are the fair ones.
+- **Not on the FC yet:** inference is a 52 → 256 matmul and two 768 × 256
+  layers per 4 ms tick.
+
 ## 6. Comparison (same plant, same figure-eight, true state)
 
 Run with `python -m sim.flat_indi.compare --random 12`. The figure-eight is 2 laps
@@ -700,7 +841,7 @@ under its full randomization, with the default mild starts.
 | TinyMPC + full reference (tuned, `RefTinyMPC`) | 0.29 / 0.53 m | 0.36 / 0.84 m (27%) | **0/12, 791 / 1500**, 0.34 m |
 | Flatness + INDI (tuned, p/v/a reference) | **0.20 / 0.51 m** | 0.45 / 1.14 m (37%) | 3/12, 704 / 1500, 0.23 m |
 | Cascaded PID | run `python -m sim.mpc.fig8` | | |
-| RL | not trained | | |
+| RL | not trained on this task (see §5c for the oblong lap) | | |
 
 On the planned hover ↔ forward-flight lap (§5b), flatness + INDI completes it at
 0.56 m rms; the full-reference TinyMPC crashes at 58%.
