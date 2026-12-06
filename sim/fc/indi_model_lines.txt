@@ -32,10 +32,11 @@ set indi_tau_ms = 60
 set pidsum_limit = 1000
 
 # global INDI settings (their parameter group resets on the first boot of this firmware: version 0 -> 2).
-# indi_g_scale: the SITL tune is 30 (noise-free sim; 20 still works, 15 does not).  Lower is MORE
-# aggressive (each increment overdrives the servo), so the first flights use 50 -- in the SITL still at or
-# better than the PID at 10-18 m/s -- and step to 30 once the blackbox (debug_mode INDI) looks clean.
-set indi_g_scale = 50
+# indi_g_scale 100 (the model's G as is): the model now carries the real airframe's roll / pitch
+# effectiveness (indi_model.h INDI_MODEL_CAL_*, fitted to the 2026-12-05 hover flights).  At 50 with
+# the uncalibrated model INDI used ~1/4 of the real roll G and ~0.6 of pitch and limit-cycled at
+# 6-7 / 4 Hz.  (The SITL keeps 50: sim/flat_indi/sitl_angle.SIM_EXTRA.)
+set indi_g_scale = 100
 set indi_lead = 0
 # watchdog off: a trip handed control to the PID until the switch was cycled, which in the sim
 # flew most "INDI" time on the PID

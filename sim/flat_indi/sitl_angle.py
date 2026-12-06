@@ -38,6 +38,8 @@ BACKUP = os.path.join(ROOT, "sim", "fc", "backups", "fc_diff_all_wing_gps_202612
 EXTRA = [os.path.join(ROOT, "sim", "fc", f) for f in ("indi_model_lines.txt", "indi_angle_switches.txt")]
 LIMIT, MAXR = 45.0, 400.0
 HOLD = 3.0
+# the sim tune (the FC runs 100 with the flight-calibrated model; the SITL flies the uncalibrated one)
+SIM_EXTRA = ["set indi_g_scale = 50"]
 
 
 def fc_lines():
@@ -45,7 +47,8 @@ def fc_lines():
     for f in EXTRA:
         extra += open(f).read().splitlines()
     # pid_process_denom: the SITL target keeps its own (it reads back 16); the real FC's 2 is its 4 kHz loop
-    return RL.lines(BACKUP, extra, drop=("aux 0 ", "aux 1 ", "aux 2 ", "set pid_process_denom")) + RL.SIM_ONLY
+    return (RL.lines(BACKUP, extra, drop=("aux 0 ", "aux 1 ", "aux 2 ", "set pid_process_denom"))
+            + RL.SIM_ONLY + SIM_EXTRA)
 
 
 def build(dst=EEPROM):

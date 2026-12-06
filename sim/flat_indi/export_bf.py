@@ -27,6 +27,13 @@ from sim.mpc import linearize as L
 from sim.mpc.plant import IF, IR, Plant
 
 C_ELEV, C_YAW = 0.0697, 0.00094
+# The real airframe's roll / pitch effectiveness over the model's, from the 2026-12-05 hover
+# flights (sim/fc README: G fitted to the gyro derivative against the servo outputs, both PID and
+# INDI stretches, tau 40-60 ms): roll 1.85-2.3 (median 1.87), pitch 0.71-1.11 (0.83).  Pitch is
+# about right, so it is not the servo throw or the elevon's lift; roll -- the spin about the nose in
+# hover -- is the inertia or the spanwise arm, which one hover flight cannot tell apart.  Applied
+# in the FC build only: the SITL flies the model's airframe.
+CAL_ROLL, CAL_PITCH = 1.9, 0.85
 S = np.diag([1.0, -1.0, -1.0])            # body <-> Betaflight axes
 
 
@@ -78,6 +85,10 @@ def header(k, wing):
 #define INDI_MODEL_PROP_D   {f(k['PROP_D'])}   // m
 #define INDI_MODEL_T_HOVER  {f(k['T_HOVER'])}   // N per motor, without rpm telemetry
 #define INDI_MODEL_G_YAW    {f(k['G_YAW'])}   // deg/s^2 per PID-sum at hover
+
+// the real airframe over the model (flight fit, export_bf.CAL_*); not applied in the SITL
+#define INDI_MODEL_CAL_ROLL   {f(CAL_ROLL)}
+#define INDI_MODEL_CAL_PITCH  {f(CAL_PITCH)}
 
 // rate damping, Betaflight axes: aero (deg/s^2) = U * D_BF @ (gyro - gyro_filtered)
 static const float indiModelDamping[3][3] = {{

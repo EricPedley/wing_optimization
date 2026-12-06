@@ -67,6 +67,13 @@ First flights: `indi_g_scale = 50` (the SITL tune is 30; lower is more aggressiv
 latch off for now (`indi_engage_stick = 0`, temporary: INDI flies from arming; 30 restores it), `debug_mode = INDI` to check G and the output in the blackbox
 (`sim/bbl_analysis.py`).
 
+Accelerometer: Betaflight's IMU ignores the accelerometer outside 0.9-1.1 g (imu.c), then
+integrates the gyro alone and drifts -- angle modes level to the wrong attitude and the TPA speed
+estimate (which uses that pitch) climbs.  Its calibration is offsets only, taken level; on
+2026-12-05 the X offset was taken with the airframe resting ~17 deg nose-down, so X read 0.30 g high
+(nose up 1.28, nose down -0.67 g).  Check X nose up and nose down: the two should be +-1 g; the X
+offset is fixed by adding (up + down) / 2 * 2048 to acc_calibration's first value.
+
 ## Change or restore config
 
 ```
