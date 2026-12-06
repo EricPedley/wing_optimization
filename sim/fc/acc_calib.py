@@ -23,9 +23,11 @@ import serial
 from sim.fc.fc_cli import CLI
 
 ACC_1G = 2048
-POSES = [("nose (+X) up", 0, +1), ("nose (+X) down", 0, -1),
-         ("left wing (+Y) up", 1, +1), ("right wing (-Y) up", 1, -1),
-         ("top (+Z) up, belly down", 2, +1), ("belly (-Z) up, upside down", 2, -1)]
+# two opposite poses per axis; which one reads +1 g does not matter (Betaflight's +Y is the right
+# wing on this board, for one): the offset is the mean of the pair, the scale half its spread
+POSES = [("nose up", 0, 0), ("nose down", 0, 1),
+         ("left wing up", 1, 0), ("right wing up", 1, 1),
+         ("belly down (top up)", 2, 0), ("upside down (belly up)", 2, 1)]
 
 
 def msp_raw_imu(s):
@@ -70,7 +72,7 @@ def main():
     s.reset_input_buffer()
     read = {}
     for name, axis, sign in POSES:
-        input(f"\nHold it still with the {name} (as close to vertical as you can), then press Enter ")
+        input(f"\nHold it still with {name} (that axis as close to vertical as you can), then press Enter ")
         m, sd = average(s)
         if sd.max() > 40:
             print(f"  moving (std {sd.round(0)} counts) -- hold still; repeating")
@@ -81,9 +83,9 @@ def main():
 
     off, scale = np.zeros(3), np.zeros(3)
     for ax in range(3):
-        up, down = read[(ax, +1)][ax], read[(ax, -1)][ax]
-        off[ax] = 0.5 * (up + down)
-        scale[ax] = 0.5 * (up - down) / ACC_1G
+        a0, a1 = read[(ax, 0)][ax], read[(ax, 1)][ax]
+        off[ax] = 0.5 * (a0 + a1)
+        scale[ax] = 0.5 * abs(a0 - a1) / ACC_1G
     new = [int(round(t + o)) for t, o in zip(trims, off)]
     print("\naxis  offset (g)  scale")
     for ax, n in enumerate("XYZ"):
