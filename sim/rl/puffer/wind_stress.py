@@ -51,6 +51,7 @@ GRIDS = {
 }
 GRIDS["all"] = GRIDS["gust"] + GRIDS["steady"] + GRIDS["sharp"]
 # past the limit: is it drift or loss of control?
+GRIDS["wall"] = [(0.0, 2.0, 0.5), (0.0, 3.0, 0.5), (0.0, 2.0, 0.1)]
 GRIDS["hard"] = [(0.0, s, 0.5) for s in (1.5, 2.0, 3.0, 4.0)] + [(0.0, s, 0.1) for s in (2.0, 3.0)] + \
     [(w, 0.0, 0.5) for w in (6.0, 8.0)] + [(4.0, 1.5, 0.3)]
 # steady + gust together (the wide training model draws both)
@@ -97,7 +98,7 @@ def run(kind, ep, model, physical=False):
     gust = ep["gust_std"] * rng.normal(size=3)
     ag = np.exp(-B.CTRL_DT / ep["gust_tau"])
     finish = lib.n_wp - 1
-    dev, failed, lap, cause, spin = [], False, None, None, 0.0
+    dev, failed, lap, cause, spin, where = [], False, None, None, 0.0, None
     xj = jnp.asarray(x)
     xn = np.asarray(xj)
     for k in range(int(BW.T_MAX / B.CTRL_DT)):
@@ -114,7 +115,7 @@ def run(kind, ep, model, physical=False):
         if not np.all(np.isfinite(x1)):
             failed, cause = True, "nan"
             break
-        d = tree.query(x1[0:3])[0]
+        d, i_near = tree.query(x1[0:3])
         dev.append(d)
         st, _, g, _ = lib.gate(xn[0:3], x1[0:3])
         xn = x1
@@ -125,6 +126,10 @@ def run(kind, ep, model, physical=False):
             elif spin >= SPIN_TIME:
                 failed, cause = True, "spin"
             if failed:
+                # where on the lap (planned time of the nearest path point) and how
+                # fast through the air, at the crash
+                where = dict(t_plan=float(i_near * 0.002), t=float(t), airspeed=float(np.linalg.norm(
+                    x1[3:6] - ep["wind_mean"] - gust)), ground_speed=float(np.linalg.norm(x1[3:6])))
                 break
         elif d > FAIL_DIST:
             failed, cause = True, "drift"
@@ -136,12 +141,14 @@ def run(kind, ep, model, physical=False):
     if lap is None and not failed and not physical:
         failed, cause = True, "timeout"     # never finished in 40 s
     return dict(kind=kind, seed=ep["seed"], wind=ep["wind_speed"], gust=ep["gust_std"], tau=ep["gust_tau"],
-                model=model, failed=bool(failed), cause=cause, lap=lap, dev_mean=float(np.nanmean(dv)),
+                model=model, failed=bool(failed), cause=cause, where=where, lap=lap, dev_mean=float(np.nanmean(dv)),
                 dev_max=float(np.nanmax(dv)), within=float(np.mean(dv <= 0.5)))
 
 
 def _job(args):
     POL.update(args[3])                     # extra policies, in the worker process
+    global GROUND
+    GROUND = args[5]
     return run(*args[:3], physical=args[4])
 
 
@@ -167,6 +174,7 @@ def main():
     ap.add_argument("--out", default=None)
     ap.add_argument("--pol", action="append", default=[], help="NAME=PATH (NAME track* or student*)")
     ap.add_argument("--physical", action="store_true", help="crash = ground / spin / non-finite; drift allowed")
+    ap.add_argument("--ground", type=float, default=GROUND, help="m below the lap (--physical)")
     a = ap.parse_args()
     kinds = a.kinds.split(",")
     extra = {}
@@ -177,12 +185,13 @@ def main():
     POL.update(extra)
     for k in kinds:
         assert k == "indi" or k in POL, f"unknown controller {k} (add it with --pol {k}=PATH)"
-    jobs = [(k, episode(a.seed0 + i, w, s, tau, a.model), a.model, extra, a.physical)
+    jobs = [(k, episode(a.seed0 + i, w, s, tau, a.model), a.model, extra, a.physical, a.ground)
             for (w, s, tau) in GRIDS[a.grid] for i in range(a.episodes) for k in kinds]
     t0 = time.time()
     with ProcessPoolExecutor(a.workers) as ex:
         rows = list(ex.map(_job, jobs))
-    print(f"{len(rows)} episodes in {time.time() - t0:.0f} s, model {'randomized' if a.model else 'nominal'}")
+    print(f"{len(rows)} episodes in {time.time() - t0:.0f} s, model {'randomized' if a.model else 'nominal'}"
+          + (f", ground {a.ground:g} m below" if a.physical else ""))
     print("| steady wind | gust std (tau) | " + " | ".join(kinds) + " |")
     print("|---|---|" + "---|" * len(kinds))
     for (w, s, tau) in GRIDS[a.grid]:

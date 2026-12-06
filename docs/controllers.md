@@ -1074,6 +1074,47 @@ within 0.5 m):
   wind, perhaps because it flies the path by position rather than chasing a
   time reference that a strong headwind puts out of reach.
 
+### 5e-3. Drift or crash? (`wind_stress --physical`)
+
+Here drift is allowed. A crash is a ground strike (the lap flown at a given
+height), a sustained spin (> 25 rad/s for 0.25 s), or a non-finite state.
+Controllers:
+- INDI;
+- `student_wind`;
+- `track_surv`: `track_wind` fine-tuned with a survival objective. Episodes
+  end only on a ground strike, a spin or > 30 m off; the reward is mostly for
+  staying up; the wind goes to 8 m/s steady and 3.5 m/s gusts.
+
+**Results:**
+- **At 10 m every failure is a ground strike, not a spin.** The controllers
+  fall rather than drift.
+- **The falls are in wing-borne flight,** at 5–10 m/s airspeed, not in the
+  hover lobe. A 2–3 m/s vertical gust at that speed is 15–20° of angle of
+  attack, beyond the stall margin.
+- **The survival objective did not move the 10 m limit.** At 3 m/s it crashed
+  8/8, like everything else.
+- **With altitude to fall through, the falls are recoverable:**
+
+crashed / 8 (gust std, τ):
+
+| ground below the lap | INDI 2 (0.5 s) | INDI 3 (0.5 s) | INDI 2 (0.1 s) | student_wind 2 / 3 / 2 sharp | track_surv 2 / 3 / 2 sharp |
+|---|---|---|---|---|---|
+| 10 m | 5 | 8 | 7 | 3 / 8 / 8 | 4 / 8 / 8 |
+| 30 m | 2 | 6 | 4 | 3 / 7 / 7 | 2 / 8 / 6 |
+| 100 m | **1** | **1** | **1** | 1 / 6 / 3 | 1 / 4 / 2 |
+
+- **INDI recovers best.** It loses 25–55 m and flies on.
+- **The RNNs never trained a recovery.** Every training episode ended a few
+  metres off or 10 m down, so they fall 80–100 m.
+- **"Never crash" is a matter of altitude:** the airframe gets knocked down,
+  not out.
+
+Next levers, both untried:
+- Train the survival policy with a deep ground (100 m) so it learns stall
+  recovery.
+- Plan the wing-borne legs faster in gusty conditions: the same gust is less
+  angle of attack at higher speed.
+
 ## 6. Comparison (same plant, same figure-eight, true state)
 
 Run with `python -m sim.flat_indi.compare --random 12`. The figure-eight is 2 laps
