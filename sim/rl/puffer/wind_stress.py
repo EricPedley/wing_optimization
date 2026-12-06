@@ -15,6 +15,10 @@ x-z; y is up) plus a 3-axis OU gust of the given std and time constant.
 Per episode: one lap from the podium to the finish gate (or 40 s).  Failure
 = non-finite, or > 5 m from the planned *path* (the nearest point of it, so
 the time-free student and the time-indexed controllers are scored alike).
+With --physical, drift is not a failure: a crash is hitting the ground (the
+lap flown GROUND m up), a sustained spin (|body rate| > 25 rad/s for 0.25 s)
+or a non-finite state; the episode runs the full 40 s (or to the finish) and
+the drift is reported (max distance to the path, laps finished).
 Tracking = distance to the planned path: mean, max, time within 0.5 m.
 
     PYTHONPATH=. JAX_PLATFORMS=cpu uv run python -m sim.rl.puffer.wind_stress [--episodes 16] [--grid gust|steady|sharp|all]
@@ -46,6 +50,9 @@ GRIDS = {
     "sharp": [(0.0, s, 0.1) for s in (1.0, 2.0, 3.0)],
 }
 GRIDS["all"] = GRIDS["gust"] + GRIDS["steady"] + GRIDS["sharp"]
+# past the limit: is it drift or loss of control?
+GRIDS["hard"] = [(0.0, s, 0.5) for s in (1.5, 2.0, 3.0, 4.0)] + [(0.0, s, 0.1) for s in (2.0, 3.0)] + \
+    [(w, 0.0, 0.5) for w in (6.0, 8.0)] + [(4.0, 1.5, 0.3)]
 # steady + gust together (the wide training model draws both)
 GRIDS["mixed"] = [(w, s, 0.3) for w, s in ((2.0, 1.0), (4.0, 1.0), (4.0, 1.5), (5.0, 1.5))]
 
@@ -62,7 +69,11 @@ def _setup():
     return W
 
 
-def run(kind, ep, model):
+GROUND = 10.0
+SPIN_RATE, SPIN_TIME = 25.0, 0.25
+
+
+def run(kind, ep, model, physical=False):
     W = _setup()
     import jax.numpy as jnp
     lib, tree = _W["wp"], _W["tree"]
@@ -86,7 +97,7 @@ def run(kind, ep, model):
     gust = ep["gust_std"] * rng.normal(size=3)
     ag = np.exp(-B.CTRL_DT / ep["gust_tau"])
     finish = lib.n_wp - 1
-    dev, failed, lap = [], False, None
+    dev, failed, lap, cause, spin = [], False, None, None, 0.0
     xj = jnp.asarray(x)
     xn = np.asarray(xj)
     for k in range(int(BW.T_MAX / B.CTRL_DT)):
@@ -101,29 +112,37 @@ def run(kind, ep, model):
         xj, buf = W["hold"](xj, buf, jnp.asarray(u), prm, jnp.asarray(ep["wind_mean"] + gust), f_ext, m_ext, ep["nd"])
         x1 = np.asarray(xj)
         if not np.all(np.isfinite(x1)):
-            failed = True
+            failed, cause = True, "nan"
             break
         d = tree.query(x1[0:3])[0]
         dev.append(d)
         st, _, g, _ = lib.gate(xn[0:3], x1[0:3])
         xn = x1
-        if d > FAIL_DIST:
-            failed = True
+        if physical:
+            spin = spin + B.CTRL_DT if np.linalg.norm(x1[10:13]) > SPIN_RATE else 0.0
+            if x1[1] < -GROUND:
+                failed, cause = True, "ground"
+            elif spin >= SPIN_TIME:
+                failed, cause = True, "spin"
+            if failed:
+                break
+        elif d > FAIL_DIST:
+            failed, cause = True, "drift"
             break
         if st != 0 and g == finish:
             lap = t + B.CTRL_DT
             break
     dv = np.array(dev) if dev else np.array([np.nan])
-    if lap is None and not failed:
-        failed = True                       # never finished in 40 s
+    if lap is None and not failed and not physical:
+        failed, cause = True, "timeout"     # never finished in 40 s
     return dict(kind=kind, seed=ep["seed"], wind=ep["wind_speed"], gust=ep["gust_std"], tau=ep["gust_tau"],
-                model=model, failed=bool(failed), lap=lap, dev_mean=float(np.nanmean(dv)),
+                model=model, failed=bool(failed), cause=cause, lap=lap, dev_mean=float(np.nanmean(dv)),
                 dev_max=float(np.nanmax(dv)), within=float(np.mean(dv <= 0.5)))
 
 
 def _job(args):
     POL.update(args[3])                     # extra policies, in the worker process
-    return run(*args[:3])
+    return run(*args[:3], physical=args[4])
 
 
 def episode(seed, wind, gust, tau, model):
@@ -147,6 +166,7 @@ def main():
     ap.add_argument("--seed0", type=int, default=200)
     ap.add_argument("--out", default=None)
     ap.add_argument("--pol", action="append", default=[], help="NAME=PATH (NAME track* or student*)")
+    ap.add_argument("--physical", action="store_true", help="crash = ground / spin / non-finite; drift allowed")
     a = ap.parse_args()
     kinds = a.kinds.split(",")
     extra = {}
@@ -157,7 +177,7 @@ def main():
     POL.update(extra)
     for k in kinds:
         assert k == "indi" or k in POL, f"unknown controller {k} (add it with --pol {k}=PATH)"
-    jobs = [(k, episode(a.seed0 + i, w, s, tau, a.model), a.model, extra)
+    jobs = [(k, episode(a.seed0 + i, w, s, tau, a.model), a.model, extra, a.physical)
             for (w, s, tau) in GRIDS[a.grid] for i in range(a.episodes) for k in kinds]
     t0 = time.time()
     with ProcessPoolExecutor(a.workers) as ex:
@@ -171,7 +191,14 @@ def main():
             r = [x for x in rows if x["kind"] == k and x["wind"] == w and x["gust"] == s and x["tau"] == tau]
             ok = [x for x in r if not x["failed"]]
             f = sum(x["failed"] for x in r)
-            if ok:
+            if a.physical:
+                causes = {c: sum(x["cause"] == c for x in r) for c in ("ground", "spin", "nan")}
+                cs = ", ".join(f"{v} {c}" for c, v in causes.items() if v)
+                fin = sum(x["lap"] is not None for x in r)
+                drift = np.median([x["dev_max"] for x in r])
+                cells.append(f"{f}/{len(r)} crashed{' (' + cs + ')' if cs else ''}; {fin} finished; "
+                             f"max drift median {drift:.1f} m")
+            elif ok:
                 cells.append(f"{f}/{len(r)} failed; {np.mean([x['dev_mean'] for x in ok]):.2f} mean, "
                              f"{np.mean([x['dev_max'] for x in ok]):.2f} max, {100 * np.mean([x['within'] for x in ok]):.0f}% <0.5 m")
             else:
