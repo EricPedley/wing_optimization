@@ -1021,6 +1021,59 @@ failed / 12 (mean, max distance to the path; time within 0.5 m):
   on. Their margin over INDI under model error and sensor noise (§5c) does not
   carry over to wind they never saw.
 
+### 5e-2. Training in wind (`~/code/PufferLib-tailsitter/ts_wind.sh`)
+
+**Result: training in wide wind moves the RNNs' limit past FlatINDI's, at a
+cost in calm-air precision.**
+
+**Recipe:**
+- **Wind model** (`ocean/tailsitter/wind.h`): per episode, a steady
+  horizontal wind U(0, 5) m/s from a random direction, ±0.5 m/s vertical, and
+  an OU gust of std U(0, 1.5) m/s with τ U(0.1, 0.6) s. It ramps in with the
+  randomization.
+- **`track_wind`:** `final600` fine-tuned in that wind, 400 M steps.
+- **`student_wind`:** the waypoint student re-distilled from `track_wind` by
+  DAgger in the same wind, starting from `student3`, 120 iterations.
+
+Same benchmark as §5e, failed / 12 (mean, max distance to the path; time
+within 0.5 m):
+
+| steady | gust (τ) | INDI | track_wind | student (§5d-2) | student_wind |
+|---|---|---|---|---|---|
+| 0 | 0.5 (0.5 s) | 0 (0.12, 1.15; 94%) | 0 (0.33, 1.44; 82%) | 0 (0.25, 0.71; 94%) | 0 (0.34, 1.27; 82%) |
+| 0 | 1.0 (0.5 s) | 2 (0.24, 1.68; 89%) | 0 (0.38, 1.43; 78%) | 0 (0.27, 0.74; 92%) | 0 (0.35, 1.27; 80%) |
+| 0 | 1.5 (0.5 s) | 6 | 2 | 5 | **1** (0.42, 1.69; 73%) |
+| 0 | 2.0 (0.5 s) | 10 | 10 | 10 | **7** |
+| 0 | ≥ 3.0 | 12 | 12 | 12 | 12 |
+| 4 | 0 | 2 | **0** | 4 | **0** (0.38, 1.72; 74%) |
+| 6 | 0 | 12 | 10 | 9 | **2** (0.65, 2.66; 54%) |
+| 8 | 0 | 12 | 12 | 12 | **8** |
+| 0 | 1.0 (0.1 s) | **1** | **1** | 4 | 2 |
+| 0 | ≥ 2.0 (0.1 s) | 12 | 12 | 12 | 12 |
+| 2 | 1.0 (0.3 s) | 5 | **0** | – | **0** (0.35, 1.26; 79%) |
+| 4 | 1.0 (0.3 s) | 11 | 3 | – | **0** (0.46, 1.72; 68%) |
+| 4 | 1.5 (0.3 s) | 11 | 11 | – | **8** |
+| 5 | 1.5 (0.3 s) | 12 | 12 | – | **10** |
+
+**Reading:**
+- **Steady wind:** `student_wind` survives far more. It loses 2/12 at 6 m/s,
+  where everything else loses 9–12, and it still finishes 4/12 laps at 8 m/s.
+- **Gusts:** its limit moves only a little (2 m/s: 7/12 against 10/12).
+  - The gust wall is near the airframe's authority: peaks of 4–6 m/s on the
+    belly.
+  - Sharp gusts (τ 0.1 s) are no better than INDI's. The 60 ms servos can't
+    answer them.
+- **Combined steady + gust,** where INDI fails almost everything from 4 m/s:
+  the wind policies hold at 4 m/s + 1 m/s gusts (0/12 and 3/12 against 11/12).
+- **The price:** tracking in light wind.
+  - Mean distance to the path rises from 0.25 to ~0.35 m, and the max from
+    0.7 to ~1.3 m. It is within 0.5 m ~80% of the time instead of 92–94%.
+  - The same trade as the ×1.5 fine-tunes (§5c): a policy trained on a wider
+    world flies more conservatively and less precisely.
+- **The student beats its teacher.** It is better than `track_wind` in steady
+  wind, perhaps because it flies the path by position rather than chasing a
+  time reference that a strong headwind puts out of reach.
+
 ## 6. Comparison (same plant, same figure-eight, true state)
 
 Run with `python -m sim.flat_indi.compare --random 12`. The figure-eight is 2 laps
