@@ -149,6 +149,13 @@ class FlatINDI:
         self.v_prev, self.om_lpf_prev, self.i_rpm = None, np.zeros(3), np.zeros(2)
         self.u_prev = self.us.copy()
         self.log = None                                   # a list to record each step into
+        # wind (our world frame, m/s): None is still air.  wind_now: the wind
+        # acting now (set by the caller each step; an airspeed sensor / wind
+        # estimate); the aero model then sees the air velocity v - w, the
+        # tracking stays on the ground.  wind_at(t): a forecast (smooth), for
+        # the reference attitude and its rates, and with wind_lead > 0 the
+        # attitude command is solved for the wind that far ahead (the servo lag)
+        self.wind_now, self.wind_at, self.wind_lead = None, None, 0.0
 
     # --- powertrain maps ----------------------------------------------------------------
     # The paper uses T = cT w^2.  Our props lose most of their thrust at cruise
@@ -239,7 +246,8 @@ class FlatINDI:
 
     def attitude_thrust(self, f, v, dsum, by_hint, psi=None, nose_hint=None):
         """Attitude (body -> our world) and total thrust making the model force
-        f (our world) at ground velocity v, with the elevon sum dsum (deg)."""
+        f (our world) at air velocity v (the ground velocity in still air),
+        with the elevon sum dsum (deg)."""
         m = self.m
         fN, vN = MW @ f, MW @ v
         Rpsi = Rz(self.psi if psi is None else psi)
@@ -280,8 +288,9 @@ class FlatINDI:
     def ref_attitude(self, t):
         p, v, a = self.ref(t)
         f = self.mass * (np.asarray(a) - GVEC)
+        v = np.asarray(v) - (self.wind_at(t) if self.wind_at is not None else 0.0)    # the air velocity
         # the branch nearest the airframe's current span, as the feedback's
-        return self.attitude_thrust(f, np.asarray(v), self.xs[IS].sum(), self.by_now, self.psi_at(t),
+        return self.attitude_thrust(f, v, self.xs[IS].sum(), self.by_now, self.psi_at(t),
                                     nose_hint=self.nose_now)[0]
 
     # --- the loop ---------------------------------------------------------------------------
@@ -292,7 +301,8 @@ class FlatINDI:
         p_ref, v_ref, a_ref = (np.asarray(z) for z in self.ref(tr))
         R = qrot_np(x[IQ])
         v, om, rpm = x[IV], x[IW], x[IR]
-        vb = R.T @ v
+        w = np.zeros(3) if self.wind_now is None else np.asarray(self.wind_now, float)
+        vb = R.T @ (v - w)                                # the airflow, body
         self.by_now, self.nose_now = R[:, 1], R[:, 0]
         # sensors: the accelerometer as the velocity's difference (world), the
         # gyro, rpm -> thrust; the elevons from the servo model
@@ -311,7 +321,9 @@ class FlatINDI:
             a_c *= self.a_max / n
         f_lpf = R @ m.force(T_lpf, d_lpf, vb)
         f_c = self.mass * (a_c - a_lpf) + f_lpf
-        R_c, T_c = self.attitude_thrust(f_c, v, d_lpf.sum(), R[:, 1], self.psi_at(tr), nose_hint=R[:, 0])
+        # solved for the air velocity (with a forecast, the wind a servo lag ahead)
+        w_c = self.wind_at(tr + self.wind_lead) if (self.wind_at is not None and self.wind_lead > 0) else w
+        R_c, T_c = self.attitude_thrust(f_c, v - w_c, d_lpf.sum(), R[:, 1], self.psi_at(tr), nose_hint=R[:, 0])
         # attitude PD with the reference's angular velocity (body)
         h = 0.01
         Rr0, Rr1 = self.ref_attitude(tr), self.ref_attitude(tr + h)

@@ -1115,6 +1115,56 @@ Next levers, both untried:
 - Plan the wing-borne legs faster in gusty conditions: the same gust is less
   angle of attack at higher speed.
 
+### 5e-4. A wind-aware flatness planner + INDI
+
+The phi model is written in air velocity. Planner and controller used to pass
+the ground velocity, which assumes still air; now they can take the wind
+(`FlatINDI.wind_now / wind_at / wind_lead`, `plan.flatness_profile(...,
+wind=)`). Three rungs (`wind_stress --kinds indi_wa,indi_wf,indi_wft`):
+- **indi_wa:** the current wind is known. Each step the aero model (force,
+  moments, elevon gains, thrust at inflow, the online flatness solve) sees
+  measured velocity − wind. Tracking stays on the ground.
+- **indi_wf:** also the forecast (the episode's whole wind, smoothed
+  zero-phase at 3 Hz because the flatness map differentiates it).
+  - The reference attitude and its body-rate feedforward come from planned
+    velocity − forecast.
+  - The attitude command is solved for the wind 60 ms (a servo lag) ahead.
+- **indi_wft:** also plan.py's time-scaling refit with the forecast airspeeds.
+
+Same episodes as §5e-3, ground 10 m down. Crashed / 8 (mean / max distance to
+the path of the survivors, m):
+
+| steady | gust (τ) | INDI | indi_wa | indi_wf | indi_wft | student_wind |
+|---|---|---|---|---|---|---|
+| 0 | 1.5 (0.5 s) | 5 (0.45 / 2.5) | 1 (0.28 / 2.3) | 1 (0.20 / 1.4) | 1 | 0 (0.42 / 1.8) |
+| 0 | 2 (0.5 s) | 5 | 3 | 4 | 4 | 3 |
+| 0 | 3 (0.5 s) | 8 | 6 | 7 | 7 | 8 |
+| 0 | 4 (0.5 s) | 8 | 8 | 8 | 8 | 8 |
+| 0 | 2 (0.1 s) | 7 | 7 | 4 | 4 | 8 |
+| 0 | 3 (0.1 s) | 8 | 8 | 8 | 8 | 8 |
+| 2 | 1 (0.3 s) | 2 | 0 | 0 | 0 | 0 |
+| 4 | 1 (0.3 s) | 4 | 2 | 0 (0.55 / 4.1) | 0 | 0 (0.41 / 1.7) |
+| 4 | 1.5 (0.3 s) | 7 | 1 | 0 (0.73 / 4.6) | 0 | 5 |
+| 5 | 1.5 (0.3 s) | 8 | 1 | 0 (0.91 / 5.7) | 0 | 6 |
+| 6 | 0 | 8 | 5 | 0 (1.42 / 7.7) | 1 (0.69 / 4.1) | 0 (0.89 / 3.2) |
+| 8 | 0 | 8 | 6 | 1 (1.09 / 8.0) | 1 | 2 (0.86 / 3.9) |
+
+**Reading:**
+- **Current wind:** knowing it does most of the work. Running the aero on
+  air velocity takes steady + gust from 7–8/8 to ~1/8.
+- **Forecast:** adds the steady-wind cases (6–8 m/s) and is the only thing so
+  far that helps sharp gusts (7 → 4).
+- **Wind-aware INDI vs the student:** it now matches or beats the
+  wind-trained student almost everywhere, by far with steady + gust. The
+  student still keeps the worst-case deviation lower in strong steady wind
+  (2–4 m against 4–8 m).
+- **The gust wall** (3–4 m/s at τ 0.5 s, 3 m/s sharp) stays even with the
+  future known. The 3 Hz forecast smoothing removes part of a sharp gust; a
+  sharper forecast is untried.
+- **The time-scaling refit (`wft`)** only binds in strong steady wind. There it
+  slows the lap 2–2.8× and halves the drift, without changing the crashes.
+- **Noise:** 8 episodes a cell; differences of one or two are noise.
+
 ## 6. Comparison (same plant, same figure-eight, true state)
 
 Run with `python -m sim.flat_indi.compare --random 12`. The figure-eight is 2 laps

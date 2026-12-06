@@ -53,21 +53,23 @@ def thrust_max_table(P, vax=np.linspace(0.0, 16.0, 33)):
     return vax, np.array(out)
 
 
-def flatness_profile(ctrl, traj, dt=0.02):
-    """Attitude, thrust and the actuators the trajectory asks for, sample by sample."""
+def flatness_profile(ctrl, traj, dt=0.02, wind=None):
+    """Attitude, thrust and the actuators the trajectory asks for, sample by sample.
+    wind(t) -> world wind (m/s): the aero sees the air velocity v - wind(t)."""
+    air = (lambda t, v: v) if wind is None else (lambda t, v: v - wind(t))
     m = ctrl.m
     ts = np.arange(0.0, traj.period, dt)
     Rs, Ts, by, nose = [], [], ctrl.by_hint, ctrl.nose_now
     for t in ts:
         p, v, a = traj(t)
-        R, T = ctrl.attitude_thrust(ctrl.mass * (a - GVEC), v, ctrl.xs[IS].sum(), by, traj.psi(t), nose_hint=nose)
+        R, T = ctrl.attitude_thrust(ctrl.mass * (a - GVEC), air(t, v), ctrl.xs[IS].sum(), by, traj.psi(t), nose_hint=nose)
         Rs.append(R); Ts.append(T); by, nose = R[:, 1], R[:, 0]
     Om = np.array([logm_so3(Rs[k].T @ Rs[k + 1]) / dt for k in range(len(ts) - 1)] + [np.zeros(3)])
     Omd = np.gradient(Om, dt, axis=0)
     J = ctrl.J
     rows = []
     for k, t in enumerate(ts):
-        v = traj(t)[1]
+        v = air(t, traj(t)[1])
         vb = Rs[k].T @ v
         mom = J @ Omd[k] + np.cross(Om[k], J @ Om[k])
         W = m.W
@@ -80,11 +82,11 @@ def flatness_profile(ctrl, traj, dt=0.02):
     return np.array(rows)
 
 
-def make_feasible(ctrl, tmax, elevon_frac=0.8, thrust_frac=0.9, om_max=10.0):
+def make_feasible(ctrl, tmax, elevon_frac=0.8, thrust_frac=0.9, om_max=10.0, wind=None):
     vax_t, T_t = tmax
 
     def feasible(traj):
-        r = flatness_profile(ctrl, traj)
+        r = flatness_profile(ctrl, traj, wind=wind)
         Tm = thrust_frac * np.interp(np.maximum(r[:, 6], 0.0), vax_t, T_t)
         ok_T = np.all((r[:, 2] >= 0) & (r[:, 3] >= 0) & (r[:, 2] <= Tm) & (r[:, 3] <= Tm))
         ok_d = np.all(np.abs(r[:, 4:6]) <= elevon_frac * ctrl.emax)

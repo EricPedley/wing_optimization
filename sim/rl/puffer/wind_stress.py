@@ -4,6 +4,11 @@ nominal (or with --model, the plant parameters randomized as bench.py x1).
 
 Controllers:
   indi     plan.py's min-snap lap flown by FlatINDI
+  indi_wa  ... with the current wind known: its aero model on the air velocity
+  indi_wf  ... and the wind forecast (the episode's whole wind series, smoothed
+           zero-phase): the reference attitude / rates from the air velocity,
+           the attitude command solved for the wind a servo lag (60 ms) ahead
+  indi_wft ... and the lap's time-scaling refit with the forecast airspeeds
   track    the same lap flown by the tracking RNN (§5c `final600`: reference + feedforward)
   student  the DAgger-distilled waypoint RNN (§5d-2: the next 3 gates only, no planner)
 More policies by --pol NAME=PATH: a NAME starting "track" flies the planned lap
@@ -74,43 +79,91 @@ GROUND = 10.0
 SPIN_RATE, SPIN_TIME = 25.0, 0.25
 
 
+FORECAST_HZ = 3.0          # the forecast's zero-phase low-pass (the flatness map differentiates it)
+FORECAST_LEAD = 0.06       # s: the attitude command's wind, a servo lag ahead
+
+
+def indi_controller(W, traj):
+    """bench.py's FlatINDI (the settings that fly the lap) on a given lap."""
+    return W["FlatINDI"](W["P"], W["xs"], W["us"], traj, model=W["model"], heading="ref", f_lpf=40.0,
+                         servo_lead=0.5, k_att_fast=(150.0,) * 3, k_rate_fast=(25.0,) * 3)
+
+
+def replan(W, forecast):
+    """plan.py's lap, its time scale refit with the forecast airspeeds (the same
+    path: a uniform time scale keeps a min-snap path's shape).  If no scale in
+    plan.py's range is feasible in this wind, the still-air lap."""
+    from sim.flat_indi.plan import make_feasible, make_traj, thrust_max_table
+    if "tmax" not in _W:
+        _W["tmax"] = thrust_max_table(W["P"])
+    traj = make_traj()
+    planner = W["FlatINDI"](W["P"], W["xs"], W["us"], traj, model=W["model"], heading="ref")
+    planner.wind_at = forecast
+    try:
+        traj.fit_time(make_feasible(planner, _W["tmax"], wind=forecast))
+    except ValueError:
+        return W["traj"]
+    return traj
+
+
 def run(kind, ep, model, physical=False):
     W = _setup()
     import jax.numpy as jnp
     lib, tree = _W["wp"], _W["tree"]
     lib.reset()
     traj = W["traj"]
-    if kind == "indi":
-        ctrl = B.make_controller("indi", W, None)
+    rng = np.random.default_rng(20_000 + ep["seed"])
+    nK = int(BW.T_MAX / B.CTRL_DT)
+    # the whole wind series up front (the same draws as stepping it): gust gs[k]
+    # is the one acting up to t_k, gs[k + 1] through the step from t_k
+    ag = np.exp(-B.CTRL_DT / ep["gust_tau"])
+    gs = np.zeros((nK + 1, 3))
+    gs[0] = ep["gust_std"] * rng.normal(size=3)
+    for k in range(nK):
+        gs[k + 1] = ag * gs[k] + ep["gust_std"] * np.sqrt(1 - ag * ag) * rng.normal(size=3)
+    wind = ep["wind_mean"] + gs
+    c_fit = None
+    if kind == "indi" or kind.startswith("indi_"):
+        if kind.startswith("indi_wf"):
+            from scipy.signal import butter, filtfilt
+            b, a_ = butter(2, FORECAST_HZ, fs=1.0 / B.CTRL_DT)
+            ws = filtfilt(b, a_, wind, axis=0)
+            tk = np.arange(nK + 1) * B.CTRL_DT
+            forecast = lambda t: np.array([np.interp(t, tk, ws[:, i]) for i in range(3)])
+        if kind == "indi_wft":
+            traj = replan(W, forecast)
+            c_fit = getattr(traj, "c", None)
+        ctrl = indi_controller(W, traj)
+        if kind.startswith("indi_wf"):
+            ctrl.wind_at, ctrl.wind_lead = forecast, FORECAST_LEAD
     elif kind.startswith("track"):
         ctrl = B.make_controller("rnn", W, POL[kind])
     else:
         pol = POL[kind]
         pi = B.MinGRUPolicy(pol["path"], lib.n_obs, 4, pol["hidden"], pol["layers"])
         a_prev = np.zeros(4)
-    rng = np.random.default_rng(20_000 + ep["seed"])
     x = W["xs"].copy()
     p0, v0, _ = traj(0.0)
     x[0:3], x[3:6] = p0, v0
     buf = jnp.tile(jnp.asarray(x[17:19])[None, :], (B.ND_MAX, 1))
     prm = {k: jnp.asarray(v) for k, v in ep["prm"].items()}
     f_ext, m_ext = jnp.asarray(ep["f_ext"]), jnp.asarray(ep["m_ext"])
-    gust = ep["gust_std"] * rng.normal(size=3)
-    ag = np.exp(-B.CTRL_DT / ep["gust_tau"])
     finish = lib.n_wp - 1
     dev, failed, lap, cause, spin, where = [], False, None, None, 0.0, None
     xj = jnp.asarray(x)
     xn = np.asarray(xj)
-    for k in range(int(BW.T_MAX / B.CTRL_DT)):
+    for k in range(nK):
         t = k * B.CTRL_DT
+        gust = gs[k + 1]
+        if kind.startswith("indi_w"):
+            ctrl.wind_now = wind[k]                # what an airspeed sensor / estimator sees now
         if kind.startswith("student"):
             a, _ = pi(lib.obs(xn, a_prev))
             a_prev = a
             u = lib.command(a)
         else:
             u = np.asarray(ctrl(t, xn), float)
-        gust = ag * gust + ep["gust_std"] * np.sqrt(1 - ag * ag) * rng.normal(size=3)
-        xj, buf = W["hold"](xj, buf, jnp.asarray(u), prm, jnp.asarray(ep["wind_mean"] + gust), f_ext, m_ext, ep["nd"])
+        xj, buf = W["hold"](xj, buf, jnp.asarray(u), prm, jnp.asarray(wind[k + 1]), f_ext, m_ext, ep["nd"])
         x1 = np.asarray(xj)
         if not np.all(np.isfinite(x1)):
             failed, cause = True, "nan"
@@ -141,7 +194,7 @@ def run(kind, ep, model, physical=False):
     if lap is None and not failed and not physical:
         failed, cause = True, "timeout"     # never finished in 40 s
     return dict(kind=kind, seed=ep["seed"], wind=ep["wind_speed"], gust=ep["gust_std"], tau=ep["gust_tau"],
-                model=model, failed=bool(failed), cause=cause, where=where, lap=lap, dev_mean=float(np.nanmean(dv)),
+                model=model, failed=bool(failed), cause=cause, where=where, c_fit=c_fit, lap=lap, dev_mean=float(np.nanmean(dv)),
                 dev_max=float(np.nanmax(dv)), within=float(np.mean(dv <= 0.5)))
 
 
@@ -184,7 +237,8 @@ def main():
         extra[name] = dict(POL[base], path=os.path.abspath(os.path.expanduser(path)))
     POL.update(extra)
     for k in kinds:
-        assert k == "indi" or k in POL, f"unknown controller {k} (add it with --pol {k}=PATH)"
+        assert k in ("indi", "indi_wa", "indi_wf", "indi_wft") or k in POL, \
+            f"unknown controller {k} (add it with --pol {k}=PATH)"
     jobs = [(k, episode(a.seed0 + i, w, s, tau, a.model), a.model, extra, a.physical, a.ground)
             for (w, s, tau) in GRIDS[a.grid] for i in range(a.episodes) for k in kinds]
     t0 = time.time()
