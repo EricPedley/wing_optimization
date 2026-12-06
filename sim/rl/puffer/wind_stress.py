@@ -1,0 +1,172 @@
+"""Wind stress test on the oblong lap: how much gust and steady wind each
+controller survives, on the JAX plant at 8 kHz, true state, everything else
+nominal (or with --model, the plant parameters randomized as bench.py x1).
+
+Controllers:
+  indi     plan.py's min-snap lap flown by FlatINDI
+  track    the same lap flown by the tracking RNN (§5c `final600`: reference + feedforward)
+  student  the DAgger-distilled waypoint RNN (§5d-2: the next 3 gates only, no planner)
+
+Wind: a steady wind of fixed speed from a random horizontal direction (world
+x-z; y is up) plus a 3-axis OU gust of the given std and time constant.
+
+Per episode: one lap from the podium to the finish gate (or 40 s).  Failure
+= non-finite, or > 5 m from the planned *path* (the nearest point of it, so
+the time-free student and the time-indexed controllers are scored alike).
+Tracking = distance to the planned path: mean, max, time within 0.5 m.
+
+    PYTHONPATH=. JAX_PLATFORMS=cpu uv run python -m sim.rl.puffer.wind_stress [--episodes 16] [--grid gust|steady|sharp|all]
+"""
+
+import argparse
+import json
+import os
+import time
+from concurrent.futures import ProcessPoolExecutor
+
+import numpy as np
+from scipy.spatial import cKDTree
+
+from sim.rl.puffer import bench as B
+from sim.rl.puffer import bench_wp as BW
+
+P = B.PUFFER
+POL = {
+    "student": dict(path=f"{P}/ts_distill/student3.bin", hidden=256, layers=2, act_el=45.0, act_pwm=0.64),
+    "track": dict(path=f"{P}/ts_bench/final600.bin", hidden=256, layers=2, act_el=29.334247056394815,
+                  act_pwm=0.4286837081424892),
+}
+FAIL_DIST = 5.0
+GRIDS = {
+    # (steady wind m/s, gust std m/s, gust tau s)
+    "gust": [(0.0, s, 0.5) for s in (0.5, 1.0, 1.5, 2.0, 3.0, 4.0)],
+    "steady": [(w, 0.0, 0.5) for w in (2.0, 4.0, 6.0, 8.0)],
+    "sharp": [(0.0, s, 0.1) for s in (1.0, 2.0, 3.0)],
+}
+GRIDS["all"] = GRIDS["gust"] + GRIDS["steady"] + GRIDS["sharp"]
+
+_W = {}
+
+
+def _setup():
+    W = B._setup()
+    if "tree" not in _W:
+        tr = W["traj"]
+        pts = np.array([tr(t)[0] for t in np.arange(0.0, tr.period, 0.002)])
+        _W["tree"] = cKDTree(pts)
+        _W["wp"] = BW.WPLib(45.0, 0.64, 1.0)        # gates for the finish (and the student's obs)
+    return W
+
+
+def run(kind, ep, model):
+    W = _setup()
+    import jax.numpy as jnp
+    lib, tree = _W["wp"], _W["tree"]
+    lib.reset()
+    traj = W["traj"]
+    if kind == "indi":
+        ctrl = B.make_controller("indi", W, None)
+    elif kind == "track":
+        ctrl = B.make_controller("rnn", W, POL["track"])
+    else:
+        pol = POL["student"]
+        pi = B.MinGRUPolicy(pol["path"], lib.n_obs, 4, pol["hidden"], pol["layers"])
+        a_prev = np.zeros(4)
+    rng = np.random.default_rng(20_000 + ep["seed"])
+    x = W["xs"].copy()
+    p0, v0, _ = traj(0.0)
+    x[0:3], x[3:6] = p0, v0
+    buf = jnp.tile(jnp.asarray(x[17:19])[None, :], (B.ND_MAX, 1))
+    prm = {k: jnp.asarray(v) for k, v in ep["prm"].items()}
+    f_ext, m_ext = jnp.asarray(ep["f_ext"]), jnp.asarray(ep["m_ext"])
+    gust = ep["gust_std"] * rng.normal(size=3)
+    ag = np.exp(-B.CTRL_DT / ep["gust_tau"])
+    finish = lib.n_wp - 1
+    dev, failed, lap = [], False, None
+    xj = jnp.asarray(x)
+    xn = np.asarray(xj)
+    for k in range(int(BW.T_MAX / B.CTRL_DT)):
+        t = k * B.CTRL_DT
+        if kind == "student":
+            a, _ = pi(lib.obs(xn, a_prev))
+            a_prev = a
+            u = lib.command(a)
+        else:
+            u = np.asarray(ctrl(t, xn), float)
+        gust = ag * gust + ep["gust_std"] * np.sqrt(1 - ag * ag) * rng.normal(size=3)
+        xj, buf = W["hold"](xj, buf, jnp.asarray(u), prm, jnp.asarray(ep["wind_mean"] + gust), f_ext, m_ext, ep["nd"])
+        x1 = np.asarray(xj)
+        if not np.all(np.isfinite(x1)):
+            failed = True
+            break
+        d = tree.query(x1[0:3])[0]
+        dev.append(d)
+        st, _, g, _ = lib.gate(xn[0:3], x1[0:3])
+        xn = x1
+        if d > FAIL_DIST:
+            failed = True
+            break
+        if st != 0 and g == finish:
+            lap = t + B.CTRL_DT
+            break
+    dv = np.array(dev) if dev else np.array([np.nan])
+    if lap is None and not failed:
+        failed = True                       # never finished in 40 s
+    return dict(kind=kind, seed=ep["seed"], wind=ep["wind_speed"], gust=ep["gust_std"], tau=ep["gust_tau"],
+                model=model, failed=bool(failed), lap=lap, dev_mean=float(np.nanmean(dv)),
+                dev_max=float(np.nanmax(dv)), within=float(np.mean(dv <= 0.5)))
+
+
+def _job(args):
+    return run(*args)
+
+
+def episode(seed, wind, gust, tau, model):
+    from sim.mpc.plant import ESC_DELAY
+    nominal = dict(vfull=4.251, esc_delay=ESC_DELAY)
+    ep = B.sample_episode(seed, 1.0 if model else 0.0, nominal, ("model",) if model else ())
+    r = np.random.default_rng(30_000 + seed)
+    th = r.uniform(0, 2 * np.pi)
+    ep.update(wind_mean=wind * np.array([np.cos(th), 0.0, np.sin(th)]), wind_speed=wind, gust_std=gust,
+              gust_tau=tau)
+    return ep
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--episodes", type=int, default=16)
+    ap.add_argument("--grid", default="all", choices=list(GRIDS))
+    ap.add_argument("--kinds", default="indi,track,student")
+    ap.add_argument("--model", action="store_true", help="plant parameters randomized (bench.py x1) too")
+    ap.add_argument("--workers", type=int, default=15)
+    ap.add_argument("--seed0", type=int, default=200)
+    ap.add_argument("--out", default=None)
+    a = ap.parse_args()
+    kinds = a.kinds.split(",")
+    jobs = [(k, episode(a.seed0 + i, w, s, tau, a.model), a.model)
+            for (w, s, tau) in GRIDS[a.grid] for i in range(a.episodes) for k in kinds]
+    t0 = time.time()
+    with ProcessPoolExecutor(a.workers) as ex:
+        rows = list(ex.map(_job, jobs))
+    print(f"{len(rows)} episodes in {time.time() - t0:.0f} s, model {'randomized' if a.model else 'nominal'}")
+    print("| steady wind | gust std (tau) | " + " | ".join(kinds) + " |")
+    print("|---|---|" + "---|" * len(kinds))
+    for (w, s, tau) in GRIDS[a.grid]:
+        cells = []
+        for k in kinds:
+            r = [x for x in rows if x["kind"] == k and x["wind"] == w and x["gust"] == s and x["tau"] == tau]
+            ok = [x for x in r if not x["failed"]]
+            f = sum(x["failed"] for x in r)
+            if ok:
+                cells.append(f"{f}/{len(r)} failed; {np.mean([x['dev_mean'] for x in ok]):.2f} mean, "
+                             f"{np.mean([x['dev_max'] for x in ok]):.2f} max, {100 * np.mean([x['within'] for x in ok]):.0f}% <0.5 m")
+            else:
+                cells.append(f"{f}/{len(r)} failed")
+        print(f"| {w:g} m/s | {s:g} m/s ({tau:g} s) | " + " | ".join(cells) + " |", flush=True)
+    if a.out:
+        with open(a.out, "w") as fh:
+            json.dump(dict(rows=rows, args=vars(a)), fh, indent=1)
+
+
+if __name__ == "__main__":
+    main()

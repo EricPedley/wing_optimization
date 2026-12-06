@@ -976,6 +976,51 @@ compiled into a policy for *this* course. It has never seen another waypoint
 set, and generalization to new courses is untested. That would need teachers
 on many planned courses (the RAPTOR-style direction of §5).
 
+## 5e. Wind limits (`python -m sim.rl.puffer.wind_stress`)
+
+How much wind each controller survives on the oblong lap: the 8 kHz JAX plant,
+true state, nominal parameters, 12 episodes per row.
+- **Controllers:**
+  - **INDI:** planner + FlatINDI;
+  - **track:** planner + the §5c tracking RNN;
+  - **student:** the §5d-2 waypoint student, no planner.
+- **Wind:** a steady wind from a random horizontal direction, plus a 3-axis OU
+  gust (std per axis, time constant τ).
+- **Failure:** > 5 m from the planned *path*. The tracking figures are distance
+  to the path, for the survivors.
+- **Training range** of both RNNs: mean wind ±1 m/s per axis, gust std
+  0.5 m/s (τ 0.5 s). Every row past that is out of distribution.
+
+failed / 12 (mean, max distance to the path; time within 0.5 m):
+
+| steady | gust std (τ) | INDI | track | student |
+|---|---|---|---|---|
+| 0 | 0.5 (0.5 s) | 0 (0.12, 1.15; 94%) | 0 (0.14, 0.45; 100%) | 0 (0.25, 0.71; 94%) |
+| 0 | 1.0 (0.5 s) | 2 (0.24, 1.68; 89%) | 0 (0.20, 0.69; 95%) | 0 (0.27, 0.74; 92%) |
+| 0 | 1.5 (0.5 s) | 6 (0.35, 1.94; 80%) | 9 (0.31, 1.29; 82%) | 5 (0.35, 1.24; 80%) |
+| 0 | 2.0 (0.5 s) | 10 | 12 | 10 |
+| 0 | ≥ 3.0 (0.5 s) | 12 | 12 | 12 |
+| 2 | 0 | 1 (0.26, 2.19; 88%) | 0 (0.19, 0.70; 96%) | 0 (0.29, 0.73; 89%) |
+| 4 | 0 | 2 (0.32, 2.26; 82%) | 7 (0.61, 2.53; 54%) | 4 (0.40, 1.58; 69%) |
+| 6 | 0 | 12 | 12 | 9 (0.66, 3.04; 46%) |
+| 8 | 0 | 12 | 12 | 12 |
+| 0 | 1.0 (0.1 s) | 1 (0.26, 1.82; 87%) | 3 (0.21, 1.01; 95%) | 4 (0.32, 1.26; 86%) |
+| 0 | ≥ 2.0 (0.1 s) | 12 | 12 | 12 |
+
+**Reading:**
+- **All three hit the same wall.** Survival collapses past ~1–1.5 m/s of gust
+  per axis (peaks of 3–4.5 m/s) and ~4–6 m/s of steady wind. That is about
+  where the airframe's authority runs out: a ~3.5 m/s belly wind already
+  saturates hover pitch at full elevon (§5).
+- **Inside the limit,** the RNNs keep the path tighter. Their maximum
+  deviation is 0.5–0.7 m, against INDI's 1.2–2.2 m.
+- **Near the limit there is no clear winner.** INDI survives steady 4 m/s a
+  little better, the student survives 6 m/s steady and 1.5 m/s gusts a little
+  better, and the tracking RNN degrades first.
+- **Out of distribution:** these winds are outside what the RNNs were trained
+  on. Their margin over INDI under model error and sensor noise (§5c) does not
+  carry over to wind they never saw.
+
 ## 6. Comparison (same plant, same figure-eight, true state)
 
 Run with `python -m sim.flat_indi.compare --random 12`. The figure-eight is 2 laps
