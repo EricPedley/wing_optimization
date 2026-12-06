@@ -6,6 +6,8 @@ Controllers:
   indi     plan.py's min-snap lap flown by FlatINDI
   track    the same lap flown by the tracking RNN (§5c `final600`: reference + feedforward)
   student  the DAgger-distilled waypoint RNN (§5d-2: the next 3 gates only, no planner)
+More policies by --pol NAME=PATH: a NAME starting "track" flies the planned lap
+through the tracking env's interface, "student" the waypoint one (2 x 256 MinGRU).
 
 Wind: a steady wind of fixed speed from a random horizontal direction (world
 x-z; y is up) plus a 3-axis OU gust of the given std and time constant.
@@ -44,6 +46,8 @@ GRIDS = {
     "sharp": [(0.0, s, 0.1) for s in (1.0, 2.0, 3.0)],
 }
 GRIDS["all"] = GRIDS["gust"] + GRIDS["steady"] + GRIDS["sharp"]
+# steady + gust together (the wide training model draws both)
+GRIDS["mixed"] = [(w, s, 0.3) for w, s in ((2.0, 1.0), (4.0, 1.0), (4.0, 1.5), (5.0, 1.5))]
 
 _W = {}
 
@@ -66,10 +70,10 @@ def run(kind, ep, model):
     traj = W["traj"]
     if kind == "indi":
         ctrl = B.make_controller("indi", W, None)
-    elif kind == "track":
-        ctrl = B.make_controller("rnn", W, POL["track"])
+    elif kind.startswith("track"):
+        ctrl = B.make_controller("rnn", W, POL[kind])
     else:
-        pol = POL["student"]
+        pol = POL[kind]
         pi = B.MinGRUPolicy(pol["path"], lib.n_obs, 4, pol["hidden"], pol["layers"])
         a_prev = np.zeros(4)
     rng = np.random.default_rng(20_000 + ep["seed"])
@@ -87,7 +91,7 @@ def run(kind, ep, model):
     xn = np.asarray(xj)
     for k in range(int(BW.T_MAX / B.CTRL_DT)):
         t = k * B.CTRL_DT
-        if kind == "student":
+        if kind.startswith("student"):
             a, _ = pi(lib.obs(xn, a_prev))
             a_prev = a
             u = lib.command(a)
@@ -118,7 +122,8 @@ def run(kind, ep, model):
 
 
 def _job(args):
-    return run(*args)
+    POL.update(args[3])                     # extra policies, in the worker process
+    return run(*args[:3])
 
 
 def episode(seed, wind, gust, tau, model):
@@ -141,9 +146,18 @@ def main():
     ap.add_argument("--workers", type=int, default=15)
     ap.add_argument("--seed0", type=int, default=200)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--pol", action="append", default=[], help="NAME=PATH (NAME track* or student*)")
     a = ap.parse_args()
     kinds = a.kinds.split(",")
-    jobs = [(k, episode(a.seed0 + i, w, s, tau, a.model), a.model)
+    extra = {}
+    for spec in a.pol:
+        name, path = spec.split("=", 1)
+        base = "track" if name.startswith("track") else "student"
+        extra[name] = dict(POL[base], path=os.path.abspath(os.path.expanduser(path)))
+    POL.update(extra)
+    for k in kinds:
+        assert k == "indi" or k in POL, f"unknown controller {k} (add it with --pol {k}=PATH)"
+    jobs = [(k, episode(a.seed0 + i, w, s, tau, a.model), a.model, extra)
             for (w, s, tau) in GRIDS[a.grid] for i in range(a.episodes) for k in kinds]
     t0 = time.time()
     with ProcessPoolExecutor(a.workers) as ex:
