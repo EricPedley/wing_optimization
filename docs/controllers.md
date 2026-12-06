@@ -917,13 +917,64 @@ sensor noise as §5c.
 **Open:**
 - A Protein sweep (the tracking env's jump came from one).
 - More gates of lookahead.
-- A privileged teacher (the planned lap) distilled into the waypoint student.
+- A privileged teacher (the planned lap) distilled into the waypoint student: done, §5d-2.
 - Or keep the planner and use RL only for tracking (§5c), which is the robust
   combination so far.
 
 The build holds one env at a time. To retrain the tracking policy, rebuild with
 `./local/build.sh tailsitter --float` (plus the flags in `CLAUDE.md` / the
 memory note).
+
+### 5d-2. Distilling the planner into the waypoint policy (DAgger)
+
+**Result: distillation works.** A student that sees only the next three gates
+and their nominal speeds, trained by DAgger from the §5c tracking policy
+(`final600`: planned reference + feedforward), flies the lap in the planner's
+time.
+- **Accuracy:** about half the RL racer's gate error.
+- **Robustness:** more robust than planner + FlatINDI at every scale. No
+  planner runs at inference.
+
+Same gate benchmark as above (`bench_wp`, 24 held-out episodes, failures =
+crash or a missed gate):
+
+| | planner + FlatINDI | RL from scratch (`wp5`) | **distilled student** |
+|---|---|---|---|
+| nominal: lap, gate error mean / max | 22.56 s, 0.09 / 0.55 m | 19.96 s, 0.44 / 0.79 m | 22.61 s, 0.23 / 0.43 m |
+| true state ×0.5: failed | 3 | 16 | **0** |
+| true state ×1.0: failed | 12 | 20 | **5** |
+| + noise ×0.5: failed | 24 | | **0** |
+| + noise ×1.0: failed | 24 | | **4** |
+
+**How** (`~/code/PufferLib-tailsitter/ts_distill/distill.py`,
+`ocean/tailsitter_wp/distill_lib.c`):
+- **Two views of one state:** 2048 C envs (OpenMP) give both the student's
+  waypoint observation and the teacher's tracking observation.
+- **Each iteration:** a 2 s rollout.
+  - A fraction β of the envs is flown by the teacher (β 1 → 0 over 40
+    iterations); the student flies the rest.
+  - The teacher labels every state with its action, mapped into the student's
+    action space (elevons ±45° and PWM ±0.64 about the hover trim, to cover
+    the feedforward's range).
+  - The student is trained by BPTT (MSE on the actions) on the last 6
+    iterations.
+- **Scale:** 150 + 100 iterations, ~40 min on one GPU. The student is saved in
+  PufferLib's weight format.
+- **The one non-obvious step: re-phasing the teacher.** The teacher's
+  reference is time-indexed.
+  - A student running late leaves the teacher chasing a reference that is
+    metres ahead. Those labels can't be inferred from gates, so the loss
+    climbed and the teacher crashed.
+  - Re-phasing the teacher's reference each step to the nearest point of the
+    planned lap (−0.5 … +1 s) fixes that.
+  - It is done only where the lap is flown at > 2 m/s. At a rest point the
+    nearest point is "stay here", and the first student learned to wait on
+    the podium (27–30 s laps).
+
+**Caveat:** the student was distilled from one planned lap. It is the planner
+compiled into a policy for *this* course. It has never seen another waypoint
+set, and generalization to new courses is untested. That would need teachers
+on many planned courses (the RAPTOR-style direction of §5).
 
 ## 6. Comparison (same plant, same figure-eight, true state)
 
