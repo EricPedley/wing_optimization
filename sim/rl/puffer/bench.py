@@ -36,8 +36,11 @@ SIM_DT = 1.0 / 8000
 NSUB = int(round(CTRL_DT / SIM_DT))
 ND_MAX = 48                     # ESC delay line (substeps): up to 6 ms
 MAX_ERR = 5.0
-PUFFER = os.path.expanduser("~/code/PufferLib-tailsitter")
+PUFFER = os.path.expanduser("~/code/PufferLib-tailsitter")       # 4.0 port (tailsitter_wp lives here)
 DATA = os.path.join(PUFFER, "ocean/tailsitter/tailsitter.dat")
+# the tracking env's observation / action code: the PufferLib 5.0 sources (the
+# same as the 4.0 port's, plus path following)
+PUFFER5 = os.path.expanduser(os.environ.get("TS_PUFFER5", "~/code/PufferLib5"))
 
 
 # --- episodes ---------------------------------------------------------------------------
@@ -133,7 +136,7 @@ class EnvLib:
     """The C env's observation and action mapping (bench_lib.c)."""
 
     def __init__(self, act_el, act_pwm, cflags=()):
-        src = os.path.join(PUFFER, "ocean/tailsitter/bench_lib.c")
+        src = os.path.join(PUFFER5, "ocean/tailsitter/bench_lib.c")
         tag = "_".join(f.strip("-") for f in cflags)
         so = os.path.join(tempfile.gettempdir(), f"libtsbench_{os.getpid()}{tag}.so")
         subprocess.check_call(["gcc", "-O2", "-shared", "-fPIC", *cflags, "-o", so, src, "-lm"])
@@ -143,9 +146,30 @@ class EnvLib:
         dp, fp = ctypes.POINTER(ctypes.c_double), ctypes.POINTER(ctypes.c_float)
         self.lib.tsb_obs.argtypes = [dp, ctypes.c_int, fp, fp]
         self.lib.tsb_command.argtypes = [fp, ctypes.c_int, dp]
+        self.lib.tsb_obs_follow.argtypes = [dp, fp, ctypes.c_int, fp]
+        self.lib.tsb_command_follow.argtypes = [fp, dp]
 
     def reset(self):
         self.lib.tsb_reset()
+        self.lib.tsb_follow_reset()
+
+    def obs_follow(self, x, a_prev, sync):
+        """The obs at the episode's own reference phase, advanced a control step
+        per call (and re-phased to the airframe with sync)."""
+        x = np.ascontiguousarray(x, np.float64)
+        a = np.ascontiguousarray(a_prev, np.float32)
+        o = np.zeros(self.n_obs, np.float32)
+        fp = ctypes.POINTER(ctypes.c_float)
+        self.lib.tsb_obs_follow(x.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), a.ctypes.data_as(fp),
+                                int(sync), o.ctypes.data_as(fp))
+        return o.astype(np.float64)
+
+    def command_follow(self, a):
+        a = np.ascontiguousarray(a, np.float32)
+        u = np.zeros(4)
+        self.lib.tsb_command_follow(a.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+                                    u.ctypes.data_as(ctypes.POINTER(ctypes.c_double)))
+        return u
 
     def obs(self, x, k, a_prev):
         x = np.ascontiguousarray(x, np.float64)
@@ -165,12 +189,20 @@ class EnvLib:
 
 
 class RNNController:
-    def __init__(self, policy, lib):
-        self.pi, self.lib = policy, lib
+    """follow: the reference phase is the episode's own, advanced each call and
+    (sync) re-phased to the airframe's progress (the env's ref_sync); else the
+    clock's.  Call it once per control step."""
+
+    def __init__(self, policy, lib, follow=False, sync=False):
+        self.pi, self.lib, self.follow, self.sync = policy, lib, follow, sync
         self.a_prev = np.zeros(4)
         lib.reset()
 
     def __call__(self, t, x):
+        if self.follow:
+            a, _ = self.pi(self.lib.obs_follow(x, self.a_prev, self.sync))
+            self.a_prev = a
+            return self.lib.command_follow(a)
         k = int(round(t / CTRL_DT))
         a, _ = self.pi(self.lib.obs(x, k, self.a_prev))
         self.a_prev = a

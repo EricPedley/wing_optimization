@@ -14,7 +14,9 @@ Controllers:
 More policies by --pol NAME=PATH: a NAME starting "track" flies the planned lap
 through the tracking env's interface, "student" the waypoint one (2 x 256 MinGRU);
 "trackw" the tracking interface with the oracle wind observation (TS_WIND_OBS:
-the true wind now and 0.25 / 0.5 / 1 s ahead).
+the true wind now and 0.25 / 0.5 / 1 s ahead); "trackf" / "trackwf" the same
+with path following (the reference re-phased to the airframe's progress, as
+the env's ref_sync).
 
 Wind: a steady wind of fixed speed from a random horizontal direction (world
 x-z; y is up) plus a 3-axis OU gust of the given std and time constant.
@@ -167,7 +169,15 @@ def run(kind, ep, model, physical=False, record=False):
             _W["libw"].lib.tsb_set_wind.argtypes = [B.ctypes.POINTER(B.ctypes.c_double)]
         libw = _W["libw"]
         pw = POL[kind]
-        ctrl = B.RNNController(B.MinGRUPolicy(pw["path"], libw.n_obs, 4, pw["hidden"], pw["layers"]), libw)
+        f_ = kind.startswith("trackwf")
+        ctrl = B.RNNController(B.MinGRUPolicy(pw["path"], libw.n_obs, 4, pw["hidden"], pw["layers"]), libw,
+                               follow=f_, sync=f_)
+    elif kind.startswith("trackf"):
+        if "lib" not in W:
+            W["lib"] = B.EnvLib(POL[kind]["act_el"], POL[kind]["act_pwm"])
+        pw = POL[kind]
+        ctrl = B.RNNController(B.MinGRUPolicy(pw["path"], W["lib"].n_obs, 4, pw["hidden"], pw["layers"]), W["lib"],
+                               follow=True, sync=True)
     elif kind.startswith("track"):
         ctrl = B.make_controller("rnn", W, POL[kind])
     else:
