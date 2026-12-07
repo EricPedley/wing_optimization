@@ -184,6 +184,21 @@ def replan(W, forecast):
     return traj
 
 
+NO_ORACLE = False   # trackw*: zeros for the oracle wind (what the policy has in flight)
+EST = None      # the GPS-aided INS (ts_ins.h): None = true state, else {} or its params (list of 12)
+
+
+def _ins():
+    """The estimator's ctypes handle (bench_lib.c's tsb_ins_*), per process."""
+    if "ins" not in _W:
+        L = B.EnvLib(POL["track"]["act_el"], POL["track"]["act_pwm"], cflags=("-DTS_INS_LIB",)).lib
+        dp = B.ctypes.POINTER(B.ctypes.c_double)
+        L.tsb_ins_reset.argtypes = [dp, B.ctypes.c_uint, dp, B.ctypes.c_double, B.ctypes.c_double, B.ctypes.c_double]
+        L.tsb_ins_step.argtypes = [dp, dp, B.ctypes.c_double, dp]
+        _W["ins"] = L
+    return _W["ins"]
+
+
 def run(kind, ep, model, physical=False, record=False):
     W = _setup()
     import jax.numpy as jnp
@@ -262,6 +277,16 @@ def run(kind, ep, model, physical=False, record=False):
     trace = []
     xj = jnp.asarray(x)
     xn = np.asarray(xj)
+    xe = xn.copy()                          # what the controller sees
+    est_err = []
+    if EST is not None:
+        ins = _ins()
+        dp = lambda a: np.ascontiguousarray(a, np.float64).ctypes.data_as(B.ctypes.POINTER(B.ctypes.c_double))
+        prm_ins = EST.get("params") if isinstance(EST, dict) else None
+        x0c = np.ascontiguousarray(xn, np.float64)
+        ins.tsb_ins_reset(dp(x0c), 50_000 + ep["seed"], dp(prm_ins) if prm_ins is not None else None,
+                          0.05, np.radians(1.0), np.radians(3.0))
+        xe_buf = np.zeros(19)
     for k in range(nK):
         t = k * B.CTRL_DT
         gust = gs[k + 1]
@@ -270,13 +295,15 @@ def run(kind, ep, model, physical=False, record=False):
         if kind.startswith("trackw"):
             wv = np.ascontiguousarray(np.concatenate([wat(min(k + d, nK), xn[1]) for d in (0, 62, 125, 250)]),
                                       np.float64)
+            if EST is not None or NO_ORACLE:
+                wv[:] = 0.0                 # flying on its sensors: no oracle wind
             libw.lib.tsb_set_wind(wv.ctypes.data_as(B.ctypes.POINTER(B.ctypes.c_double)))                # what an airspeed sensor / estimator sees now
         if kind.startswith("student"):
             a, _ = pi(lib.obs(xn, a_prev))
             a_prev = a
             u = lib.command(a)
         else:
-            u = np.asarray(ctrl(t, xn), float)
+            u = np.asarray(ctrl(t, xe), float)
         w1 = wat(k + 1, xn[1])
         xj, buf = W["hold"](xj, buf, jnp.asarray(u), prm, jnp.asarray(w1), f_ext, m_ext, ep["nd"])
         x1 = np.asarray(xj)
@@ -288,6 +315,15 @@ def run(kind, ep, model, physical=False, record=False):
         d, i_near = tree.query(x1[0:3])
         dev.append(d)
         st, _, g, _ = lib.gate(xn[0:3], x1[0:3])
+        if EST is not None:
+            ins.tsb_ins_step(dp(np.ascontiguousarray(xn, np.float64)), dp(np.ascontiguousarray(x1, np.float64)),
+                             B.CTRL_DT, xe_buf.ctypes.data_as(B.ctypes.POINTER(B.ctypes.c_double)))
+            xe = xe_buf.copy()
+            qd = abs(float(np.dot(xe[6:10], x1[6:10])))
+            est_err.append((np.linalg.norm(xe[0:3] - x1[0:3]), abs(xe[1] - x1[1]), np.linalg.norm(xe[3:6] - x1[3:6]),
+                            np.degrees(2 * np.arccos(min(qd, 1.0)))))
+        else:
+            xe = x1
         xn = x1
         if physical:
             spin = spin + B.CTRL_DT if np.linalg.norm(x1[10:13]) > SPIN_RATE else 0.0
@@ -314,7 +350,13 @@ def run(kind, ep, model, physical=False, record=False):
                 w20=ep.get("w20"), h0=ep.get("h0"),
                 model=model, failed=bool(failed), cause=cause, where=where, c_fit=c_fit, lap=lap,
                 **(dict(trace=np.array(trace)) if record else {}), dev_mean=float(np.nanmean(dv)),
-                dev_max=float(np.nanmax(dv)), within=float(np.mean(dv <= 0.5)))
+                dev_max=float(np.nanmax(dv)), within=float(np.mean(dv <= 0.5)),
+                **(dict(est_p=float(np.sqrt(np.mean(np.square([e[0] for e in est_err])))),
+                        est_h=float(np.sqrt(np.mean(np.square([e[1] for e in est_err])))),
+                        est_v=float(np.sqrt(np.mean(np.square([e[2] for e in est_err])))),
+                        est_att=float(np.sqrt(np.mean(np.square([e[3] for e in est_err])))),
+                        est_p_max=float(np.max([e[0] for e in est_err])))
+                   if est_err else {}))
 
 
 def _job(args):
@@ -322,6 +364,9 @@ def _job(args):
     INDI_VARIANTS.update(args[6])
     global GROUND
     GROUND = args[5]
+    global EST, NO_ORACLE
+    EST = args[7] if len(args) > 7 else None
+    NO_ORACLE = args[8] if len(args) > 8 else False
     return run(*args[:3], physical=args[4])
 
 
@@ -352,6 +397,9 @@ def main():
     ap.add_argument("--seed0", type=int, default=200)
     ap.add_argument("--out", default=None)
     ap.add_argument("--pol", action="append", default=[], help="NAME=PATH (NAME track* or student*)")
+    ap.add_argument("--est", action="store_true", help="controllers fly on the GPS-aided INS estimate "
+                    "(ts_ins.h: 10 Hz M10 GPS, IMU, no baro / mag), not the true state; no oracle wind")
+    ap.add_argument("--no-oracle", action="store_true", help="trackw*: zeros for the oracle wind, true state")
     ap.add_argument("--physical", action="store_true", help="crash = ground / spin / non-finite; drift allowed")
     ap.add_argument("--ground", type=float, default=GROUND, help="m below the lap (--physical)")
     ap.add_argument("--indi", action="append", default=[], help='NAME=JSON: a FlatINDI variant (NAME indi_v*), '
@@ -376,7 +424,8 @@ def main():
     grid = [c if len(c) == 3 else (c[0], c[1], None) for c in GRIDS[a.grid]]
     dry = grid[0][2] is None
     assert not dry or a.physical, "the Dryden grids are --physical (the ground is the lap height)"
-    jobs = [(k, episode(a.seed0 + i, w, s, tau, a.model), a.model, extra, a.physical, a.ground, variants)
+    est = ({} if a.est else None)
+    jobs = [(k, episode(a.seed0 + i, w, s, tau, a.model), a.model, extra, a.physical, a.ground, variants, est, a.no_oracle)
             for (w, s, tau) in grid for i in range(a.episodes) for k in kinds]
     t0 = time.time()
     with ProcessPoolExecutor(a.workers) as ex:
@@ -398,8 +447,13 @@ def main():
                 cs = ", ".join(f"{v} {c}" for c, v in causes.items() if v)
                 fin = sum(x["lap"] is not None for x in r)
                 drift = np.median([x["dev_max"] for x in r])
+                est = ""
+                if r and "est_p" in r[0]:
+                    est = (f"; est rms pos {np.mean([x['est_p'] for x in r]):.2f} m (height "
+                           f"{np.mean([x['est_h'] for x in r]):.2f}), vel {np.mean([x['est_v'] for x in r]):.2f} m/s, "
+                           f"att {np.mean([x['est_att'] for x in r]):.1f} deg")
                 cells.append(f"{f}/{len(r)} crashed{' (' + cs + ')' if cs else ''}; {fin} finished; "
-                             f"max drift median {drift:.1f} m")
+                             f"max drift median {drift:.1f} m; mean {np.mean([x['dev_mean'] for x in r]):.2f} m{est}")
             elif ok:
                 cells.append(f"{f}/{len(r)} failed; {np.mean([x['dev_mean'] for x in ok]):.2f} mean, "
                              f"{np.mean([x['dev_max'] for x in ok]):.2f} max, {100 * np.mean([x['within'] for x in ok]):.0f}% <0.5 m")
