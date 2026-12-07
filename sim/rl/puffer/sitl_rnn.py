@@ -27,10 +27,11 @@ WING = "sim/wings/pod_abs_trim.json"
 EEPROM = "sim/wings/pod_abs_trim_indi_model.bin"   # (the older eeproms reset to defaults on this firmware: no arming)
 
 
-# the test copy's switches: arm on AUX1 (replay's ch5), TAILSITTER ANGLE on AUX2
+# the test copy's settings: arm on AUX1 (replay's ch5), TAILSITTER ANGLE on AUX2
 # high (the policy engages with it), INDI never (its box on AUX4, which replay lacks)
 SWITCHES = ["aux 0 0 0 1700 2100 0 0", "aux 1 100 1 1700 2100 0 0", "aux 2 1 4 1700 2100 0 0",
-            "aux 3 101 3 1700 2100 0 0", "set indi_engage_stick = 0"]
+            "aux 3 101 3 1700 2100 0 0", "set indi_engage_stick = 0",
+            "set acc_calibration = 0,0,0,1"]   # the real FC's offsets would bias SITL's ideal accelerometer
 
 
 def variant(dst, src=EEPROM):

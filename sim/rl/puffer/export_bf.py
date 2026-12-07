@@ -74,6 +74,8 @@ def main():
     ap.add_argument("policy")
     ap.add_argument("outdir")
     ap.add_argument("--kind", default="trackwf", choices=("track", "trackf", "trackw", "trackwf"))
+    ap.add_argument("--ins", action="store_true", help="the policy flies on the GPS-aided INS (ts_ins.h, copied "
+                    "into the firmware): Betaflight's gyro / accel + the platform's GPS fixes; oracle wind zeros")
     ap.add_argument("--hidden", type=int, default=256)
     ap.add_argument("--layers", type=int, default=2)
     ap.add_argument("--act-el", type=float, default=29.334247056394815)
@@ -94,6 +96,7 @@ def main():
 #define RNN_WIND_OBS {int(wind)}
 #define RNN_FOLLOW {int(follow)}      /* the reference advanced per step from engage */
 #define RNN_SYNC {int(follow)}        /* ... and re-phased to the airframe's progress */
+#define RNN_INS {int(a.ins)}         /* the observation from the GPS-aided INS (flight/ts_ins.h), not the platform's state */
 #define RNN_NREF {ref['n']}
 #define RNN_DT_US {round(ref['ctrl_dt'] * 1e6)}
 #define RNN_ACT_EL {cf(a.act_el)}
@@ -121,6 +124,8 @@ extern const float rnn_ref_u[RNN_NREF * 4];     /* feedforward: elevon L, R deg;
         f.write(c_array("rnn_ref_pva", ref["pva"]))
         f.write(c_array("rnn_ref_R", ref["R"]))
         f.write(c_array("rnn_ref_u", ref["u"]))
+    import shutil
+    shutil.copy(os.path.join(B.PUFFER5, "ocean/tailsitter/ts_ins.h"), os.path.join(a.outdir, "ts_ins.h"))
     n_par = pi.We.size + sum(w.size for w in pi.Wl) + pi.Wd.size
     print(f"wrote {a.outdir}/rnn_policy_data.{{h,c}}: {n_par} weights, {ref['n']} reference samples "
           f"({ref['n'] * ref['ctrl_dt']:.2f} s lap), {n_obs} observations, follow={follow}")
