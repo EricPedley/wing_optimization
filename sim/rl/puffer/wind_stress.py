@@ -19,7 +19,12 @@ with path following (the reference re-phased to the airframe's progress, as
 the env's ref_sync).
 
 Wind: a steady wind of fixed speed from a random horizontal direction (world
-x-z; y is up) plus a 3-axis OU gust of the given std and time constant.
+x-z; y is up) plus a 3-axis OU gust of the given std and time constant.  Or
+(--grid dryden / dryden_hi, --physical) MIL-F-8785C low-altitude Dryden
+turbulence as the env's wind_model 1 (wind.h): W20 and the lap height set the
+log-profile mean wind, sigma_w = 0.1 W20, sigma_u = sigma_v larger near the
+ground, length scales growing with height; the intensities and mean wind follow
+the airframe's height each step, and the ground is the lap height below.
 
 Per episode: one lap from the podium to the finish gate (or 40 s).  Failure
 = non-finite, or > 5 m from the planned *path* (the nearest point of it, so
@@ -68,6 +73,57 @@ GRIDS["hard"] = [(0.0, s, 0.5) for s in (1.5, 2.0, 3.0, 4.0)] + [(0.0, s, 0.1) f
 # steady + gust together (the wide training model draws both)
 GRIDS["mixed"] = [(w, s, 0.3) for w, s in ((2.0, 1.0), (4.0, 1.0), (4.0, 1.5), (5.0, 1.5))]
 GRIDS["gust4"] = [(0.0, 4.0, 0.5)]               # the gust wall alone
+# Dryden low-altitude turbulence (--physical): (W20 m/s, lap height m); the ground
+# is the lap height below the lap.  W20 15 kt (7.7 m/s) is the spec's "light"
+GRIDS["dryden"] = [(w, h) for w in (2.0, 4.0, 6.0, 8.0) for h in (10.0, 30.0, 50.0)]
+GRIDS["dryden_hi"] = [(w, h) for w in (8.0, 10.0, 12.0) for h in (10.0, 30.0, 50.0)]
+
+FT, Z0 = 0.3048, 0.15 * 0.3048
+
+
+def dryden_at(w20, h):
+    """MIL-F-8785C low altitude at height h (m): mean wind, sigma_u (= sigma_v), sigma_w."""
+    h = max(h, 3.0)
+    hf = h / FT
+    sw = 0.1 * w20
+    return w20 * np.log(h / Z0) / np.log(20 * FT / Z0), sw / (0.177 + 0.000823 * hf) ** 0.4, sw
+
+
+def dryden_unit(rng, n, w20, h0, vref=6.0, dt=None):
+    """The unit-variance Dryden gust (u, v, w), n + 1 control steps, as the env
+    (wind.h): u first order T_u = L_u / V, v and w (1 + sqrt3 T s) / (1 + T s)^2,
+    T from the lap height h0 and V = max(W(h0), vref)."""
+    dt = B.CTRL_DT if dt is None else dt
+    h = max(h0, 3.0)
+    W, _, _ = dryden_at(w20, h)
+    V = max(W, vref)
+    Lu = h / (0.177 + 0.000823 * h / FT) ** 1.2
+    T = (Lu / V, Lu / V, h / V)
+    g = np.zeros((n + 1, 3))
+    y = np.zeros((2, 2))
+    for c in range(2):
+        y[c, 0] = rng.normal()
+        y[c, 1] = 0.5 * y[c, 0] + 0.5 * rng.normal()
+    au = np.exp(-dt / T[0])
+    a = [np.exp(-dt / T[1]), np.exp(-dt / T[2])]
+    g[0, 0] = rng.normal()
+    s3 = np.sqrt(3.0)
+    for k in range(n + 1):
+        if k:
+            g[k, 0] = au * g[k - 1, 0] + np.sqrt(1 - au * au) * rng.normal()
+        for c in range(2):
+            y[c, 1] += (1 - a[c]) * (y[c, 0] - y[c, 1])
+            y[c, 0] = a[c] * y[c, 0] + np.sqrt(1 - a[c] ** 2) * rng.normal()
+            g[k, 1 + c] = (s3 * y[c, 0] + (1 - s3) * y[c, 1]) / np.sqrt(2.0)
+    return g
+
+
+def dryden_world(ep, g, y):
+    """World wind from unit gust sample(s) g with the airframe at world height y (lap at 0)."""
+    W, su, sw = dryden_at(ep["w20"], ep["h0"] + y)
+    c, s = ep["wdir"]
+    u, v = W + su * g[..., 0], su * g[..., 1]
+    return np.stack([c * u - s * v, sw * g[..., 2], s * u + c * v], -1)
 
 _W = {}
 
@@ -138,12 +194,22 @@ def run(kind, ep, model, physical=False, record=False):
     nK = int(BW.T_MAX / B.CTRL_DT)
     # the whole wind series up front (the same draws as stepping it): gust gs[k]
     # is the one acting up to t_k, gs[k + 1] through the step from t_k
-    ag = np.exp(-B.CTRL_DT / ep["gust_tau"])
-    gs = np.zeros((nK + 1, 3))
-    gs[0] = ep["gust_std"] * rng.normal(size=3)
-    for k in range(nK):
-        gs[k + 1] = ag * gs[k] + ep["gust_std"] * np.sqrt(1 - ag * ag) * rng.normal(size=3)
-    wind = ep["wind_mean"] + gs
+    dry = ep.get("w20") is not None
+    ground = ep["h0"] if dry else GROUND
+    if dry:
+        # Dryden: the unit gust, scaled at the airframe's height each step; `wind`
+        # (the forecast's series, the crash airspeed) at the lap height
+        gu = dryden_unit(rng, nK, ep["w20"], ep["h0"])
+        wind = dryden_world(ep, gu, 0.0)
+        gs = wind - wind.mean(0)
+    else:
+        ag = np.exp(-B.CTRL_DT / ep["gust_tau"])
+        gs = np.zeros((nK + 1, 3))
+        gs[0] = ep["gust_std"] * rng.normal(size=3)
+        for k in range(nK):
+            gs[k + 1] = ag * gs[k] + ep["gust_std"] * np.sqrt(1 - ag * ag) * rng.normal(size=3)
+        wind = ep["wind_mean"] + gs
+    wat = (lambda k, y: dryden_world(ep, gu[k], y)) if dry else (lambda k, y: wind[k])
     c_fit = None
     opts = INDI_VARIANTS.get(kind)
     if kind == "indi" or kind.startswith("indi_"):
@@ -200,9 +266,10 @@ def run(kind, ep, model, physical=False, record=False):
         t = k * B.CTRL_DT
         gust = gs[k + 1]
         if kind.startswith("indi_w") or opts is not None:
-            ctrl.wind_now = wind[k]
+            ctrl.wind_now = wat(k, xn[1])
         if kind.startswith("trackw"):
-            wv = np.ascontiguousarray(np.concatenate([wind[min(k + d, nK)] for d in (0, 62, 125, 250)]), np.float64)
+            wv = np.ascontiguousarray(np.concatenate([wat(min(k + d, nK), xn[1]) for d in (0, 62, 125, 250)]),
+                                      np.float64)
             libw.lib.tsb_set_wind(wv.ctypes.data_as(B.ctypes.POINTER(B.ctypes.c_double)))                # what an airspeed sensor / estimator sees now
         if kind.startswith("student"):
             a, _ = pi(lib.obs(xn, a_prev))
@@ -210,10 +277,11 @@ def run(kind, ep, model, physical=False, record=False):
             u = lib.command(a)
         else:
             u = np.asarray(ctrl(t, xn), float)
-        xj, buf = W["hold"](xj, buf, jnp.asarray(u), prm, jnp.asarray(wind[k + 1]), f_ext, m_ext, ep["nd"])
+        w1 = wat(k + 1, xn[1])
+        xj, buf = W["hold"](xj, buf, jnp.asarray(u), prm, jnp.asarray(w1), f_ext, m_ext, ep["nd"])
         x1 = np.asarray(xj)
         if record:
-            trace.append(np.r_[t, x1, u, wind[k + 1]])
+            trace.append(np.r_[t, x1, u, w1])
         if not np.all(np.isfinite(x1)):
             failed, cause = True, "nan"
             break
@@ -223,7 +291,7 @@ def run(kind, ep, model, physical=False, record=False):
         xn = x1
         if physical:
             spin = spin + B.CTRL_DT if np.linalg.norm(x1[10:13]) > SPIN_RATE else 0.0
-            if x1[1] < -GROUND:
+            if x1[1] < -ground:
                 failed, cause = True, "ground"
             elif spin >= SPIN_TIME:
                 failed, cause = True, "spin"
@@ -231,7 +299,7 @@ def run(kind, ep, model, physical=False, record=False):
                 # where on the lap (planned time of the nearest path point) and how
                 # fast through the air, at the crash
                 where = dict(t_plan=float(i_near * 0.002), t=float(t), airspeed=float(np.linalg.norm(
-                    x1[3:6] - ep["wind_mean"] - gust)), ground_speed=float(np.linalg.norm(x1[3:6])))
+                    x1[3:6] - w1)), ground_speed=float(np.linalg.norm(x1[3:6])))
                 break
         elif d > FAIL_DIST:
             failed, cause = True, "drift"
@@ -243,6 +311,7 @@ def run(kind, ep, model, physical=False, record=False):
     if lap is None and not failed and not physical:
         failed, cause = True, "timeout"     # never finished in 40 s
     return dict(kind=kind, seed=ep["seed"], wind=ep["wind_speed"], gust=ep["gust_std"], tau=ep["gust_tau"],
+                w20=ep.get("w20"), h0=ep.get("h0"),
                 model=model, failed=bool(failed), cause=cause, where=where, c_fit=c_fit, lap=lap,
                 **(dict(trace=np.array(trace)) if record else {}), dev_mean=float(np.nanmean(dv)),
                 dev_max=float(np.nanmax(dv)), within=float(np.mean(dv <= 0.5)))
@@ -256,12 +325,18 @@ def _job(args):
     return run(*args[:3], physical=args[4])
 
 
-def episode(seed, wind, gust, tau, model):
+def episode(seed, wind, gust, tau=None, model=False):
+    """One episode's plant and wind: (steady, gust std, tau) OU, or with tau None
+    Dryden (wind = W20, gust = the lap height)."""
     from sim.mpc.plant import ESC_DELAY
     nominal = dict(vfull=4.251, esc_delay=ESC_DELAY)
     ep = B.sample_episode(seed, 1.0 if model else 0.0, nominal, ("model",) if model else ())
     r = np.random.default_rng(30_000 + seed)
     th = r.uniform(0, 2 * np.pi)
+    if tau is None:
+        ep.update(w20=wind, h0=gust, wdir=(np.cos(th), np.sin(th)), wind_mean=np.zeros(3), wind_speed=wind,
+                  gust_std=gust, gust_tau=0.0)
+        return ep
     ep.update(wind_mean=wind * np.array([np.cos(th), 0.0, np.sin(th)]), wind_speed=wind, gust_std=gust,
               gust_tau=tau)
     return ep
@@ -298,19 +373,24 @@ def main():
     for k in kinds:
         assert k in ("indi", "indi_wa", "indi_wf", "indi_wft") or k in POL or k in INDI_VARIANTS, \
             f"unknown controller {k} (add it with --pol {k}=PATH)"
+    grid = [c if len(c) == 3 else (c[0], c[1], None) for c in GRIDS[a.grid]]
+    dry = grid[0][2] is None
+    assert not dry or a.physical, "the Dryden grids are --physical (the ground is the lap height)"
     jobs = [(k, episode(a.seed0 + i, w, s, tau, a.model), a.model, extra, a.physical, a.ground, variants)
-            for (w, s, tau) in GRIDS[a.grid] for i in range(a.episodes) for k in kinds]
+            for (w, s, tau) in grid for i in range(a.episodes) for k in kinds]
     t0 = time.time()
     with ProcessPoolExecutor(a.workers) as ex:
         rows = list(ex.map(_job, jobs))
     print(f"{len(rows)} episodes in {time.time() - t0:.0f} s, model {'randomized' if a.model else 'nominal'}"
-          + (f", ground {a.ground:g} m below" if a.physical else ""))
-    print("| steady wind | gust std (tau) | " + " | ".join(kinds) + " |")
+          + (", Dryden, the ground the lap height below" if dry else
+             f", ground {a.ground:g} m below" if a.physical else ""))
+    print(("| W20 | lap height | " if dry else "| steady wind | gust std (tau) | ") + " | ".join(kinds) + " |")
     print("|---|---|" + "---|" * len(kinds))
-    for (w, s, tau) in GRIDS[a.grid]:
+    for (w, s, tau) in grid:
         cells = []
         for k in kinds:
-            r = [x for x in rows if x["kind"] == k and x["wind"] == w and x["gust"] == s and x["tau"] == tau]
+            r = [x for x in rows if x["kind"] == k and x["wind"] == w and x["gust"] == s
+                 and (tau is None or x["tau"] == tau)]
             ok = [x for x in r if not x["failed"]]
             f = sum(x["failed"] for x in r)
             if a.physical:
@@ -325,7 +405,8 @@ def main():
                              f"{np.mean([x['dev_max'] for x in ok]):.2f} max, {100 * np.mean([x['within'] for x in ok]):.0f}% <0.5 m")
             else:
                 cells.append(f"{f}/{len(r)} failed")
-        print(f"| {w:g} m/s | {s:g} m/s ({tau:g} s) | " + " | ".join(cells) + " |", flush=True)
+        head = f"| {w:g} m/s | {s:g} m | " if dry else f"| {w:g} m/s | {s:g} m/s ({tau:g} s) | "
+        print(head + " | ".join(cells) + " |", flush=True)
     if a.out:
         with open(a.out, "w") as fh:
             json.dump(dict(rows=rows, args=vars(a)), fh, indent=1)

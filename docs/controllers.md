@@ -1297,6 +1297,60 @@ Notes:
 - A 2 B-step fine-tune at lr 2e-3 (`oracle5_c`) collapsed. Shorter fine-tunes
   with checkpoint selection were the method that worked.
 
+### 5e-6. Realistic turbulence: Dryden, scaled by height
+
+The 3-axis OU gusts above put as much turbulence on the vertical axis as on
+the horizontal ones, with no altitude dependence. Real low-altitude
+turbulence is different. The new model is MIL-F-8785C / MIL-HDBK-1797
+low-altitude Dryden turbulence. It is the env's `wind_model 1` (`wind.h`) and
+`wind_stress --grid dryden`; h is the height above the ground:
+- **One knob, W20:** the wind speed 20 ft up, from a random direction.
+- **Mean wind:** a log profile, W(h) = W20 ln(h/z0) / ln(20 ft/z0), with
+  z0 = 0.15 ft. W20 = 8 m/s gives 8.8 / 10.6 / 11.4 m/s at 10 / 30 / 50 m.
+- **Intensities:** σ_w = 0.1 W20, and σ_u = σ_v = σ_w / (0.177 + 0.000823
+  h_ft)^0.4. That is ~1.9× σ_w at 10 m and ~1.6× at 50 m.
+- **Length scales:** L_w = h and L_u = L_v = h / (0.177 + 0.000823 h_ft)^1.2.
+  u uses a first-order filter; v and w use the Dryden second-order shape,
+  (1 + √3 T s) / (1 + T s)².
+- **Time constants:** T = L / V, with V = max(W(h_lap), 6 m/s): the airframe
+  flies through a frozen field at about the lap speed.
+- **Generation:** the gust is generated at unit variance for the lap height.
+  Each step the mean wind and intensities are applied at the airframe's
+  *current* height, so a sinking airframe sees less mean wind and stronger,
+  shorter vertical gusts.
+- **Ground:** the lap height below the lap, so flying higher buys margin but
+  more mean wind.
+
+The C stats test matches the analytic 1 s autocorrelations to ±0.01. The GPU
+and CPU envs agree (crash 6.6 / 6.1% for `ft_deep_long`).
+
+**Spec turbulence levels.** The spec calls W20 = 15 kt (7.7 m/s) *light* and
+30 kt *moderate*. At W20 = 8 m/s, σ_w = 0.8 m/s. That is far below the 4 m/s
+OU wall of §5e-5. The hard part in realistic turbulence is the mean wind.
+
+Crashes / 16 (same seeds, ground = the lap height below):
+
+| W20 | lap height | INDI (`indi_vl3`) | RNN `ft_deep_long` | RNN `ft_dryden` |
+|---|---|---|---|---|
+| 2 | 10 / 30 / 50 m | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| 4 | 10 / 30 / 50 m | 1 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| 6 | 10 / 30 / 50 m | 5 / 6 / 3 | 0 / 1 / 0 | 0 / 0 / 0 |
+| 8 | 10 / 30 / 50 m | 8 / 8 / 7 | 3 / 5 / 1 | 2 / 0 / 1 |
+| **total / 192** | | **38** | **10** | **3** |
+
+- **`ft_dryden`:** `ft_deep_long` fine-tuned for 500 M steps in Dryden wind
+  (W20 ≤ 10, `wind_pow` 0.7, lap 10–50 m up, lr 3e-4). It has no crashes
+  below W20 = 8.
+- **Light wind:** INDI tracks tighter. At W20 = 2, its median max drift is
+  0.8 m vs the RNN's 1.6–2.0 m.
+- **From W20 = 6:** INDI crashes in a third to a half of the episodes.
+- **W20 = 8 at 30–50 m:** the RNN doesn't crash but is blown 100+ m
+  downwind. The mean wind there is 10.6–11.4 m/s, and the lap's hover lobe
+  can't hold against it. Only 0–2/16 laps are finished from W20 = 6 at height.
+- **On the old OU grid,** `ft_dryden` crashes slightly more than
+  `ft_deep_long` (GPU eval 15.7% vs 12.5%). Pick the model that matches the
+  weather.
+
 ## 6. Comparison (same plant, same figure-eight, true state)
 
 Run with `python -m sim.flat_indi.compare --random 12`. The figure-eight is 2 laps
