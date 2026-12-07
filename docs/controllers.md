@@ -1351,6 +1351,58 @@ Crashes / 16 (same seeds, ground = the lap height below):
   `ft_deep_long` (GPU eval 15.7% vs 12.5%). Pick the model that matches the
   weather.
 
+### 5f. The policy inside Betaflight (SITL)
+
+`ft_dryden` (§5e-6) runs as Betaflight firmware in SimITL. It flies the
+oblong lap there as it does on the JAX plant.
+
+**Where the code lives.** SimITL and Betaflight are on branch `rnn-policy`, in
+worktree `~/code/flap_simulation-wt/_simitl_rnn`.
+- **Firmware `flight/rnn_policy.c`:**
+  - It ports the training env's observation, reference re-phasing and action
+    mapping without the noise, plus the 2 × 256 MinGRU. It runs every 4 ms.
+  - It hooks in where the tailsitter MPC did: after `mixTable` for the motors,
+    and at the servo writes. It drives the elevons and motors directly.
+  - It engages while armed in TAILSITTER ANGLE and anchors the lap where it
+    engages.
+- **State feed (SimITL `bf.cpp`):** every physics step it passes the
+  simulator's true state in the training plant's frames. It is enabled with
+  `RNN_POLICY=1`.
+- **Data:** `sim/rl/puffer/export_bf.py` generates the weights and the lap.
+  The lap is the env's own reference, read with the env's loader.
+
+**Checks**
+- **Host parity** (`check_bf.py`): the firmware code built for the host and
+  the bench's path (the env's C observation + numpy MinGRU) get the same
+  recorded states. Elevon differences are 6e-5° mean and 0.07° max (float vs
+  double). The port also flies the JAX lap itself: 22.47 s, 0.48 m mean.
+- **SITL** (`sitl_rnn.py`): it holds the hover trim at the lap heading through
+  boot and 2 s of spool-up, then switches TAILSITTER ANGLE on at release.
+
+| | lap | path distance mean / max |
+|---|---|---|
+| JAX plant (bench) | 22.22 s | 0.48 / 0.82 m |
+| **Betaflight SITL** | **22.39 s** | **0.49 / 0.93 m** |
+
+**Notes**
+- **Eeprom:** the eeproms from before the INDI firmware reset to defaults on
+  this build and won't arm. The driver builds a copy of
+  `pod_abs_trim_indi_model.bin` with the replay's switches: arm on AUX1,
+  TAILSITTER ANGLE on AUX2, INDI off.
+- **Wind input:** SimITL has no wind, so the oracle-wind inputs are zeros,
+  which is the truth there.
+
+**Not ready for the real FC**
+- **Weights:** the policy has 410k float weights, 1.6 MB. The STM32G473 has
+  512 KB of flash.
+- **Compute:** one step is ~140 µs on this desktop CPU (scalar, -O2). That
+  extrapolates to several ms on a 170 MHz Cortex-M4F, over the 4 ms budget.
+- **State:** the policy needs position, velocity and attitude. Betaflight has
+  no position/velocity estimator good enough to feed it.
+- **What that implies:** distill into a small policy (~64 hidden, ~30k
+  weights, int8 possible), add an estimator (GPS + baro + accel), and train
+  with that estimator's noise.
+
 ## 6. Comparison (same plant, same figure-eight, true state)
 
 Run with `python -m sim.flat_indi.compare --random 12`. The figure-eight is 2 laps
