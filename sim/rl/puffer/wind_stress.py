@@ -12,7 +12,9 @@ Controllers:
   track    the same lap flown by the tracking RNN (§5c `final600`: reference + feedforward)
   student  the DAgger-distilled waypoint RNN (§5d-2: the next 3 gates only, no planner)
 More policies by --pol NAME=PATH: a NAME starting "track" flies the planned lap
-through the tracking env's interface, "student" the waypoint one (2 x 256 MinGRU).
+through the tracking env's interface, "student" the waypoint one (2 x 256 MinGRU);
+"trackw" the tracking interface with the oracle wind observation (TS_WIND_OBS:
+the true wind now and 0.25 / 0.5 / 1 s ahead).
 
 Wind: a steady wind of fixed speed from a random horizontal direction (world
 x-z; y is up) plus a 3-axis OU gust of the given std and time constant.
@@ -57,6 +59,8 @@ GRIDS = {
 GRIDS["all"] = GRIDS["gust"] + GRIDS["steady"] + GRIDS["sharp"]
 # past the limit: is it drift or loss of control?
 GRIDS["wall"] = [(0.0, 2.0, 0.5), (0.0, 3.0, 0.5), (0.0, 2.0, 0.1)]
+# the failures to climb on (wind-aware INDI, §5e-4)
+GRIDS["climb"] = [(0.0, 2.0, 0.5), (0.0, 3.0, 0.5), (0.0, 2.0, 0.1), (8.0, 0.0, 0.5), (4.0, 1.5, 0.3)]
 GRIDS["hard"] = [(0.0, s, 0.5) for s in (1.5, 2.0, 3.0, 4.0)] + [(0.0, s, 0.1) for s in (2.0, 3.0)] + \
     [(w, 0.0, 0.5) for w in (6.0, 8.0)] + [(4.0, 1.5, 0.3)]
 # steady + gust together (the wide training model draws both)
@@ -83,10 +87,25 @@ FORECAST_HZ = 3.0          # the forecast's zero-phase low-pass (the flatness ma
 FORECAST_LEAD = 0.06       # s: the attitude command's wind, a servo lag ahead
 
 
-def indi_controller(W, traj):
-    """bench.py's FlatINDI (the settings that fly the lap) on a given lap."""
-    return W["FlatINDI"](W["P"], W["xs"], W["us"], traj, model=W["model"], heading="ref", f_lpf=40.0,
-                         servo_lead=0.5, k_att_fast=(150.0,) * 3, k_rate_fast=(25.0,) * 3)
+INDI_VARIANTS = {}         # name -> options (--indi NAME=JSON); kinds starting "indi_v"
+
+
+def indi_controller(W, traj, opts=None):
+    """bench.py's FlatINDI (the settings that fly the lap) on a given lap; opts
+    override its constructor arguments, or set its attributes (T_floor,
+    air_max, wind_lead), "forecast_hz" the forecast's low-pass."""
+    kw = dict(heading="ref", f_lpf=40.0, servo_lead=0.5, k_att_fast=(150.0,) * 3, k_rate_fast=(25.0,) * 3)
+    attrs = {}
+    for k, v in (opts or {}).items():
+        if k in ("forecast", "forecast_hz"):
+            continue
+        if k in ("T_floor", "air_max", "wind_lead", "alt_priority"):
+            attrs[k] = v
+        else:
+            kw[k] = tuple(v) if isinstance(v, list) else v
+    c = W["FlatINDI"](W["P"], W["xs"], W["us"], traj, model=W["model"], **kw)
+    c._opts_attrs = attrs
+    return c
 
 
 def replan(W, forecast):
@@ -106,7 +125,7 @@ def replan(W, forecast):
     return traj
 
 
-def run(kind, ep, model, physical=False):
+def run(kind, ep, model, physical=False, record=False):
     W = _setup()
     import jax.numpy as jnp
     lib, tree = _W["wp"], _W["tree"]
@@ -123,19 +142,32 @@ def run(kind, ep, model, physical=False):
         gs[k + 1] = ag * gs[k] + ep["gust_std"] * np.sqrt(1 - ag * ag) * rng.normal(size=3)
     wind = ep["wind_mean"] + gs
     c_fit = None
+    opts = INDI_VARIANTS.get(kind)
     if kind == "indi" or kind.startswith("indi_"):
-        if kind.startswith("indi_wf"):
+        fc = kind.startswith("indi_wf") or (opts is not None and opts.get("forecast", True))
+        if fc:
             from scipy.signal import butter, filtfilt
-            b, a_ = butter(2, FORECAST_HZ, fs=1.0 / B.CTRL_DT)
+            hz = (opts or {}).get("forecast_hz", FORECAST_HZ)
+            b, a_ = butter(2, hz, fs=1.0 / B.CTRL_DT)
             ws = filtfilt(b, a_, wind, axis=0)
             tk = np.arange(nK + 1) * B.CTRL_DT
             forecast = lambda t: np.array([np.interp(t, tk, ws[:, i]) for i in range(3)])
         if kind == "indi_wft":
             traj = replan(W, forecast)
             c_fit = getattr(traj, "c", None)
-        ctrl = indi_controller(W, traj)
-        if kind.startswith("indi_wf"):
+        ctrl = indi_controller(W, traj, opts)
+        if fc:
             ctrl.wind_at, ctrl.wind_lead = forecast, FORECAST_LEAD
+        for k_, v_ in ctrl._opts_attrs.items():
+            setattr(ctrl, k_, v_)
+    elif kind.startswith("trackw"):
+        if "libw" not in _W:
+            pw = POL[kind]
+            _W["libw"] = B.EnvLib(pw["act_el"], pw["act_pwm"], cflags=("-DTS_WIND_OBS",))
+            _W["libw"].lib.tsb_set_wind.argtypes = [B.ctypes.POINTER(B.ctypes.c_double)]
+        libw = _W["libw"]
+        pw = POL[kind]
+        ctrl = B.RNNController(B.MinGRUPolicy(pw["path"], libw.n_obs, 4, pw["hidden"], pw["layers"]), libw)
     elif kind.startswith("track"):
         ctrl = B.make_controller("rnn", W, POL[kind])
     else:
@@ -150,13 +182,17 @@ def run(kind, ep, model, physical=False):
     f_ext, m_ext = jnp.asarray(ep["f_ext"]), jnp.asarray(ep["m_ext"])
     finish = lib.n_wp - 1
     dev, failed, lap, cause, spin, where = [], False, None, None, 0.0, None
+    trace = []
     xj = jnp.asarray(x)
     xn = np.asarray(xj)
     for k in range(nK):
         t = k * B.CTRL_DT
         gust = gs[k + 1]
-        if kind.startswith("indi_w"):
-            ctrl.wind_now = wind[k]                # what an airspeed sensor / estimator sees now
+        if kind.startswith("indi_w") or opts is not None:
+            ctrl.wind_now = wind[k]
+        if kind.startswith("trackw"):
+            wv = np.ascontiguousarray(np.concatenate([wind[min(k + d, nK)] for d in (0, 62, 125, 250)]), np.float64)
+            libw.lib.tsb_set_wind(wv.ctypes.data_as(B.ctypes.POINTER(B.ctypes.c_double)))                # what an airspeed sensor / estimator sees now
         if kind.startswith("student"):
             a, _ = pi(lib.obs(xn, a_prev))
             a_prev = a
@@ -165,6 +201,8 @@ def run(kind, ep, model, physical=False):
             u = np.asarray(ctrl(t, xn), float)
         xj, buf = W["hold"](xj, buf, jnp.asarray(u), prm, jnp.asarray(wind[k + 1]), f_ext, m_ext, ep["nd"])
         x1 = np.asarray(xj)
+        if record:
+            trace.append(np.r_[t, x1, u, wind[k + 1]])
         if not np.all(np.isfinite(x1)):
             failed, cause = True, "nan"
             break
@@ -194,12 +232,14 @@ def run(kind, ep, model, physical=False):
     if lap is None and not failed and not physical:
         failed, cause = True, "timeout"     # never finished in 40 s
     return dict(kind=kind, seed=ep["seed"], wind=ep["wind_speed"], gust=ep["gust_std"], tau=ep["gust_tau"],
-                model=model, failed=bool(failed), cause=cause, where=where, c_fit=c_fit, lap=lap, dev_mean=float(np.nanmean(dv)),
+                model=model, failed=bool(failed), cause=cause, where=where, c_fit=c_fit, lap=lap,
+                **(dict(trace=np.array(trace)) if record else {}), dev_mean=float(np.nanmean(dv)),
                 dev_max=float(np.nanmax(dv)), within=float(np.mean(dv <= 0.5)))
 
 
 def _job(args):
     POL.update(args[3])                     # extra policies, in the worker process
+    INDI_VARIANTS.update(args[6])
     global GROUND
     GROUND = args[5]
     return run(*args[:3], physical=args[4])
@@ -228,18 +268,26 @@ def main():
     ap.add_argument("--pol", action="append", default=[], help="NAME=PATH (NAME track* or student*)")
     ap.add_argument("--physical", action="store_true", help="crash = ground / spin / non-finite; drift allowed")
     ap.add_argument("--ground", type=float, default=GROUND, help="m below the lap (--physical)")
+    ap.add_argument("--indi", action="append", default=[], help='NAME=JSON: a FlatINDI variant (NAME indi_v*), '
+                    'e.g. indi_v1={"T_floor": 0.6, "pwm_min": 0.3}')
     a = ap.parse_args()
     kinds = a.kinds.split(",")
     extra = {}
     for spec in a.pol:
         name, path = spec.split("=", 1)
-        base = "track" if name.startswith("track") else "student"
+        base = "track" if name.startswith("track") else "student"   # trackw*: the tracking interface too
         extra[name] = dict(POL[base], path=os.path.abspath(os.path.expanduser(path)))
     POL.update(extra)
+    variants = {}
+    for spec in a.indi:
+        name, js = spec.split("=", 1)
+        assert name.startswith("indi_v"), name
+        variants[name] = json.loads(js)
+    INDI_VARIANTS.update(variants)
     for k in kinds:
-        assert k in ("indi", "indi_wa", "indi_wf", "indi_wft") or k in POL, \
+        assert k in ("indi", "indi_wa", "indi_wf", "indi_wft") or k in POL or k in INDI_VARIANTS, \
             f"unknown controller {k} (add it with --pol {k}=PATH)"
-    jobs = [(k, episode(a.seed0 + i, w, s, tau, a.model), a.model, extra, a.physical, a.ground)
+    jobs = [(k, episode(a.seed0 + i, w, s, tau, a.model), a.model, extra, a.physical, a.ground, variants)
             for (w, s, tau) in GRIDS[a.grid] for i in range(a.episodes) for k in kinds]
     t0 = time.time()
     with ProcessPoolExecutor(a.workers) as ex:

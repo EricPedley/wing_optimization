@@ -132,10 +132,11 @@ class MinGRUPolicy:
 class EnvLib:
     """The C env's observation and action mapping (bench_lib.c)."""
 
-    def __init__(self, act_el, act_pwm):
+    def __init__(self, act_el, act_pwm, cflags=()):
         src = os.path.join(PUFFER, "ocean/tailsitter/bench_lib.c")
-        so = os.path.join(tempfile.gettempdir(), f"libtsbench_{os.getpid()}.so")
-        subprocess.check_call(["gcc", "-O2", "-shared", "-fPIC", "-o", so, src, "-lm"])
+        tag = "_".join(f.strip("-") for f in cflags)
+        so = os.path.join(tempfile.gettempdir(), f"libtsbench_{os.getpid()}{tag}.so")
+        subprocess.check_call(["gcc", "-O2", "-shared", "-fPIC", *cflags, "-o", so, src, "-lm"])
         self.lib = ctypes.CDLL(so)
         self.lib.tsb_load.argtypes = [ctypes.c_char_p, ctypes.c_double, ctypes.c_double]
         self.n_obs = self.lib.tsb_load(DATA.encode(), act_el, act_pwm)

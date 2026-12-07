@@ -98,7 +98,8 @@ class FlatINDI:
                  k_att_fast=None, k_rate_fast=None, v_sched=(2.0, 6.0),
                  rate_raw=False, ndi_aero=True, servo_lead=0.0):
         """ref(t) -> (p, v, a), our world frame.  heading: the flat output psi --
-        "fixed" holds the trim's, "velocity" turns the span perpendicular to the
+        "fixed" holds the trim's, "ref" the trajectory's, "air" the span across
+        the forecast air velocity (wind_at; the trajectory's below v_blend), "velocity" turns the span perpendicular to the
         reference velocity (coordinated flight, their default for forward flight),
         "blend" is fixed below v_blend[0] and coordinated above v_blend[1] (a
         hover lobe would otherwise spin the airframe at its turn rate)."""
@@ -156,6 +157,15 @@ class FlatINDI:
         # the reference attitude and its rates, and with wind_lead > 0 the
         # attitude command is solved for the wind that far ahead (the servo lag)
         self.wind_now, self.wind_at, self.wind_lead = None, None, 0.0
+        # robustness knobs (off by default): T_floor, the least total thrust
+        # commanded, as a fraction of the weight (the model's airframe force,
+        # extrapolated far outside its fitted envelope in a gust, can claim the
+        # props are not needed while the airframe falls); air_max, the airspeed
+        # (m/s) the model is shown at most (the wind's part scaled down past it)
+        self.T_floor, self.air_max = 0.0, None
+        # alt_priority: when the acceleration command saturates (a_max), keep
+        # its vertical part and shrink the horizontal (the ground is below)
+        self.alt_priority = False
 
     # --- powertrain maps ----------------------------------------------------------------
     # The paper uses T = cT w^2.  Our props lose most of their thrust at cruise
@@ -232,6 +242,18 @@ class FlatINDI:
             return self.psi
         if self.heading == "ref":                     # the trajectory's own yaw (sim/minsnap.py)
             return self.ref.psi(t)
+        if self.heading == "air":
+            # weathervane: the span across the (forecast) air velocity, so the
+            # airflow stays in the nose-belly plane instead of loading the span;
+            # the trajectory's yaw where the air is slow (v_blend, doubled angle:
+            # the span is an axis)
+            va = np.asarray(self.ref(t)[1]) - (self.wind_at(t) if self.wind_at is not None else 0.0)
+            aN = MW @ va
+            lo, hi = self.v_blend
+            x = np.clip((np.hypot(aN[0], aN[1]) - lo) / (hi - lo), 0.0, 1.0)
+            w = x * x * (3 - 2 * x)
+            c = w * np.exp(2j * np.arctan2(aN[1], aN[0])) + (1 - w) * np.exp(2j * self.ref.psi(t))
+            return 0.5 * np.angle(c)
         vN = MW @ np.asarray(self.ref(t)[1])
         psi_v = np.arctan2(vN[1], vN[0])
         if self.heading == "velocity":
@@ -302,6 +324,15 @@ class FlatINDI:
         R = qrot_np(x[IQ])
         v, om, rpm = x[IV], x[IW], x[IR]
         w = np.zeros(3) if self.wind_now is None else np.asarray(self.wind_now, float)
+        if self.air_max is not None and np.linalg.norm(w) > 0:
+            # trust the wind only up to an airspeed the model was fitted for
+            va = v - w
+            if np.linalg.norm(va) > self.air_max and np.linalg.norm(v) < self.air_max:
+                lo, hi = 0.0, 1.0
+                for _ in range(20):
+                    mid = 0.5 * (lo + hi)
+                    lo, hi = (mid, hi) if np.linalg.norm(v - mid * w) <= self.air_max else (lo, mid)
+                w = lo * w
         vb = R.T @ (v - w)                                # the airflow, body
         self.by_now, self.nose_now = R[:, 1], R[:, 0]
         # sensors: the accelerometer as the velocity's difference (world), the
@@ -318,12 +349,22 @@ class FlatINDI:
         a_c = self.kx * (p_ref - x[IP]) + self.kv * (v_ref - v) + a_ref
         n = np.linalg.norm(a_c)
         if n > self.a_max:
-            a_c *= self.a_max / n
+            if self.alt_priority:
+                ay = np.clip(a_c[1], -self.a_max, self.a_max)          # world y is up
+                h = a_c.copy(); h[1] = 0.0
+                hn = np.linalg.norm(h)
+                room = np.sqrt(max(self.a_max ** 2 - ay ** 2, 0.0))
+                if hn > room:
+                    h *= room / hn
+                a_c = h; a_c[1] = ay
+            else:
+                a_c *= self.a_max / n
         f_lpf = R @ m.force(T_lpf, d_lpf, vb)
         f_c = self.mass * (a_c - a_lpf) + f_lpf
         # solved for the air velocity (with a forecast, the wind a servo lag ahead)
         w_c = self.wind_at(tr + self.wind_lead) if (self.wind_at is not None and self.wind_lead > 0) else w
         R_c, T_c = self.attitude_thrust(f_c, v - w_c, d_lpf.sum(), R[:, 1], self.psi_at(tr), nose_hint=R[:, 0])
+        T_c = max(T_c, self.T_floor * self.mass * 9.81)
         # attitude PD with the reference's angular velocity (body)
         h = 0.01
         Rr0, Rr1 = self.ref_attitude(tr), self.ref_attitude(tr + h)
