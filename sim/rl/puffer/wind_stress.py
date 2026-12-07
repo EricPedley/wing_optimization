@@ -67,6 +67,7 @@ GRIDS["hard"] = [(0.0, s, 0.5) for s in (1.5, 2.0, 3.0, 4.0)] + [(0.0, s, 0.1) f
     [(w, 0.0, 0.5) for w in (6.0, 8.0)] + [(4.0, 1.5, 0.3)]
 # steady + gust together (the wide training model draws both)
 GRIDS["mixed"] = [(w, s, 0.3) for w, s in ((2.0, 1.0), (4.0, 1.0), (4.0, 1.5), (5.0, 1.5))]
+GRIDS["gust4"] = [(0.0, 4.0, 0.5)]               # the gust wall alone
 
 _W = {}
 

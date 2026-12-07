@@ -1240,6 +1240,63 @@ same CPU sources.
 - **flashrl** was looked at and not used: toy-env benchmarks, a single
   unclipped policy-gradient step, and days-old code.
 
+**Protein sweep and harsher fine-tunes (5.0 GPU env).** The sweep ran from
+`oracle5_b` with 300 M steps per trial and swept PPO plus the reward
+weights. After 19 trials, trial 1 was best:
+- PPO: lr 6.5e-4, γ 0.9964, λ 0.938, replay 2.9;
+- rewards: w_alive 0.18, w_pos 0.28, pos_scale 2.6.
+
+Its hard-grid result was **8/72** (gust 3: 1, gust 4: 5, sharp 3: 2), and
+**2/72** at 30 m. Then two fine-tunes from trial 1, with the same
+hyperparameters:
+1. `ft_r1_g5`: gusts up to 5 m/s, strengths drawn toward the maximum
+   (`wind_pow` 0.5).
+2. `ft_deep_long` (1 B steps, lr 3e-4, `wind_pow` 0.35, checkpoint at
+   891 M):
+   - the ground is drawn per episode from 10–60 m (`ground_max`);
+   - 60 m of drift is allowed.
+
+   The change came from a crash trace: after a ~30 m sink the earlier
+   policy kept descending, out of its training distribution.
+
+Final policy `ft_deep_long`, crashes per 32 episodes:
+
+| wind | ground 10 m | 50 m | 100 m |
+|---|---|---|---|
+| gust 1.5 / 2 (τ 0.5 s) | 0 / 0 | 0 / 0 | |
+| gust 3 (τ 0.5 s) | 3 | 0 | |
+| gust 4 (τ 0.5 s) | 17 | 1 | **0** |
+| sharp 2 / 3 (τ 0.1 s) | 0 / 10 | 0 / 0 | |
+| steady 6 / 8 | 0 / 0 | | |
+| steady 4 + gust 1.5 | 0 | | |
+
+- **Below 3 m/s gust std, nothing crashes even 10 m up.** That is 0/192 over
+  six conditions, including steady 8 m/s.
+- **Given enough altitude, nothing crashes in any condition.** Gusts of 3 m/s
+  need 50 m and gusts of 4 m/s need 100 m.
+- Median max drift is ~3 m up to 2 m/s gusts, 7–8 m at 3 m/s and 10–15 m at
+  4 m/s.
+
+**What's left is the airframe, not the policy.**
+- A survival-only fine-tune (w_pos 0.05, no velocity term) crashes as often
+  as the tracking objective on the GPU eval: 13% vs 12.5% at 10 m. Reward
+  balance is not what limits it.
+- At full throttle from hover, the 77 g airframe accelerates upward at only
+  ~3.4 m/s² (trims at 0.69 PWM, so T/W ≈ 1.35). Its climb rate levels off near
+  4 m/s.
+- The 4 m/s gust std applies to all three axes, so 8 m/s downdrafts are
+  routine. The traces show full throttle and still sinking in the hover lobe.
+- For scale, the MIL-F-8785C low-altitude model puts the vertical gust std
+  at ~2.3 m/s even in *severe* turbulence. A gust std of 3–4 m/s on all three
+  axes is beyond that.
+
+Notes:
+- `ts_evalw.sh MODEL BIN` is the GPU-env eval used for checkpoint selection.
+  The in-process end-of-training eval after GPU training reports a crash rate
+  of 1.0 regardless of the policy, so sweeps run with `eval_episodes=0`.
+- A 2 B-step fine-tune at lr 2e-3 (`oracle5_c`) collapsed. Shorter fine-tunes
+  with checkpoint selection were the method that worked.
+
 ## 6. Comparison (same plant, same figure-eight, true state)
 
 Run with `python -m sim.flat_indi.compare --random 12`. The figure-eight is 2 laps
