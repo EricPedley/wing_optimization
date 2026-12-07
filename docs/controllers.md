@@ -1165,6 +1165,81 @@ the path of the survivors, m):
   slows the lap 2–2.8× and halves the drift, without changing the crashes.
 - **Noise:** 8 episodes a cell; differences of one or two are noise.
 
+### 5e-5. Hill-climbing wind robustness (overnight 2026-12-06/07)
+
+**Target:** zero crashes on the physical wind grid (`wind_stress --physical
+--grid hard`: the ground 10 m below the lap, drift allowed).
+
+**INDI variants** (`--indi NAME=JSON`, the five failing conditions, 40
+episodes each; crashes):
+
+| variant | crashes |
+|---|---|
+| wind-aware INDI with the forecast (`indi_wf`, 60 ms lead) | 16 |
+| + thrust floor 0.5 / 0.8 of the weight | 39 / 40 |
+| + PWM floor 0.3 | 17 |
+| aero airspeed capped at 6 / 4 m/s | 18 / 18 |
+| weathervane heading (`heading="air"`) | 29 |
+| altitude-priority acceleration clipping | 18 |
+| **30 ms wind lead** (`indi_vl3`) | **12** |
+
+- **Thrust floor:** breaks wing-borne flight, where the right thrust is about
+  zero.
+- **Weathervane:** puts a hover-lobe crosswind on the wrong axis.
+
+Traces of the wind-aware INDI's crashes show the hover lobe at −70 to −150°
+of flow angle, with the elevons bang-bang and the thrust cut to its floor. The
+model, shown the true airflow, extrapolates far outside its fitted envelope.
+
+**RL with the oracle wind** (`TS_WIND_OBS`: the true wind now and 0.25 / 0.5 /
+1 s ahead, body frame). Training:
+- a survival objective: episodes end only on a ground strike, a spin or 30 m
+  off, with mostly an alive reward;
+- wind up to 8 m/s steady and 4 m/s gusts;
+- fine-tuned from `track_surv`, its encoder padded with zero columns.
+
+Crashes / 8 on the hard grid:
+
+| wind | best INDI (`indi_vl3`) | oracle, 600 M (4.0) | oracle +1 B (5.0 GPU) | + path following, +1 B |
+|---|---|---|---|---|
+| gust 1.5 | 0 | 0 | 0 | 0 |
+| gust 2 | 2 | 0 | 0 | 1 |
+| gust 3 | 7 | 7 | 3 | 3 |
+| gust 4 | 8 | 8 | 6 | 7 |
+| sharp 2 (τ 0.1 s) | 2 | 4 | 3 | 1 |
+| sharp 3 (τ 0.1 s) | 8 | 8 | 7 | 6 |
+| steady 6 | 0 | 1 | 0 | 0 |
+| steady 8 | 1 | 7 | 4 | 2 |
+| steady 4 + gust 1.5 | 0 | 1 | 0 | 1 |
+| **total / 72** | 28 | 36 | 23 | **21** |
+
+- **Training length is the lever.** 1 B more steps took the 3 m/s gusts from
+  7/8 to 3/8 crashes, so the gust "wall" of §5e was partly undertraining.
+- **Path following** (`ref_sync`: the reference re-phased to the airframe's
+  progress along the lap, where it is flown above 2 m/s) fixes the strong
+  steady wind. The policy no longer chases a timetable a headwind makes
+  impossible: steady 8 m/s goes 4 → 2.
+
+**Speed: PufferLib 5.0 and a CUDA env.** Experiments got cheaper by porting
+the env to PufferLib 5.0 (`~/code/PufferLib5`, branch `eric/tailsitter5`). 5.0
+is a native C/CUDA trainer with CUDA-backend envs. The GPU env uses one warp
+per airframe in the vortex-lattice aero and a float core generated from the
+same CPU sources.
+
+| | steps / s |
+|---|---|
+| 4.0, CPU env (14 threads) | ~150 k |
+| 5.0, CPU env | ~130 k (needs `-O3` for nvcc: its default `-O2` overrides the host flags, 3× slower) |
+| 5.0, GPU env, one thread per airframe | ~230–315 k |
+| 5.0, GPU env, one warp per airframe | **~420–475 k** (env kernel alone ~800 k) |
+
+- **Parity:** `final600` evaluates the same on the CPU and GPU envs (score
+  0.920 / 0.919, crash 1.5 / 1.6%, 0.33 m).
+- **5.0's PPO from scratch** matches 4.0: 0.908 at 189 M against 0.90 at
+  200 M.
+- **flashrl** was looked at and not used: toy-env benchmarks, a single
+  unclipped policy-gradient step, and days-old code.
+
 ## 6. Comparison (same plant, same figure-eight, true state)
 
 Run with `python -m sim.flat_indi.compare --random 12`. The figure-eight is 2 laps
