@@ -396,7 +396,7 @@ def main():
     ap.add_argument("--workers", type=int, default=15)
     ap.add_argument("--seed0", type=int, default=200)
     ap.add_argument("--out", default=None)
-    ap.add_argument("--pol", action="append", default=[], help="NAME=PATH (NAME track* or student*)")
+    ap.add_argument("--pol", action="append", default=[], help="NAME=PATH[@HIDDENxLAYERS] (NAME track* or student*)")
     ap.add_argument("--est", action="store_true", help="controllers fly on the GPS-aided INS estimate "
                     "(ts_ins.h: 10 Hz M10 GPS, IMU, no baro / mag), not the true state; no oracle wind")
     ap.add_argument("--no-oracle", action="store_true", help="trackw*: zeros for the oracle wind, true state")
@@ -410,7 +410,12 @@ def main():
     for spec in a.pol:
         name, path = spec.split("=", 1)
         base = "track" if name.startswith("track") else "student"   # trackw*: the tracking interface too
-        extra[name] = dict(POL[base], path=os.path.abspath(os.path.expanduser(path)))
+        size = {}
+        if "@" in path:                     # PATH@HIDDENxLAYERS, e.g. student.bin@64x2
+            path, hl = path.rsplit("@", 1)
+            h, l = hl.split("x")
+            size = dict(hidden=int(h), layers=int(l))
+        extra[name] = dict(POL[base], path=os.path.abspath(os.path.expanduser(path)), **size)
     POL.update(extra)
     variants = {}
     for spec in a.indi:

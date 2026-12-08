@@ -1403,6 +1403,98 @@ worktree `~/code/flap_simulation-wt/_simitl_rnn`.
   weights, int8 possible), add an estimator (GPS + baro + accel), and train
   with that estimator's noise.
 
+### 5g. Flying on the flight controller's sensors (GPS + IMU, no baro or magnetometer)
+
+The FC has a gyro, an accelerometer and an HGLRC M100 mini GPS. The GPS is a
+u-blox M10 at 10 Hz, switched to UBX for 3D velocity. There is no baro and
+no magnetometer.
+
+**The estimator: `ts_ins.h` (PufferLib5 `ocean/tailsitter`).** One header,
+used unchanged by the training env, the bench and the firmware.
+- **Sensor model:**
+  - gyro and accelerometer with per-episode biases and white noise
+    (vibration-level);
+  - GPS every 25 control steps (10 Hz), 100 ms old;
+  - GPS position error: a Gauss-Markov drift (0.8 m horizontal, 1.5 m
+    vertical, τ 60 s) plus 0.2 m of white noise;
+  - GPS velocity noise: 0.08 m/s horizontal, 0.15 m/s vertical.
+- **Filter:** a 15-state error-state EKF (position, velocity, attitude,
+  gyro bias, accel bias). It propagates the IMU at 250 Hz and corrects with
+  GPS position and velocity: each fix is compared with the estimate from
+  100 ms back, and the correction is applied now.
+- **Height:** comes from GPS altitude, GPS vertical velocity and the
+  accelerometer.
+- **Heading:** comes from accelerations, i.e. GPS velocity against the
+  integrated accelerometer. The lap is defined in the estimator's own frame
+  and anchored at engage, so absolute heading never matters.
+
+Over laps the estimate errs by 0.4–0.75 m RMS in position (0.25–0.55 m in
+height), 0.09 m/s in velocity and 1–2° in attitude.
+
+**What the estimate costs.** `ft_dryden` on the JAX Dryden grid, crashes / 96:
+
+| | crashes |
+|---|---|
+| true state, oracle wind (§5e-6) | 3 |
+| true state, no oracle wind | 19 |
+| INS estimate (no oracle in flight) | 24 |
+
+Most of the loss is the oracle wind, not the estimator. Without it, the
+policy is blown off by strong mean winds (W20 ≥ 6).
+
+**Retraining on the estimate.** Env flags:
+- `ins=1`: the policy observes the INS estimate; reward and crashes stay on
+  the true state;
+- `ins_scale=2`: the sensor noise is randomized ×0.5–2 per episode;
+- `oracle=0`: the wind observation is zeros.
+
+Training:
+- **Teacher `ft_ins`:** `ft_dryden` fine-tuned for 1 B steps in Dryden wind
+  with these flags.
+- **Student `student64`:** a 2 × 64 MinGRU with 29k weights, 14× fewer.
+  `ts_distill5.py` builds it by DAgger compression; teacher and student see
+  the same INS observation. That took 150 iterations, ~30 min.
+
+| | GPU eval crash (W20 ≤ 8 / ≤ 4) | JAX Dryden grid, estimate: crashes / 96 |
+|---|---|---|
+| `ft_dryden` (oracle-trained) | 10.4% / – | 24 |
+| `ft_ins` (2 × 256) | 6.1% / 0.2% | 18 |
+| **`student64` (2 × 64)** | **5.2% / 0.2%** | **8** |
+
+`student64` has no crashes for W20 ≤ 4. Its mean path distance is 0.8–1 m
+at W20 = 2 and 1.5–2 m at W20 = 4. From W20 = 6 it survives mostly but is
+blown off the lap.
+
+**In Betaflight (SITL), on its own sensors.**
+- **Estimator inputs:** the firmware runs `ts_ins.h` on Betaflight's own
+  `gyro.gyroADCf` and `acc.accADC`, mapped from Betaflight body axes to the
+  plant's.
+- **GPS:** SimITL's `bf.cpp` emulates the M10 from the true motion with the
+  same model and hands fixes to the firmware (`rnnPolicyGpsFix`).
+- **Eeprom:** the SITL copy zeroes the real FC's `acc_calibration`. Its
+  -4104-count z offset would otherwise bias SITL's ideal accelerometer.
+
+| in Betaflight SITL | lap | path distance mean / max |
+|---|---|---|
+| 2 × 256, true state (§5f) | 22.39 s | 0.49 / 0.93 m |
+| 2 × 256 `ft_dryden`, firmware INS | – | 0.67 / 2.37 m |
+| **`student64`, firmware INS** | **22.11 s** | **0.49 / 1.03 m** |
+
+The firmware's estimate errs by 0.3 / 0.17 / 0.22 m RMS (x / height / z).
+
+**Toward the real FC**
+- **Done:** inference is 7.9 µs per step on the host, 18× faster than the
+  2 × 256 policy. The weights are 116 KB.
+- **Lap table:** the reference (6126 samples × 22 floats, ~540 KB) is now the
+  flash problem and needs downsampling (e.g. 50 Hz + interpolation, ~110 KB).
+- **Hardware GPS:** `rnnPolicyGpsFix` needs UBX NAV-PVT NED mapped into the
+  estimator frame. Its 100 ms latency should be checked against the real
+  module.
+- **Start-up:** the filter should run from power-up and converge on the
+  ground; SITL starts it from the true state.
+- **Speed:** the EKF on one GPU lane drops training from ~575k to ~420k
+  steps/s.
+
 ## 6. Comparison (same plant, same figure-eight, true state)
 
 Run with `python -m sim.flat_indi.compare --random 12`. The figure-eight is 2 laps
