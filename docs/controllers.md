@@ -1594,6 +1594,85 @@ Crashes were ≈ 0 for all.
 - Course selection: upload the gate list per flight. Any feasible loop the
   planner can produce is in distribution for `wp64_gen`.
 
+### 5i. The estimator: heading from a standing start, and wind
+
+**Heading without a magnetometer (SITL).** SITL can start the firmware's
+filter with its heading off the truth by `RNN_YAW0_DEG`, with
+`RNN_YAW_SIGMA_DEG` as its prior. Everything else starts from the truth. The
+policy is `wp64_gen`, flying the oblong lap in SITL on Betaflight's sensors.
+
+| start heading error (prior σ) | error at 1 s | 3 s | 6 s | < 5° for good from | path mean / max |
+|---|---|---|---|---|---|
+| 0° (σ 180°) | −63° | −18° | 3° | 9.0 s | 0.93 / 1.94 m |
+| 10° (σ 180°) | −51° | −19° | −16° | 9.0 s | 0.93 / 2.09 m |
+| 30° (σ 180°) | −31° | −11° | −2° | 7.3 s | 1.00 / 2.21 m |
+| 90° (σ 180°) | 69° | 50° | −7° | 14.9 s | 1.20 / 2.50 m |
+| 180° (σ 180°) | −76° | 0.5° | 11° | 8.0 s | 1.07 / 2.18 m |
+| 30° (σ 3°, overconfident) | 28° | 22° | −8° | 6.6 s | 0.94 / 2.23 m |
+
+The converged-start reference is 0.99 / 2.21 m.
+- **No crash from any heading.** The lap starts slowly around the hover
+  point. Its first gentle accelerations let GPS velocity pull the heading
+  in, within 3–15 s, before the fast legs.
+- **A wide prior has a cost.** With σ = 180° even a correct start swings to
+  −63° in the first second: noisy GPS updates spin the heading while it's
+  barely observable in hover.
+- **Better start-ups:** a yaw-hypothesis bank (PX4's EKF-GSF), or a moderate
+  prior from a heading the pilot sets at takeoff.
+- **Not tested:** a takeoff from the ground. SITL releases the airframe in a
+  hover.
+
+**Wind.** GPS + IMU alone can't see the air. Wind (the oracle input) was the
+main loss when flying on sensors (§5g: 3 → 19 Dryden crashes). The filter
+now estimates it as in ArduPilot EKF3's drag fusion (`ts_ins.h`
+`ts_ins_aero`, env `wind_est=1`):
+- **States:** 3 wind states (18 states in all), each a random walk.
+- **Measurement:** every 20 ms the accelerometer's mean, body x and z,
+  against a force model's specific force. The model's inputs are body
+  airspeed = Rᵀ(v − w), thrust per side from the measured rpm, and the
+  elevons. The Jacobian is by finite differences.
+- **Update:** Schmidt-style, wind only. The full update let model error tilt
+  the attitude estimate, 1.5° → 3–5.5°.
+- **Policy input:** the estimate fills the policy's wind slots (now and all
+  look-ahead slots).
+
+**The force model matters most.** FlatINDI's phi model is fine for INDI
+(feedback absorbs its error), but in flight its z specific force is biased
+by +2 to +5 m/s² (std 2–4). Wind estimates from it were 1.2–4.5 m/s off.
+`sim/rl/puffer/fit_force.py` fits an estimation model instead:
+- **What it is:** linear in 16 features of body airspeed, thrust and
+  elevons.
+- **What it's fitted on:** the true specific force over closed-loop Dryden
+  flights, i.e. the states the policy actually visits. It is stored as
+  tailsitter.dat's `fmodel` record.
+- **Held-out residual:** x 0.17 m/s², z 0.85 m/s², unbiased at every
+  airspeed.
+- **Resulting wind error:** 0.9–1.1 m/s RMS at W20 ≤ 4, which includes gusts
+  the filter lags, and 1.5–1.8 m/s at W20 = 6.
+
+**Results.** Dryden grid, on the estimate:
+
+| | JAX Dryden grid: crashes / 96 | W20 ≤ 4: mean path distance | GPU eval W20 ≤ 8: crash / rms |
+|---|---|---|---|
+| `ft_ins` (no wind information) | 18 | 0.8–2.1 m | 6.1% / 5.13 m |
+| `wp64` / `student64` (distilled, no wind) | 6 / 8 | 1.0–2.4 / 0.8–2.0 m | |
+| `ft_dryden` + wind estimate (not retrained) | 4 | 0.7–1.1 m | 4.1% / 3.42 m |
+| **`ft_westim`** (trained with the estimate, 1 B) | **5** (all W20 = 8) | **0.66–0.78 m** | **3.2% / 3.00 m** |
+| `ft_dryden` + true wind (oracle, §5e-6) | 3 | | |
+
+The wind estimate recovers nearly all of the oracle's benefit.
+
+**In Betaflight (SITL).** The firmware fuses the same model on Betaflight's
+accelerometer (`export_bf.py --wind-est`, `RNN_WIND_EST`). `ft_westim` flies
+the lap at 22.10 s, 0.55 / 1.02 m.
+
+**Caveat:** SimITL has no wind, yet the estimate reads 1.1 m/s RMS (max
+2.7) of it. The model was fitted to the JAX plant's flights, and SimITL's
+specific force and accelerometer path differ a little. On the real airframe
+the model must be refitted to flight logs: accelerometer, GPS, rpm and
+elevons with known-calm segments. That's the analogue of what Betaflight's
+ad-hoc airspeed estimator is tuned on.
+
 ## 6. Comparison (same plant, same figure-eight, true state)
 
 Run with `python -m sim.flat_indi.compare --random 12`. The figure-eight is 2 laps
