@@ -54,7 +54,11 @@ def main():
     ap.add_argument("src_main", help="betaflight src/main (with the exported rnn_policy_data.{h,c})")
     ap.add_argument("--kind", default="trackwf")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--hidden", type=int, default=256)
+    ap.add_argument("--layers", type=int, default=2)
     a = ap.parse_args()
+    if a.kind == "wp":
+        return check_wp(a)
     name = a.kind + "_chk"
     WS.POL[name] = dict(WS.POL["track"], path=os.path.abspath(a.policy))
     ep = WS.episode(a.seed, 0.0, 0.0, 0.5, False)          # no wind: SITL has none
@@ -99,6 +103,39 @@ def main():
         B.RNNController = orig
     print(f"closed loop, the port on the JAX plant: lap {rc['lap']} s, mean dev {rc['dev_mean']:.3f} m, "
           f"max {rc['dev_max']:.3f} m, crashed {rc['failed']}")
+
+
+def check_wp(a):
+    """The waypoint port (export_bf --kind wp) against the bench's waypoint path
+    (bench_wp.WPLib: the 4.0 env's gates and observation, the numpy MinGRU,
+    the action about the trim) on a recorded windless lap flown by the student."""
+    from sim.rl.puffer import bench_wp as BW
+    name = "student_chk"
+    pol = dict(WS.POL["student"], path=os.path.abspath(a.policy), hidden=a.hidden, layers=a.layers)
+    WS.POL[name] = pol
+    ep = WS.episode(a.seed, 0.0, 0.0, 0.5, False)
+    r = WS.run(name, ep, False, physical=True, record=True)
+    X = r["trace"][:, 1:20]
+    print(f"student lap (bench): lap {r['lap']} s, mean dev {r['dev_mean']:.3f} m, max {r['dev_max']:.3f} m")
+    lib = BW.WPLib(pol["act_el"], pol["act_pwm"], 1.0)
+    lib.reset()
+    pi = B.MinGRUPolicy(pol["path"], lib.n_obs, 4, a.hidden, a.layers)
+    bf = BFPolicy(a.src_main)
+    W = B._setup()
+    bf.reset(np.asarray(W["traj"](0.0)[0], float))
+    a_prev = np.zeros(4)
+    du = []
+    for k, x in enumerate(X):
+        if k:
+            lib.gate(X[k - 1][0:3], x[0:3])          # the gate advances on the crossing, as the port's
+        act, _ = pi(lib.obs(x, a_prev))
+        a_prev = act
+        ub = lib.command(act)
+        uf = bf.step(x)
+        du.append(np.abs(uf - ub))
+    du = np.array(du)
+    print(f"open loop, {len(X)} steps: |du| max elevon {du[:, :2].max():.2e} deg, PWM {du[:, 2:].max():.2e}; "
+          f"mean elevon {du[:, :2].mean():.2e} deg")
 
 
 if __name__ == "__main__":

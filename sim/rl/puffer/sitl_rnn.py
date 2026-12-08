@@ -81,6 +81,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("policy")
     ap.add_argument("--kind", default="trackwf")
+    ap.add_argument("--hidden", type=int, default=256)
+    ap.add_argument("--layers", type=int, default=2)
     ap.add_argument("--T", type=float, default=26.0)
     ap.add_argument("--hold", type=float, default=2.0)
     ap.add_argument("--out", default=None, help="top-down / altitude comparison figure")
@@ -91,7 +93,8 @@ def main():
 
     # the same policy on the JAX plant, no wind
     name = a.kind + "_jax"
-    WS.POL[name] = dict(WS.POL["track"], path=os.path.abspath(a.policy))
+    base = "student" if a.kind.startswith("student") else "track"     # student*: the waypoint policy
+    WS.POL[name] = dict(WS.POL[base], path=os.path.abspath(a.policy), hidden=a.hidden, layers=a.layers)
     r = WS.run(name, WS.episode(0, 0.0, 0.0, 0.5, False), False, physical=True, record=True)
     Pj = r["trace"][:, 1:4]
     print(f"JAX plant:  lap {r['lap']} s, path distance mean {r['dev_mean']:.3f} m, max {r['dev_max']:.3f} m")
