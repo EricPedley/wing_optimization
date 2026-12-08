@@ -266,7 +266,7 @@ def run(kind, ep, model, physical=False, record=False):
         ctrl = B.make_controller("rnn", W, POL[kind])
     else:
         pol = POL[kind]
-        pi = B.MinGRUPolicy(pol["path"], lib.n_obs, 4, pol["hidden"], pol["layers"])
+        pi = B.MinGRUPolicy(pol["path"], lib.n_obs + pol.get("extra_obs", 0), 4, pol["hidden"], pol["layers"])
         a_prev = np.zeros(4)
     x = W["xs"].copy()
     p0, v0, _ = traj(0.0)
@@ -306,7 +306,15 @@ def run(kind, ep, model, physical=False, record=False):
                 wv[:] = np.tile(w_est, 4)   # ... but the filter's own wind estimate, held
             libw.lib.tsb_set_wind(wv.ctypes.data_as(B.ctypes.POINTER(B.ctypes.c_double)))                # what an airspeed sensor / estimator sees now
         if kind.startswith("student"):
-            a, _ = pi(lib.obs(xe, a_prev))      # (gates advance on the true crossings: lib.gate below)
+            ob = lib.obs(xe, a_prev)           # (gates advance on the true crossings: lib.gate below)
+            if pi.We.shape[1] == len(ob) + 3:  # a wind-aware student: + the INS's wind estimate (body, /5)
+                w_ = w_est if (EST is not None and est_wind) else np.zeros(3)
+                q0, q1, q2, q3 = xe[6:10]
+                Rq = np.array([[1 - 2 * (q2 * q2 + q3 * q3), 2 * (q1 * q2 - q0 * q3), 2 * (q1 * q3 + q0 * q2)],
+                               [2 * (q1 * q2 + q0 * q3), 1 - 2 * (q1 * q1 + q3 * q3), 2 * (q2 * q3 - q0 * q1)],
+                               [2 * (q1 * q3 - q0 * q2), 2 * (q2 * q3 + q0 * q1), 1 - 2 * (q1 * q1 + q2 * q2)]])
+                ob = np.r_[ob, Rq.T @ w_ / 5.0]
+            a, _ = pi(ob)
             a_prev = a
             u = lib.command(a)
         else:
@@ -425,10 +433,11 @@ def main():
         name, path = spec.split("=", 1)
         base = "track" if name.startswith("track") else "student"   # trackw*: the tracking interface too
         size = {}
-        if "@" in path:                     # PATH@HIDDENxLAYERS, e.g. student.bin@64x2
+        if "@" in path:                     # PATH@HIDDENxLAYERS[w], e.g. student.bin@64x2 (w: + the wind estimate)
             path, hl = path.rsplit("@", 1)
-            h, l = hl.split("x")
-            size = dict(hidden=int(h), layers=int(l))
+            wind_in = hl.endswith("w")
+            h, l = hl.rstrip("w").split("x")
+            size = dict(hidden=int(h), layers=int(l), extra_obs=3 if wind_in else 0)
         extra[name] = dict(POL[base], path=os.path.abspath(os.path.expanduser(path)), **size)
     POL.update(extra)
     variants = {}
