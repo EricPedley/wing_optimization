@@ -1673,6 +1673,43 @@ the model must be refitted to flight logs: accelerometer, GPS, rpm and
 elevons with known-calm segments. That's the analogue of what Betaflight's
 ad-hoc airspeed estimator is tuned on.
 
+### 5j. The wind estimate in the waypoint student
+
+`ft_westim` (§5i) was distilled into the gates-only student, keeping the
+course generalization:
+- **Teacher `ft_westim_gen`:** `ft_westim` fine-tuned on the lap plus the 300
+  courses (~400 M steps, `course_mode=2`). On held-out courses it tracks at
+  1.39 m RMS, against 2.10 m for `ft_gen` without the wind estimate.
+- **Student `wp64w_gen`:** 2 × 64, 45 inputs: the 42 gate observations plus
+  the INS wind estimate in the body frame (/5 m/s). It starts from
+  `wp64_gen` with zero encoder columns for the wind. It was distilled by
+  DAgger over the courses with the wind estimator on (`ts_distill_wp.py
+  --wind-est 1`), 200 iterations.
+
+| 40 held-out courses | W20 ≤ 4: crashes / 10 s, gate error median, > 2 m | W20 ≤ 8: same |
+|---|---|---|
+| `wp64_gen` (no wind) | 0.000, 1.34 m, 30% | 0.044, 1.65 m, 42% |
+| **`wp64w_gen`** | 0.001, **1.01 m, 17%** | **0.022, 1.14 m, 25%** |
+| teacher `ft_westim_gen` | 0.004, 1.07 m, 20% | 0.032, 1.11 m, 26% |
+
+| JAX Dryden grid on the INS (+ wind estimate) | crashes / 96 | W20 ≤ 4: mean path distance |
+|---|---|---|
+| `wp64` (lap only, no wind) | 6 | 1.0–2.4 m |
+| `ft_westim` (2 × 256, tracking, the lap) | 5 | 0.66–0.78 m |
+| **`wp64w_gen`** (2 × 64, gates only, any course) | **1** | 0.86–1.31 m |
+| `ft_dryden` + true wind (§5e-6) | 3 | |
+
+- **Fewest crashes on the grid.** `wp64w_gen` has the fewest crashes of any
+  policy so far, including the oracle-wind one. At W20 = 8 it gets blown
+  far off but survives.
+- **It tracks looser than the lap-specific tracker,** at the lap's slow
+  finish especially.
+
+**SITL** (the firmware's current data, `export_bf.py --kind wp --ins
+--wind-est`, 109 KB): the oblong at 0.76 / 1.47 m path mean / max. It
+passes 18 gates; the true-position checker misses the slow final gate as in
+§5h. The phantom wind in calm SITL is 0.6 m/s RMS.
+
 ## 6. Comparison (same plant, same figure-eight, true state)
 
 Run with `python -m sim.flat_indi.compare --random 12`. The figure-eight is 2 laps
