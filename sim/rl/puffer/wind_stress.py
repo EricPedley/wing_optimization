@@ -299,7 +299,7 @@ def run(kind, ep, model, physical=False, record=False):
                 wv[:] = 0.0                 # flying on its sensors: no oracle wind
             libw.lib.tsb_set_wind(wv.ctypes.data_as(B.ctypes.POINTER(B.ctypes.c_double)))                # what an airspeed sensor / estimator sees now
         if kind.startswith("student"):
-            a, _ = pi(lib.obs(xn, a_prev))
+            a, _ = pi(lib.obs(xe, a_prev))      # (gates advance on the true crossings: lib.gate below)
             a_prev = a
             u = lib.command(a)
         else:
