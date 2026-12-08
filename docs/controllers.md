@@ -1486,7 +1486,9 @@ The firmware's estimate errs by 0.3 / 0.17 / 0.22 m RMS (x / height / z).
 - **Done:** inference is 7.9 µs per step on the host, 18× faster than the
   2 × 256 policy. The weights are 116 KB.
 - **Lap table:** the reference (6126 samples × 22 floats, ~540 KB) is now the
-  flash problem and needs downsampling (e.g. 50 Hz + interpolation, ~110 KB).
+  flash problem. The waypoint student (§5h) removes it. A tracking policy
+  would need it downsampled: everything but one elevon step at the lap's end
+  interpolates to < 1 mm at 10 Hz cubic, ~47 KB.
 - **Hardware GPS:** `rnnPolicyGpsFix` needs UBX NAV-PVT NED mapped into the
   estimator frame. Its 100 ms latency should be checked against the real
   module.
@@ -1494,6 +1496,103 @@ The firmware's estimate errs by 0.3 / 0.17 / 0.22 m RMS (x / height / z).
   ground; SITL starts it from the true state.
 - **Speed:** the EKF on one GPU lane drops training from ~575k to ~420k
   steps/s.
+
+### 5h. Waypoints only, and generalizing across courses
+
+**The student sees gates, not a reference trajectory.**
+- **Inputs:** the next 3 gates (position, plane normal, the plan's speed
+  into each), plus velocity, attitude, body rates, rpm and its previous
+  action, all from the INS estimate.
+- **Outputs:** elevons and PWM about the hover trim.
+- **Training:** distilled by DAgger from a tracking teacher. The teacher
+  sees the reference, the student the gates, both of the same estimated
+  state (`ts_wp.h`, `distill_wp_lib.c`, `ts_distill_wp.py`).
+- **Firmware data:** only the gate list. The flight code needs no planner and
+  no lap table.
+
+**On the oblong lap.** `wp64` is a 2 × 64 MinGRU (28k weights) distilled from
+`ft_ins`.
+
+| on the INS estimate, no oracle wind | JAX Dryden grid: crashes / 96 | W20 ≤ 4: mean path distance |
+|---|---|---|
+| `ft_ins` (2 × 256, tracking) | 18 | |
+| `student64` (2 × 64, tracking) | 8 | 0.8–2.0 m |
+| **`wp64` (2 × 64, gates only)** | **6** | 1.0–2.4 m |
+
+In the C env with wide wind, `wp64` crashes less than its teacher (0.10 vs
+0.16 per 10 s flown), with gate error median 1.7 m against the teacher's
+1.4 m.
+
+**Random courses** (`sim/rl/puffer/courses.py`). Each course:
+- **Shape:** a closed loop of 6–10 points on a jittered, rotated ellipse
+  (15–35 × 6–15 m, ±2 m height), flown either way.
+- **Ends:** a hover start and finish 4–6 m off the loop.
+- **Speeds:** from a lateral-acceleration budget on the local turn radius,
+  capped at 7–11 m/s.
+- **Planning:** the same as the oblong lap (min-snap, time-fitted for
+  feasibility). All 300 training courses (laps 17–72 s) and all 40 held-out
+  courses (other seeds) were feasible, at ~70 s of planning per course.
+- **In the env:** `$TAILSITTER_COURSES` with `course_mode` (0 the lap,
+  1 random courses, 2 any) draws a course per episode. Reference pointers
+  are per env, and gates per course.
+
+**Generalist teacher, then student.** The tracker is reference-conditioned,
+so one generalist plays the "track expert" for every course. Per-course
+specialists weren't needed.
+- **Teacher `ft_gen`:** `ft_ins` fine-tuned for 1 B steps on the lap plus the
+  300 courses.
+- **Student `wp64_gen`:** `wp64` distilled further from `ft_gen` over the
+  courses.
+
+Evaluation: W20 ≤ 4, INS estimate, no oracle wind; 12 s segments mostly
+started mid-course, scored at each gate's plane on the true position.
+Crashes were ≈ 0 for all.
+
+| tracking rms (GPU eval) | 40 held-out courses | oblong |
+|---|---|---|
+| `ft_ins` (lap only) | 2.38 m | 1.60 m |
+| `ft_gen` (lap + 300) | **2.10 m** | **1.52 m** |
+
+| gate error | held-out: median / > 2 m | oblong: median / > 2 m |
+|---|---|---|
+| `wp64` (lap only) | 2.20 m / 54% | **0.90 m / 17%** |
+| **`wp64_gen`** (300 courses) | **1.34 m / 30%** | 1.15 m / 24% |
+| `ft_gen` (teacher, full reference) | 1.32 m / 33% | |
+
+- **Generalization works:** on courses it has never seen, the waypoint
+  student matches its full-reference teacher.
+- **The lap-only student** flies unseen courses without crashing but misses
+  gates by much more.
+- **Cost:** generality costs ~0.25 m on the oblong.
+
+**In Betaflight (SITL).** The firmware has a waypoint mode (`RNN_WP`,
+`export_bf.py --kind wp`).
+- **Gates:** the gate list is anchored where the policy engages. The next
+  gate advances when the estimated position crosses its plane. The
+  observation and action mapping are `ts_wp.h`'s.
+- **Host parity:** against the bench's waypoint path, the max elevon
+  difference is 8e-4° (`check_bf.py --kind wp`).
+- **Cost:** 9.8 µs per step on the host. All the data is 108 KB (weights +
+  19 gates), against ~650 KB for the tracking version.
+
+| oblong lap, on Betaflight's gyro / accel + the emulated M10 | lap | path distance mean / max |
+|---|---|---|
+| tracking `student64` (§5g) | 22.11 s | 0.49 / 1.03 m |
+| **waypoint `wp64_gen`** (the firmware's data) | **24.41 s** | 0.99 / 2.21 m |
+| waypoint `wp64` (lap only) | gates 1–16 by 19.9 s | 0.62 / 1.25 m |
+
+- **`wp64_gen` vs the JAX plant:** the same policy on the true state flies
+  24.61 s, 0.95 / 2.31 m.
+- **`wp64`'s last two gates:** these are the finish's slow hover gates. The
+  firmware's gate counter (on the estimate) registered them and started a
+  second lap; the true-position checker did not, within the estimator's
+  ~0.5 m error. A waypoint policy with a looping gate list keeps lapping.
+  Landing or holding at the finish would need a "stop" gate.
+
+**What is left for hardware**
+- The UBX NED mapping and EKF start-up (§5g).
+- Course selection: upload the gate list per flight. Any feasible loop the
+  planner can produce is in distribution for `wp64_gen`.
 
 ## 6. Comparison (same plant, same figure-eight, true state)
 
