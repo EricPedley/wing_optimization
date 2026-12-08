@@ -77,6 +77,21 @@ def load_gates(data=B.DATA):
                 p=g[:, 0:3], nrm=g[:, 3:6], v=g[:, 6])
 
 
+def load_fmodel(data=B.DATA):
+    """tailsitter.dat's fmodel record (fit_force.py), or zeros."""
+    import struct
+    d = open(data, "rb").read()
+    o = 0
+    while o < len(d):
+        n = struct.unpack("<i", d[o:o + 4])[0]
+        nm = d[o + 4:o + 4 + n].decode()
+        c = struct.unpack("<i", d[o + 4 + n:o + 8 + n])[0]
+        if nm == "fmodel":
+            return np.frombuffer(d[o + 8 + n:o + 8 + n + 8 * c], "<f8")
+        o += 8 + n + 8 * c
+    return np.zeros(33)
+
+
 def load_reference(data=B.DATA):
     """The env's reference as it loads it: n_ref, ctrl_dt, emax, rpm trims, pva, R, u, PWM floor."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -112,6 +127,8 @@ def main():
     ap.add_argument("--kind", default="trackwf", choices=("track", "trackf", "trackw", "trackwf", "wp"))
     ap.add_argument("--ins", action="store_true", help="the policy flies on the GPS-aided INS (ts_ins.h, copied "
                     "into the firmware): Betaflight's gyro / accel + the platform's GPS fixes; oracle wind zeros")
+    ap.add_argument("--wind-est", action="store_true", help="with --ins: the INS estimates the wind (the fmodel "
+                    "record's force model, fit_force.py) and the wind observation is its estimate")
     ap.add_argument("--hidden", type=int, default=256)
     ap.add_argument("--layers", type=int, default=2)
     ap.add_argument("--act-el", type=float, default=29.334247056394815)
@@ -137,6 +154,8 @@ def main():
 #define RNN_FOLLOW {int(follow)}      /* the reference advanced per step from engage */
 #define RNN_SYNC {int(follow)}        /* ... and re-phased to the airframe's progress */
 #define RNN_INS {int(a.ins)}         /* the observation from the GPS-aided INS (flight/ts_ins.h), not the platform's state */
+#define RNN_WIND_EST {int(a.wind_est)}    /* the INS estimates the wind (rnn_fmodel); the wind observation is it */
+extern const float rnn_fmodel[33];             /* the estimation force model: 16 x, 16 z coefficients, cT */
 #define RNN_NREF {ref['n']}
 #define RNN_DT_US {round(ref['ctrl_dt'] * 1e6)}
 #define RNN_ACT_EL {cf(a.act_el)}
@@ -164,6 +183,7 @@ extern const float rnn_ref_u[RNN_NREF * 4];     /* feedforward: elevon L, R deg;
         f.write(c_array("rnn_ref_pva", ref["pva"]))
         f.write(c_array("rnn_ref_R", ref["R"]))
         f.write(c_array("rnn_ref_u", ref["u"]))
+        f.write(c_array("rnn_fmodel", load_fmodel()))
     import shutil
     shutil.copy(os.path.join(B.PUFFER5, "ocean/tailsitter/ts_ins.h"), os.path.join(a.outdir, "ts_ins.h"))
     n_par = pi.We.size + sum(w.size for w in pi.Wl) + pi.Wd.size
