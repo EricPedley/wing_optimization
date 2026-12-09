@@ -114,7 +114,8 @@ telemetry / mission protocol and the flight plan.  Built from the SimITL worktre
 
 99.8 % of flash: the default feature set does not fit with the policy (LED strip, VTX, most RX and
 telemetry protocols are out).  PG versions changed (2025.12 -> 2026.12.1): back up, flash, restore,
-then `rnn_mavlink_lines.txt`.  Everything below was tested in SITL (`sim/fc/mavlink_sitl.py linktest`,
+then `rnn_mavlink_lines.txt` (it moves ARM to AUX1 / ch5 -- ELRS MAVLink mode's only every-packet
+switch -- and puts the RNN switch on AUX5 / ch9; set the radio's switches to match).  Everything below was tested in SITL (`sim/fc/mavlink_sitl.py linktest`,
 `sim/rl/puffer/sitl_flight.py [--mavlink]`), none of it on the airframe yet.
 
 Bench, props off:
