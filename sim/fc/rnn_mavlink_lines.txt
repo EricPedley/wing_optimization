@@ -9,9 +9,9 @@ set rx_uart = UART3
 feature TELEMETRY
 # ELRS MAVLink mode forces Hybrid switches: only AUX1 (ch5) goes in every packet (ELRS's arm
 # channel); AUX2-7 are round-robin.  So ARM moves to AUX1 (move the radio's arm switch to ch5) and
-# the RNN switch (BOXRNN, permanent id 102, high = engage) goes on AUX5 (ch9), a free 2-position one
+# the RNN switch (BOXRNN, permanent id 102, high = engage) goes on AUX2 (ch6), freed by the arm move
 aux 0 0 0 1700 2100 0 0
-aux 4 102 4 1700 2100 0 0
+aux 4 102 1 1700 2100 0 0
 # the INS and the policy in the blackbox (rnn_policy.c DEBUG_RNN: position, heading, state, sigmas)
 set debug_mode = RNN
 # the INS wants UBX (NED velocity) and DShot rpm (its force model)
