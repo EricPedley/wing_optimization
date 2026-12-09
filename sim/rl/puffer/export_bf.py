@@ -48,7 +48,7 @@ int main(int argc, char **argv) {
     TSModel *m = ts_load(argv[1]);
     WPSet *w = wp_load(argv[1]);
     FILE *f = fopen(argv[2], "wb");
-    double h[8] = {w->n, m->ctrl_dt, m->emax, m->trim_x[15], m->trim_x[16], TS_PWM_MIN_WP, 0, 0};
+    double h[8] = {w->n, m->ctrl_dt, m->emax, m->trim_x[15], m->trim_x[16], TS_PWM_MIN_WP, m->servo_tau, m->servo_rate};
     fwrite(h, sizeof(double), 8, f);
     fwrite(m->trim_u, sizeof(double), 4, f);
     for (int i = 0; i < w->n; i++) {
@@ -73,7 +73,7 @@ def load_gates(data=B.DATA):
         a = np.fromfile(out, np.float64)
     n = int(a[0])
     g = a[12:12 + 7 * n].reshape(n, 7)
-    return dict(n=n, ctrl_dt=a[1], emax=a[2], rpm_trim=a[3:5], pwm_min=a[5], trim_u=a[8:12],
+    return dict(n=n, ctrl_dt=a[1], emax=a[2], rpm_trim=a[3:5], pwm_min=a[5], servo_tau=a[6], servo_rate=a[7], trim_u=a[8:12],
                 p=g[:, 0:3], nrm=g[:, 3:6], v=g[:, 6])
 
 
@@ -220,6 +220,8 @@ extern const float rnn_fmodel[33];
 #define RNN_PWM_MIN {cf(g['pwm_min'])}
 #define RNN_RPM_TRIM_R {cf(g['rpm_trim'][0])}
 #define RNN_RPM_TRIM_L {cf(g['rpm_trim'][1])}
+#define RNN_SERVO_TAU {cf(g['servo_tau'])}    /* the plant's servo: first-order lag (s) ... */
+#define RNN_SERVO_RATE {cf(g['servo_rate'])}   /* ... slew limited (deg/s): the firmware's elevon estimate */
 extern const float rnn_We[RNN_HIDDEN * RNN_OBS];
 extern const float rnn_Wl[RNN_LAYERS * 3 * RNN_HIDDEN * RNN_HIDDEN];
 extern const float rnn_Wd[(RNN_ACT + 1) * RNN_HIDDEN];

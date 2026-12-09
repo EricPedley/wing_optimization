@@ -27,11 +27,13 @@ WING = "sim/wings/pod_abs_trim.json"
 EEPROM = "sim/wings/pod_abs_trim_indi_model_bf2026.bin"   # the FC backup on Betaflight 2026.12.1 (rnn-policy); the older eeproms reset on it
 
 
-# the test copy's settings: arm on AUX1 (replay's ch5), TAILSITTER ANGLE on AUX2
-# high (the policy engages with it), INDI never (its box on AUX4, which replay lacks)
+# the test copy's settings: arm on AUX1 (replay's ch5), TAILSITTER ANGLE on AUX2 high, the
+# RNN switch (BOXRNN) on AUX3, INDI never (its box on AUX4, which replay leaves low); the
+# GPS solution from the SITL (bf.cpp's emulated M10) through the MSP provider
 SWITCHES = ["aux 0 0 0 1700 2100 0 0", "aux 1 100 1 1700 2100 0 0", "aux 2 1 4 1700 2100 0 0",
-            "aux 3 101 3 1700 2100 0 0", "set indi_engage_stick = 0",
-            "set acc_calibration = 0,0,0,1"]   # the real FC's offsets would bias SITL's ideal accelerometer
+            "aux 3 101 3 1700 2100 0 0", "aux 4 102 2 1700 2100 0 0", "set indi_engage_stick = 0",
+            "set acc_calibration = 0,0,0,1",   # the real FC's offsets would bias SITL's ideal accelerometer
+            "feature GPS", "set gps_provider = MSP"]
 
 
 def variant(dst, src=EEPROM):
@@ -45,13 +47,15 @@ def variant(dst, src=EEPROM):
     return dst
 
 
-def sitl(xs, T=26.0, hold=2.0, height=50.0, throttle=0.4232, eeprom=None, logms=4, full=False):
-    """simitl-wing replay with RNN_POLICY=1: the log {column: array}, times from release."""
+def sitl(xs, T=26.0, hold=2.0, height=50.0, throttle=0.4232, eeprom=None, logms=4, full=False, test_start=True):
+    """simitl-wing replay with RNN_POLICY=1: the log {column: array}, times from release.
+    Held at the start pose until release, then TAILSITTER ANGLE and the RNN switch go high;
+    test_start: the policy engages from the true state (the training env's converged INS)."""
     from sim import wing_tune as wt
     from sim.mpc.plant import IQ, SIM_TO_AERO, qrot
     Rsim = np.asarray(qrot(xs[IQ])) @ SIM_TO_AERO
     start = ",".join(f"{v:.6f}" for v in list(Rsim.ravel()) + [0, 0, 0, 0, 0, 0, height])
-    row = lambda t, thr, aux: [t, 0, 0, thr, 0, 0, aux, 0, 0]
+    row = lambda t, thr, aux: [t, 0, 0, thr, 0, 0, aux, aux, 0]
     sticks = [row(0, -1, -1), row(0.5, -1, -1), row(0.51, throttle, -1), row(hold - 0.01, throttle, -1),
               row(hold, throttle, 1), row(hold + T, throttle, 1)]
     with tempfile.TemporaryDirectory() as tmp:
@@ -66,7 +70,7 @@ def sitl(xs, T=26.0, hold=2.0, height=50.0, throttle=0.4232, eeprom=None, logms=
         cmd = [wt.TOOL, "replay", "--wing", os.path.abspath(WING), "--eeprom", eep, "--sticks", sp,
                "--logms", str(logms), "--start", start, "--hold", str(wt.BOOT_S + hold)]
         out = subprocess.run(cmd, cwd=tmp, capture_output=True, text=True, timeout=900,
-                             env=dict(os.environ, RNN_POLICY="1")).stdout
+                             env=dict(os.environ, RNN_POLICY="1", RNN_TEST_START="1" if test_start else "0")).stdout
     lines = out.splitlines()
     h = next(i for i, l in enumerate(lines) if l.startswith("t,armed"))
     cols = lines[h].split(",")
