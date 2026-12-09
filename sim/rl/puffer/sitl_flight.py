@@ -107,15 +107,26 @@ def fly(W, yaw0, plan, w20=0.0, wind_dir=0.0, seed=1, logms=20):
 
 
 def gates(W, P):
-    """The gates crossed along path P (n, 3), in course order from gate 1: [(index, miss m)]."""
+    """The gates crossed along path P (n, 3), in course order from gate 1, as the firmware
+    advances them: [(index, miss m)]."""
     N, n = normals(W), len(W)
     g, out = 1, []
+    # past any gate whose plane the start is already beyond (ts_wp.h wp_gate_at)
+    for _ in range(3):
+        if (P[0] - W[g]) @ N[g] < 0:
+            break
+        g = g + 1 if g + 1 < n else 1
     for k in range(1, len(P)):
         s0, s1 = (P[k - 1] - W[g]) @ N[g], (P[k] - W[g]) @ N[g]
         if s0 < 0 <= s1:
             f = -s0 / (s1 - s0)
             out.append((g, float(np.linalg.norm(P[k - 1] + f * (P[k] - P[k - 1]) - W[g]))))
+            # the next, past any close one already behind (ts_wp.h wp_advance)
             g = g + 1 if g + 1 < n else 1
+            for _ in range(2):
+                if (P[k] - W[g]) @ N[g] < 0 or np.sum((P[k] - W[g]) ** 2) > 16.0:
+                    break
+                g = g + 1 if g + 1 < n else 1
     return out
 
 
