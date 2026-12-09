@@ -1,0 +1,173 @@
+"""A whole flight in SITL, as the real one will go: the course uploaded as a
+mission (flightPlanConfig waypoints, geodetic), power-up on the ground, the
+pilot model takes off and flies some manoeuvres in TAILSITTER ANGLE while the
+firmware's estimator finds its heading and settles, flies to the course's
+start and flips the RNN switch; the policy flies the lap and the pilot turns
+it off (simitl-wing flight; flight/rnn_policy.c).
+
+    SIMITL_ROOT=<wt> PYTHONPATH=. uv run --with websocket-client python -m sim.rl.puffer.sitl_flight \
+        [--course lap|test40:3] [--w20 4 --seed 1] [--yaw-off 0] [--height 12]
+
+The firmware sees no truth: the INS runs on the SITL's IMU and its emulated M10
+(gpsSol via the MSP provider), the elevons through its servo model, the rpm from
+DShot telemetry.  Reported: when the INS levelled, found its heading, settled;
+whether the policy engaged and handed back; the gates crossed (true position,
+ts_wp.h's crossing) and their miss distances.
+"""
+
+import argparse
+import os
+import struct
+import subprocess
+import tempfile
+
+import numpy as np
+
+from sim import load_cli
+from sim import wing_tune as wt
+from sim.mpc.plant import qrot
+from sim.rl.puffer import bench as B
+from sim.rl.puffer import sitl_rnn as S
+
+COURSES = os.path.join(B.PUFFER5, "ocean/tailsitter/courses")
+LAT0, LON0, ALT0 = 484208769, 107112636, 0     # SimITL's GpsData default: the sim world's origin
+M_PER_E7 = 0.01113195
+
+
+def records(path):
+    d = open(path, "rb").read()
+    out, o = {}, 0
+    while o < len(d):
+        n = struct.unpack("<i", d[o:o + 4])[0]
+        nm = d[o + 4:o + 4 + n].decode()
+        c = struct.unpack("<i", d[o + 4 + n:o + 8 + n])[0]
+        out[nm] = np.frombuffer(d[o + 8 + n:o + 8 + n + 8 * c], "<f8")
+        o += 8 + n + 8 * c
+    return out
+
+
+def course(spec):
+    """(waypoints (n, 3) lap frame, start state, the lap's duration): 'lap' (tailsitter.dat) or 'test40:i'."""
+    if spec == "lap":
+        r, pre = records(B.DATA), ""
+    else:
+        name, i = spec.split(":")
+        r, pre = records(os.path.join(COURSES, name + ".dat")), f"c{int(i)}_"
+    n = int(r[pre + "n_wp"][0])
+    return r[pre + "wp"].reshape(n, 3), r[pre + "start_x"], float(r[pre + "wp_t"][-1])
+
+
+def normals(P):
+    """ts_wp.h's gate normals: the chord of the neighbours, wrapping the finish onto gate 1."""
+    n, N = len(P), np.zeros_like(P)
+    for i in range(n):
+        ip, inn = (n - 2 if i == 0 else i - 1), (1 if i == n - 1 else i + 1)
+        v = P[inn] - P[ip]
+        if np.linalg.norm(v) < 1e-6:
+            v = P[i] - P[ip]
+        N[i] = v / (np.linalg.norm(v) + 1e-12)
+    return N
+
+
+def waypoint_lines(W):
+    """CLI waypoint lines for sim-world positions W (x west, y up, z north: bf.cpp's geodetic map)."""
+    cos0 = np.cos(np.radians(LAT0 * 1e-7))
+    out = ["waypoint clear"]
+    for i, (x, y, z) in enumerate(W):
+        lat = LAT0 + int(round(z / M_PER_E7))
+        lon = LON0 + int(round(-x / (M_PER_E7 * cos0)))
+        out.append(f"waypoint insert {i} {lat / 1e7:.7f} {lon / 1e7:.7f} {int(round(ALT0 + 100 * y))} 0 FLYBY 0 NONE")
+    return out
+
+
+def fly(W, yaw0, plan, w20=0.0, wind_dir=0.0, seed=1, logms=20):
+    with tempfile.TemporaryDirectory() as tmp:
+        eep = os.path.join(tmp, "fly.bin")
+        S.variant(eep)
+        lines = waypoint_lines(W)
+        _, _, errors, _ = load_cli.load(eep, lines)
+        if errors:
+            raise RuntimeError(f"waypoints not loaded: {errors[:3]}")
+        pp = os.path.join(tmp, "plan.csv")
+        with open(pp, "w") as f:
+            f.writelines(",".join(f"{v:.3f}" for v in r) + "\n" for r in plan)
+        cmd = [wt.TOOL, "flight", "--wing", os.path.abspath(S.WING), "--eeprom", eep, "--plan", pp,
+               "--logms", str(logms), "--yaw0", f"{yaw0:.2f}", "--w20", str(w20), "--wind-dir", str(wind_dir),
+               "--seed", str(seed)]
+        out = subprocess.run(cmd, cwd=tmp, capture_output=True, text=True, timeout=1800,
+                             env=dict(os.environ, RNN_POLICY="1", RNN_TEST_START="0")).stdout
+    L = out.splitlines()
+    h = next(i for i, l in enumerate(L) if l.startswith("t,armed"))
+    cols = L[h].split(",")
+    a = np.array([[float(v) for v in r.split(",")] for r in L[h + 1:]
+                  if r[:1].isdigit() and r.count(",") == len(cols) - 1])
+    d = {c: a[:, i] for i, c in enumerate(cols)}
+    d["ts"] = d["t"] - 5.5
+    return d
+
+
+def gates(W, P):
+    """The gates crossed along path P (n, 3), in course order from gate 1: [(index, miss m)]."""
+    N, n = normals(W), len(W)
+    g, out = 1, []
+    for k in range(1, len(P)):
+        s0, s1 = (P[k - 1] - W[g]) @ N[g], (P[k] - W[g]) @ N[g]
+        if s0 < 0 <= s1:
+            f = -s0 / (s1 - s0)
+            out.append((g, float(np.linalg.norm(P[k - 1] + f * (P[k] - P[k - 1]) - W[g]))))
+            g = g + 1 if g + 1 < n else 1
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--course", default="lap")
+    ap.add_argument("--height", type=float, default=12.0, help="the start's height above the takeoff spot (m)")
+    ap.add_argument("--start", default="10,-6", help="the start's offset from the takeoff spot, world x,z (m)")
+    ap.add_argument("--yaw-off", type=float, default=0.0, help="the pilot's heading off the course's start heading (deg)")
+    ap.add_argument("--w20", type=float, default=0.0)
+    ap.add_argument("--wind-dir", type=float, default=0.0)
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--engage", type=float, default=40.0, help="when the pilot flips the RNN switch (s from arming)")
+    a = ap.parse_args()
+
+    Wl, xs, T = course(a.course)
+    sx, sz = (float(v) for v in a.start.split(","))
+    W = Wl - Wl[0] + np.array([sx, a.height, sz])
+    # the course's start heading: the hover's belly (aero z) in the world
+    bel = np.asarray(qrot(xs[6:10]))[:, 2]
+    yaw0 = np.degrees(np.arctan2(bel[0], bel[2])) + a.yaw_off
+    st = W[0]
+    # the pilot: take off, a few manoeuvres (the estimator's heading), to the start, the switch
+    te = a.engage
+    plan = [(0, 0, 0, 0, 0), (1, 0, 4, 0, 0), (7, 3, 5, 3, 0), (12, -3, 6, 0, 0), (17, 0, 6, -3, 0),
+            (20, st[0], st[1], st[2], 0), (te, st[0], st[1], st[2], 1),
+            (te + T + 3, st[0], st[1], st[2], 0), (te + T + 9, st[0], st[1], st[2], 0)]
+    d = fly(W, yaw0, plan, a.w20, a.wind_dir, a.seed)
+    ts, f = d["ts"], d["dbg4"].astype(int)
+    phase, settled, active = f // 100, (f // 10) % 10, f % 10
+    when = lambda m: f"{ts[np.argmax(m)]:.1f} s" if m.any() else "never"
+    print(f"course {a.course} ({len(W)} waypoints, lap {T:.1f} s), start {st.round(1)}, yaw off {a.yaw_off:+.0f} deg, "
+          f"W20 {a.w20} m/s seed {a.seed}")
+    print(f"INS: levelled {when(phase >= 2)}, heading found {when(phase >= 3)}, settled {when(settled == 1)}; "
+          f"policy engaged {when(active == 1)}, active for {active.sum() * (ts[1] - ts[0]):.1f} s")
+    P = np.c_[d["posx"], d["posy"], d["posz"]]
+    on = active == 1
+    if on.any():
+        i0 = np.argmax(on)
+        i1 = i0 + np.argmin(on[i0:]) if not on[i0:].all() else len(on)
+        g = gates(W, P[i0:i1])
+        e = (np.c_[d["dbg0"], d["dbg1"], d["dbg2"]] / 100)[i0:i1]
+        print(f"lap: {len(g)} gates (of {len(W) - 1}), miss median {np.median([m for _, m in g]) if g else np.nan:.2f} "
+              f"max {max([m for _, m in g]) if g else np.nan:.2f} m; lowest {P[i0:i1, 1].min():.1f} m; "
+              f"INS error rms {np.sqrt((e ** 2).mean(0)).round(2)} m, heading {np.sqrt(((d['dbg3'][i0:i1] / 10) ** 2).mean()):.1f} deg")
+        if i1 < len(on):
+            print(f"handed back at {ts[i1]:.1f} s; the pilot holds the start: final pos {P[-1].round(1)}")
+    print(f"lowest point after takeoff {P[ts > 2, 1].min():.1f} m")
+    out = os.environ.get("SITL_FLIGHT_NPZ")
+    if out:
+        np.savez(out, W=W, **d)
+
+
+if __name__ == "__main__":
+    main()
