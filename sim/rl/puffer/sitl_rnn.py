@@ -36,7 +36,8 @@ SWITCHES = ["aux 0 0 0 1700 2100 0 0", "aux 1 100 1 1700 2100 0 0", "aux 2 1 4 1
             "feature GPS", "set gps_provider = MSP",
             # the FC's DShot300 and 4 kHz loop (the policy's step is spread over 16 PID loops;
             # SimITL emulates DShot and its telemetry; PWM would cap the loop at 500 Hz)
-            "set motor_pwm_protocol = DSHOT300", "set pid_process_denom = 2"]
+            "set motor_pwm_protocol = DSHOT300", "set pid_process_denom = 2",
+            "set debug_mode = RNN"]          # (the log's dbg columns: rnn_policy.c's DEBUG_RNN)
 
 
 def variant(dst, src=EEPROM):
