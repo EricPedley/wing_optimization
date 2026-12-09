@@ -27,7 +27,9 @@ from pymavlink import mavutil  # noqa: E402
 mavlink = mavutil.mavlink
 
 # Betaflight's MAVLink RX (ELRS MAVLink mode), telemetry on the same port; the real FC's RX is UART3
-MAVLINK_RX_LINES = ["feature RX_SERIAL", "set serialrx_provider = MAVLINK", "set rx_uart = UART2", "feature TELEMETRY"]
+# (the SITL's eeprom has RX_MSP on, which wins over a serial RX: off here; the FC has none)
+MAVLINK_RX_LINES = ["feature -RX_MSP", "feature RX_SERIAL", "set serialrx_provider = MAVLINK", "set rx_uart = UART2",
+                    "feature TELEMETRY"]
 # MAVLink telemetry only (the sim's own RC), for a flight whose pilot is the simulator's
 MAVLINK_TLM_LINES = ["feature TELEMETRY", "set telemetry_1_protocol = MAVLINK", "set telemetry_1_uart = UART2"]
 UART2_WS = 5762
@@ -42,9 +44,9 @@ class Link:
         t0 = time.time()
         while True:
             try:
-                self.ws = websocket.create_connection(f"ws://localhost:{port}", timeout=1)
+                self.ws = websocket.create_connection(f"ws://localhost:{port}", timeout=5)
                 break
-            except OSError:
+            except (OSError, websocket.WebSocketException):
                 if time.time() - t0 > timeout:
                     raise
                 time.sleep(0.2)
