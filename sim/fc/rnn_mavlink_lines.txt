@@ -1,0 +1,16 @@
+# The rnn-policy firmware (Betaflight 2026.12.1, firmware/betaflight_rnn-mavlink_wp64w_BETAFPVG473_WING.hex):
+# lines applied after restoring the backup (fc_restore; the backup's legacy "serial" lines are translated).
+#
+# ELRS MAVLink mode: the RX on UART3 speaks MAVLink -- RC_CHANNELS_OVERRIDE in, telemetry and the
+# mission protocol both ways (QGC on the laptop: WiFi -> TX backpack -> TX -> RX -> FC)
+feature RX_SERIAL
+set serialrx_provider = MAVLINK
+set rx_uart = UART3
+feature TELEMETRY
+# the RNN switch on AUX1 (ch5, unused so far): BOXRNN, permanent id 102, high = engage
+aux 4 102 0 1700 2100 0 0
+# the INS and the policy in the blackbox (rnn_policy.c DEBUG_RNN: position, heading, state, sigmas)
+set debug_mode = RNN
+# the INS wants UBX (NED velocity) and DShot rpm (its force model)
+set gps_provider = UBLOX
+set dshot_bidir = ON

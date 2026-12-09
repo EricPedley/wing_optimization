@@ -99,3 +99,48 @@ python -m sim.fc.restore_lines sim/fc/pod_abs_fc_diff.txt --sim > lines.txt
 - `bl` reboots to DFU; on USB without a battery or receiver the FC reports RXLOSS / DSHOT_TELEM arming
   flags, which is expected.
 - Blackbox logs from this FC are analysed with `sim/bbl_analysis.py`.
+
+## RNN policy + MAVLink build (2026-12-09): bench before flight
+
+`firmware/betaflight_rnn-mavlink_wp64w_BETAFPVG473_WING.hex`: Betaflight 2026.12.1 with the recurrent
+waypoint policy (flight/rnn_policy.c, data `wp64w_gen` int8), its GPS-aided INS, the MAVLink RX /
+telemetry / mission protocol and the flight plan.  Built from the SimITL worktree's Betaflight branch
+`rnn-policy` (detached build worktree `~/code/flap_simulation-wt/bf-rnn-hw`, whose `src/config` is
+`matrix-wing-2025.12-gps` (695cdca) with `FC_TARGET_MCU` renamed `STM32G47X` -> `STM32G474` for 2026):
+
+    make BETAFPVG473_WING TOOLS_DIR=/home/miller/code/betaflight/tools OPTIONS="CLOUD_BUILD USE_DSHOT \
+      USE_SERIALRX USE_SERIALRX_CRSF USE_SERIALRX_MAVLINK USE_TELEMETRY USE_TELEMETRY_CRSF USE_TELEMETRY_MAVLINK \
+      USE_GPS USE_GPS_UBLOX USE_BLACKBOX USE_FLIGHT_PLAN USE_RNN_POLICY USE_OSD USE_OSD_SD"
+
+99.8 % of flash: the default feature set does not fit with the policy (LED strip, VTX, most RX and
+telemetry protocols are out).  PG versions changed (2025.12 -> 2026.12.1): back up, flash, restore,
+then `rnn_mavlink_lines.txt`.  Everything below was tested in SITL (`sim/fc/mavlink_sitl.py linktest`,
+`sim/rl/puffer/sitl_flight.py [--mavlink]`), none of it on the airframe yet.
+
+Bench, props off:
+
+1. **Timing.** `tasks` in the CLI, disarmed and armed with the RNN engaged on a test course (below): the
+   PID loop's max time must stay under its period (250 us at 4 kHz).  The policy runs in 12 chunks of the
+   PID loop (one per loop, a step per 16 loops); if the loop overruns, `set pid_process_denom = 4`
+   (2 kHz: still 8 loops per step).
+2. **Actuator map** -- the policy drives the outputs itself, with the SITL wing's map
+   (rnn_policy.c: servo outputs 0 = left, 1 = right, sign -1 / +1, 1500 us centre, 0.09 deg/us;
+   motor outputs 1 = right, 0 = left).  Check each against the airframe before anything else: engage
+   (switch) with the props off and watch which elevon / motor answers a hand-moved airframe; a wrong map
+   is a crash.  The INS's elevon model reads the same map.
+3. **The link.** ELRS TX/RX in MAVLink mode, QGC on the laptop: heartbeat, attitude, GPS on the map;
+   the sticks and switches over MAVLink (Betaflight's receiver tab); STATUSTEXT in QGC's messages.
+4. **The mission.** Plan the course in QGC (waypoint 0 the start hover, the loop, back to 0; the
+   firmware closes it if the last is not on the first).  QGC uploads relative-altitude items, which
+   need home: arm first (props off) or do the gyro-calibration stick command, then upload.  Armed, the
+   upload stays in RAM (no flash write); upload disarmed after setting home to keep it.  Read it back.
+5. **The INS.** At power-up the AHRS starts at whatever attitude the board is (hand-held is fine), QGC
+   shows `RNN: AHRS up, fly to find heading`.  Walk the airframe around briskly (a few metres, changing
+   direction) with GPS fixed: `RNN: heading found, INS running`, then `RNN: INS settled` ~10 s later.
+   A wrong fit is caught (`RNN: heading lost, refitting`).  Blackbox with `debug_mode = RNN` records it.
+6. **The switch.** Flip it on the ground: `RNN refused: ...` and nothing moves; it stays off until the
+   switch is cycled.  Settled, armed and within 8 m of waypoint 0: `RNN: engaged`; off: `RNN: off`.
+
+In the air: hand launch in TAILSITTER ANGLE, fly a few manoeuvres until `INS settled`, hover near the
+start, flip.  It hands back by itself on GPS loss, a degraded estimate, a lost heading or straying
+25 m from the course (`RNN handback: ...`), and the switch always takes it back.
