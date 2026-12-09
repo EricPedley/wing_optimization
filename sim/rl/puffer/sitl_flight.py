@@ -1,7 +1,8 @@
-"""A whole flight in SITL, as the real one will go: the course uploaded as a
-mission (flightPlanConfig waypoints, geodetic), power-up on the ground, the
-pilot model takes off and flies some manoeuvres in TAILSITTER ANGLE while the
-firmware's estimator finds its heading and settles, flies to the course's
+"""A whole flight in SITL, as the real one will go: the course as a mission
+(flightPlanConfig waypoints, geodetic; --mavlink: uploaded over MAVLink after
+arming, as from QGC), power-up on the ground, a hand launch at an arbitrary
+angle (--ground: a takeoff), the pilot model flies some manoeuvres in
+TAILSITTER ANGLE while the firmware's estimator finds its heading and settles, flies to the course's
 start and flips the RNN switch; the policy flies the lap and the pilot turns
 it off (simitl-wing flight; flight/rnn_policy.c).
 
@@ -20,6 +21,7 @@ import os
 import struct
 import subprocess
 import tempfile
+import time
 
 import numpy as np
 
@@ -80,23 +82,8 @@ def waypoint_lines(W):
     return out
 
 
-def fly(W, yaw0, plan, w20=0.0, wind_dir=0.0, seed=1, logms=20):
-    with tempfile.TemporaryDirectory() as tmp:
-        eep = os.path.join(tmp, "fly.bin")
-        S.variant(eep)
-        lines = waypoint_lines(W)
-        _, _, errors, _ = load_cli.load(eep, lines)
-        if errors:
-            raise RuntimeError(f"waypoints not loaded: {errors[:3]}")
-        pp = os.path.join(tmp, "plan.csv")
-        with open(pp, "w") as f:
-            f.writelines(",".join(f"{v:.3f}" for v in r) + "\n" for r in plan)
-        cmd = [wt.TOOL, "flight", "--wing", os.path.abspath(S.WING), "--eeprom", eep, "--plan", pp,
-               "--logms", str(logms), "--yaw0", f"{yaw0:.2f}", "--w20", str(w20), "--wind-dir", str(wind_dir),
-               "--seed", str(seed)]
-        out = subprocess.run(cmd, cwd=tmp, capture_output=True, text=True, timeout=1800,
-                             env=dict(os.environ, RNN_POLICY="1", RNN_TEST_START="0")).stdout
-    L = out.splitlines()
+def parse_log(text):
+    L = text.splitlines()
     h = next(i for i, l in enumerate(L) if l.startswith("t,armed"))
     cols = L[h].split(",")
     a = np.array([[float(v) for v in r.split(",")] for r in L[h + 1:]
@@ -104,6 +91,49 @@ def fly(W, yaw0, plan, w20=0.0, wind_dir=0.0, seed=1, logms=20):
     d = {c: a[:, i] for i, c in enumerate(cols)}
     d["ts"] = d["t"] - 5.5
     return d
+
+
+def fly(W, yaw0, plan, w20=0.0, wind_dir=0.0, seed=1, logms=20, hand=None, mavlink=False):
+    """hand: (tilt deg, launch s) -- hand-held, thrown; mavlink: the course uploaded over MAVLink
+    after arming (in real time, as from QGC) instead of written into the eeprom."""
+    args = ["--yaw0", f"{yaw0:.2f}", "--w20", str(w20), "--wind-dir", str(wind_dir), "--seed", str(seed)]
+    if hand is not None:
+        args += ["--hand", f"{hand[0]:.1f},{hand[1]:.2f}"]
+    with tempfile.TemporaryDirectory() as tmp:
+        eep = os.path.join(tmp, "fly.bin")
+        if mavlink:
+            from sim.fc import mavlink_sitl as M
+            M.sitl_eeprom(eep, M.MAVLINK_TLM_LINES + ["waypoint clear"])
+            proc = M.start_flight(tmp, eep, plan, rc_mavlink=False, extra_args=args, logms=logms)
+            try:
+                L = M.Link(M.UART2_WS)
+                t0 = time.time()
+                while not L.armed() and time.time() - t0 < 30:
+                    time.sleep(0.1)
+                time.sleep(0.5)
+                cos0 = np.cos(np.radians(LAT0 * 1e-7))
+                geo = [((LAT0 + z / M_PER_E7) * 1e-7, (LON0 - x / (M_PER_E7 * cos0)) * 1e-7, float(y)) for x, y, z in W]
+                r, _ = L.upload(geo)
+                print(f"mission upload over MAVLink: ack {r} ({'accepted' if r == 0 else 'NOT accepted'})", flush=True)
+                proc.wait()
+                L.close()
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    proc.wait()
+            return parse_log(open(os.path.join(tmp, "flight.csv")).read())
+        S.variant(eep)
+        _, _, errors, _ = load_cli.load(eep, waypoint_lines(W))
+        if errors:
+            raise RuntimeError(f"waypoints not loaded: {errors[:3]}")
+        pp = os.path.join(tmp, "plan.csv")
+        with open(pp, "w") as f:
+            f.writelines(",".join(f"{v:.3f}" for v in r) + "\n" for r in plan)
+        cmd = [wt.TOOL, "flight", "--wing", os.path.abspath(S.WING), "--eeprom", eep, "--plan", pp,
+               "--logms", str(logms), *args]
+        out = subprocess.run(cmd, cwd=tmp, capture_output=True, text=True, timeout=1800,
+                             env=dict(os.environ, RNN_POLICY="1", RNN_TEST_START="0")).stdout
+    return parse_log(out)
 
 
 def gates(W, P):
@@ -140,6 +170,9 @@ def main():
     ap.add_argument("--wind-dir", type=float, default=0.0)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--engage", type=float, default=40.0, help="when the pilot flips the RNN switch (s from arming)")
+    ap.add_argument("--hand-tilt", type=float, default=60.0, help="hand launch: held up to this far from nose-up (deg)")
+    ap.add_argument("--ground", action="store_true", help="take off from the ground (nose up) instead of a hand launch")
+    ap.add_argument("--mavlink", action="store_true", help="upload the course over MAVLink after arming (real time)")
     a = ap.parse_args()
 
     Wl, xs, T = course(a.course)
@@ -154,13 +187,14 @@ def main():
     plan = [(0, 0, 0, 0, 0), (1, 0, 4, 0, 0), (7, 3, 5, 3, 0), (12, -3, 6, 0, 0), (17, 0, 6, -3, 0),
             (20, st[0], st[1], st[2], 0), (te, st[0], st[1], st[2], 1),
             (te + T + 3, st[0], st[1], st[2], 0), (te + T + 9, st[0], st[1], st[2], 0)]
-    d = fly(W, yaw0, plan, a.w20, a.wind_dir, a.seed)
+    d = fly(W, yaw0, plan, a.w20, a.wind_dir, a.seed, hand=None if a.ground else (a.hand_tilt, 1.0),
+            mavlink=a.mavlink, logms=50 if a.mavlink else 20)
     ts, f = d["ts"], d["dbg4"].astype(int)
     phase, settled, active = f // 100, (f // 10) % 10, f % 10
     when = lambda m: f"{ts[np.argmax(m)]:.1f} s" if m.any() else "never"
     print(f"course {a.course} ({len(W)} waypoints, lap {T:.1f} s), start {st.round(1)}, yaw off {a.yaw_off:+.0f} deg, "
           f"W20 {a.w20} m/s seed {a.seed}")
-    print(f"INS: levelled {when(phase >= 2)}, heading found {when(phase >= 3)}, settled {when(settled == 1)}; "
+    print(f"INS: AHRS {when(phase >= 2)}, heading found {when(phase >= 3)}, settled {when(settled == 1)}; "
           f"policy engaged {when(active == 1)}, active for {active.sum() * (ts[1] - ts[0]):.1f} s")
     P = np.c_[d["posx"], d["posy"], d["posz"]]
     on = active == 1
