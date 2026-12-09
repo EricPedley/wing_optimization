@@ -1710,6 +1710,52 @@ course generalization:
 passes 18 gates; the true-position checker misses the slow final gate as in
 §5h. The phantom wind in calm SITL is 0.6 m/s RMS.
 
+### 5k. On the airframe: MAVLink, a hand-launch start, the flight controller's budget
+
+The waypoint student (`wp64w_gen`) as it goes on the real FC (field procedure: sim/fc/README.md,
+"RNN policy + MAVLink: field guide").  Betaflight branch `rnn-policy` is now on upstream 2026.12.1,
+which brought MAVLink as the radio protocol (ELRS MAVLink mode), the MAVLink mission protocol and a
+flight plan store.
+
+- **Flow.** QGroundControl on a laptop over the ELRS TX backpack's WiFi; the course is a MAVLink
+  mission (absolute lat/lon, heights relative to home), read from the flight plan when the policy
+  engages and converted into the INS's local frame (x west, y up, z north).  The pilot hand-launches
+  in TAILSITTER ANGLE, flies until the INS reports settled, and engages with a switch of its own
+  (BOXRNN, AUX2) near waypoint 0; the policy hands back on GPS loss, a degraded estimate, a lost
+  heading or 25 m off the course.  State goes to QGC as STATUSTEXT, the INS to the blackbox
+  (`debug_mode = RNN`).
+- **No truth.**  The INS reads the IMU, the u-blox solution (NED velocity), the elevons through the
+  servo model from the pulses actually written, the rpm from bidirectional DShot.  The actuator map
+  comes from Betaflight's own config (servo middles; the right motor from the mixer), so the
+  replacement board's swapped motors (`yaw_motors_reversed = ON`) map correctly.
+- **Heading from a hand launch.**  An EKF started with a +-180 deg heading invents heading
+  information (the bias-rate coupling rotates tilt errors into it; the linearization is invalid that
+  far off), and one started 75-85 deg off settled there and never recovered.  So the INS starts as a
+  gravity-referenced AHRS (any attitude, a fast pull toward the accelerometer for 5 s); the AHRS's
+  1 s velocity changes are fitted to the GPS's (a rotation about the vertical, 8 s memory), using only
+  windows with no throw or hard manoeuvre in them and once >= 5 excited windows agree; then the
+  18-state EKF starts on that heading.  The same fit keeps running on the EKF's own attitude: it must
+  confirm the heading before the INS reports settled, and > 20 deg off sends it back to the search.
+- **The budget.**  The G474 has 512 KB of flash and a BMI270 at 3.2 kHz.  The weights are int8 with
+  per-row scales (28 KB; SITL lap 0.73 / 1.89 m vs 0.73 / 1.83 float); the EKF's covariance updates
+  use F's few non-identity blocks and a closed-form Joseph update (~5x less work, the same to float
+  rounding); a policy step is spread over 12 PID loops in chunks (INS predict + GPS; force model +
+  checks; observation + encoder; each layer in 4 row chunks; decoder).  The build keeps OSD, MAVLink,
+  GPS, blackbox and the flight plan and drops CRSF, LED strip, VTX and the other protocols: 99.2 % of
+  the 488 KB code region.
+
+SITL (simitl-wing `flight`: a pilot model in TAILSITTER ANGLE, Dryden wind at the airframe's height,
+the FC's DShot300 and loop rate, the M10 emulated into `gpsSol`):
+
+- `python -m sim.fc.mavlink_sitl linktest`: RC_CHANNELS_OVERRIDE as the only RC, a relative-altitude
+  mission refused before home, arming over MAVLink, a 19-item upload and readback, the switch's
+  refusal -- all pass (on a SITL UART's websocket, without the ELRS framing).
+- `python -m sim.rl.puffer.sitl_flight --mavlink`: hand launch, the course uploaded after arming in
+  real time, heading found 20.7 s, settled 36.7 s, engaged at 40 s: 20 gates, miss median 1.33 m.
+- Ten hand launches (45-90 deg from nose-up, W20 0-5 m/s, held-out courses): nine fly their course
+  (gate miss median 1.6-2.1 m in true position, ~1.6 m of it the GPS's altitude drift); heading error
+  at engagement < 3 deg in all; the tenth was refused (the pilot model had drifted 8 m from the start).
+
 ## 6. Comparison (same plant, same figure-eight, true state)
 
 Run with `python -m sim.flat_indi.compare --random 12`. The figure-eight is 2 laps

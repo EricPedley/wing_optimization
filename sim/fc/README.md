@@ -100,56 +100,108 @@ python -m sim.fc.restore_lines sim/fc/pod_abs_fc_diff.txt --sim > lines.txt
   flags, which is expected.
 - Blackbox logs from this FC are analysed with `sim/bbl_analysis.py`.
 
-## RNN policy + MAVLink build (2026-12-09): bench before flight
+## RNN policy + MAVLink: field guide (flashed 2026-12-09)
 
-`firmware/betaflight_rnn-mavlink_wp64w_BETAFPVG473_WING.hex`: Betaflight 2026.12.1 with the recurrent
-waypoint policy (flight/rnn_policy.c, data `wp64w_gen` int8), its GPS-aided INS, the MAVLink RX /
-telemetry / mission protocol and the flight plan.  Built from the SimITL worktree's Betaflight branch
-`rnn-policy` (detached build worktree `~/code/flap_simulation-wt/bf-rnn-hw`, whose `src/config` is
+The FC runs `firmware/betaflight_rnn-mavlink_wp64w_BETAFPVG473_WING.hex`: Betaflight 2026.12.1 with the
+recurrent waypoint policy (flight/rnn_policy.c, `wp64w_gen` int8), its GPS-aided INS, the MAVLink RX /
+telemetry / mission protocol and the flight plan (design and SITL results: docs/controllers.md 5k).
+**No CRSF in this build**: the radio link is ELRS MAVLink mode (going back to CRSF means flashing a
+CRSF build).  Config: `backups/fc_diff_all_20261209_rnn_configured.txt` = the 12-09 backup +
+`rnn_mavlink_lines.txt`.
+
+### Switches (ELRS MAVLink mode forces Hybrid switches: only ch5 goes in every packet)
+
+| channel | function |
+|---|---|
+| AUX1 (ch5) | ARM |
+| AUX2 (ch6) | **RNN** (high = engage) -- the policy's own switch, separate from the modes |
+| AUX3 (ch7) | low TAILSITTER ANGLE (hover), mid acro, high ANGLE (forward) |
+| AUX4 (ch8) | INDI (high) under any of them |
+
+### The radio link (one-time setup, done 2026-12-09)
+
+- **TX**: ELRS Lua -> Link Mode **MAVLink**.
+- **RX** (the board's built-in "BFPV AIO 2G4RX", ELRS 3.5.6): Lua -> Other Devices -> BFPV AIO 2G4RX ->
+  Protocol **MAVLink**.  (TX link mode alone leaves the RX sending CRSF: Betaflight then shows no RX.)
+- **TX backpack** (ESP, firmware 1.5.9): Lua -> Backpack -> Telemetry **WiFi** (re-select it if in doubt:
+  that is what reboots it into MAVLink mode).  **Do not press "Enable Backpack WiFi"**: it switches the
+  backpack to its firmware-update service and MAVLink stops (`/mavlink` on its web page then says
+  `"enabled": false`) until Telemetry -> WiFi is selected again.
+- **Where the backpack is**: at home it joins `MySpectrumWiFi48-2G` (`elrs_txbp.local`, was 192.168.1.54).
+  **In the field** (no home WiFi) it gives up after 30 s and starts its own access point
+  **`ExpressLRS TX Backpack XXXXXX`**, password **`expresslrs`**, at **10.0.0.1** -- join that with the laptop.
+- **QGC**: Application Settings -> Comm Links -> Add, type **UDP**, listening port 14550, target server
+  **`<backpack IP>:14555`** (10.0.0.1 in the field), Connect.  The backpack only learns the GCS's address
+  from what QGC sends it; its web page's MavLink tab shows the counters and the registered GCS IP.
+
+### At the field
+
+1. Power up the airframe (any attitude is fine), radio, laptop on the backpack's network, QGC connected:
+   heartbeat, attitude, GPS on the map, `RNN: AHRS up, fly to find heading` in the messages.
+2. **Mission**: QGC Plan view.  Waypoint 0 is the start hover (where you will engage), then the loop,
+   then back to 0 (the firmware closes the course if the last is not on 0).  Keep it like the training
+   courses: a loop of ~6-10 points, 15-35 m by 6-15 m, start 4-6 m outside it, heights a few m apart.
+   QGC's relative-altitude items need **home**: arm first (props off / on the ground) or do the
+   gyro-calibration stick command, then upload.  An upload while armed stays in RAM (no flash write --
+   it would stall the FC); upload disarmed after setting home to keep it over a reboot.  Read it back.
+3. **Hand launch** in TAILSITTER ANGLE.  Fly a few brisk manoeuvres (accelerate a few m in changing
+   directions): `RNN: heading found, INS running`, then `RNN: INS settled` about 10 s later.
+4. Hover within **8 m of waypoint 0**, flip **AUX2**: `RNN: engaged`.  Off again: `RNN: off` -- the
+   switch always takes it back.
+5. It also hands back by itself: `RNN handback: GPS lost` / `estimate degraded` / `heading lost` /
+   `off the course` (> 25 m from it); the PID I-terms are reset and your mode flies.  After an automatic
+   hand-back or a refusal it stays off until the switch is cycled.
+
+Messages (STATUSTEXT in QGC):
+
+| message | meaning |
+|---|---|
+| `RNN: AHRS up, fly to find heading` | INS started (gyro calibrated); the heading is found from manoeuvres |
+| `RNN: heading found, INS running` | the velocity-matching fit agreed; the EKF started on it |
+| `RNN: INS settled` / `not settled` | position < 1.5 m, heading < 4 deg (1 sigma), checked by the fit; out at twice that |
+| `RNN: heading lost, refitting` | the running check found the EKF's heading > 20 deg off: back to the search |
+| `RNN refused: INS not aligned / not settled / no mission course / not at the start / disarmed` | the switch was refused |
+| `RNN: engaged` / `RNN: off` / `RNN handback: ...` | engaged; switched off; handed back by itself |
+
+Blackbox: `debug_mode = RNN` -- debug 0-2 the INS position (cm, x west, y up, z north), 3 heading
+(deg x 10), 4 state (active + 10 settled + 100 phase: 0 waiting, 2 heading search, 3 running), 5 / 6
+heading and position sigmas while off (the gate and |wind| while engaged), 7 the right motor's PWM.
+
+### Before the first engaged flight (props off)
+
+1. **Actuator map**: armed, hand-held, RNN engaged with the props off (it needs a settled INS and the
+   start within 8 m -- walk it there): tilt/move the airframe and check each elevon and motor answers
+   on the right side.  The map comes from the config: the elevon neutrals are the servos' middles
+   (servo 3: 1550), the right motor the one the yaw PID speeds up for positive yaw (`mmix` yaw with
+   `yaw_motors_reversed = ON`: **motor 0** on this board, the opposite of the SITL).  A wrong map is a crash.
+2. **Timing**: `tasks` in the CLI after an engaged run: the PID task's max must stay well under 308 us
+   (the BMI270's 3.2 kHz, `pid_process_denom = 1`; disarmed with the INS searching it is 77 avg / 120 max).
+   The policy step runs in 12 chunks, one per PID loop (12.8 loops per 4 ms step).
+
+### Troubleshooting
+
+- **Betaflight shows no RX** although the RX LED shows a link: the RX is sending CRSF (set its Protocol
+  to MAVLink, above).  To look: `serialpassthrough UART3 420000` and read the USB port -- `c8 18 16 ...`
+  frames are CRSF RC; MAVLink starts frames with `fd`.  Power-cycle the FC afterwards.
+- **QGC won't connect**: the backpack's web page -> `/mavlink`: `enabled` must be true (else Telemetry ->
+  WiFi again), `packets_up` > 0 once QGC sends (else check QGC's target server and port 14555).
+- **Modes tab missing modes**: the configurator reads only the first 32 boxes; this build drops the
+  multirotor ones on a wing so TAILSITTER ANGLE, INDI and RNN fit.
+- **Flashing**: `bl` from the CLI leaves this board off USB (the ROM bootloader can lock onto a UART with
+  traffic); unplug, hold BOOT while plugging in, then `dfuse_flash --protect 08004000:08006000` keeps the
+  config.  Back up first.
+
+### Build
+
+Betaflight branch `rnn-policy` (the SimITL worktree `~/code/flap_simulation-wt/_simitl_rnn`), built in
+the detached worktree `~/code/flap_simulation-wt/bf-rnn-hw` (its `src/config` is
 `matrix-wing-2025.12-gps` (695cdca) with `FC_TARGET_MCU` renamed `STM32G47X` -> `STM32G474` for 2026):
 
     make BETAFPVG473_WING TOOLS_DIR=/home/miller/code/betaflight/tools OPTIONS="CLOUD_BUILD USE_DSHOT \
       USE_SERIALRX USE_SERIALRX_MAVLINK USE_TELEMETRY USE_TELEMETRY_MAVLINK USE_GPS USE_GPS_UBLOX USE_BLACKBOX \
       USE_FLIGHT_PLAN USE_RNN_POLICY USE_OSD USE_OSD_SD"
 
-99.2 % of the 488 KB code region.  **No CRSF**: the radio must be in ELRS MAVLink mode (to go back to CRSF,
-flash a CRSF build).  Upstream's G474 linker script gave the code region 496 KB, past the chip's
-512 KB end -- a build it passed failed to flash at 0x08080000; the rnn-policy branch has it at 488 KB.
-Flashed 2026-12-09 (backup `backups/fc_diff_all_20261209_pre_rnn.txt` + `fc_dump_all_...`, restored
-with `restore_lines --drop "aux 0 " --extra rnn_mavlink_lines.txt`, read back:
-`backups/fc_diff_all_20261209_rnn_configured.txt`).  The FC's gyro is a BMI270 at 3.2 kHz
-(`pid_process_denom = 1`): 12.8 PID loops per policy step for its 12 chunks; disarmed with the INS
-searching, the PID task is 77 us average / 120 us max of 308.
-
-DFU: `bl` from the CLI sometimes leaves the board off USB (the ROM bootloader may lock onto a UART
-with traffic -- the GPS); unplug, disconnect the GPS, hold BOOT while plugging in.
-
-The actuator map comes from the config (rnn_policy.c actuatorMap / rnnPolicyServoUs): the elevon
-neutrals are the servos' middles (servo 3: 1550), the right motor the one the yaw PID speeds up for
-positive yaw (mmix yaw with `yaw_motors_reversed = ON`: motor 0 on this board).  Still check it.
-
-Bench, props off:
-
-1. **Timing.** `tasks` in the CLI, armed with the RNN engaged on a test course (below): the PID
-   task's max must stay well under the loop period (308 us at 3.2 kHz).  The policy runs in 12 chunks,
-   one per PID loop (12.8 loops per step); a loop too slow for them runs the rest at the step's start.
-2. **Actuator map** -- the policy drives the outputs itself: servo outputs 0 = left, 1 = right, sign
-   -1 / +1, 0.09 deg/us about each servo's middle; the right motor from the mixer (above).  Check each
-   against the airframe before anything else: engage (switch) with the props off and watch which
-   elevon / motor answers a hand-moved airframe; a wrong map is a crash.
-3. **The link.** ELRS TX/RX in MAVLink mode, QGC on the laptop: heartbeat, attitude, GPS on the map;
-   the sticks and switches over MAVLink (Betaflight's receiver tab); STATUSTEXT in QGC's messages.
-4. **The mission.** Plan the course in QGC (waypoint 0 the start hover, the loop, back to 0; the
-   firmware closes it if the last is not on the first).  QGC uploads relative-altitude items, which
-   need home: arm first (props off) or do the gyro-calibration stick command, then upload.  Armed, the
-   upload stays in RAM (no flash write); upload disarmed after setting home to keep it.  Read it back.
-5. **The INS.** At power-up the AHRS starts at whatever attitude the board is (hand-held is fine), QGC
-   shows `RNN: AHRS up, fly to find heading`.  Walk the airframe around briskly (a few metres, changing
-   direction) with GPS fixed: `RNN: heading found, INS running`, then `RNN: INS settled` ~10 s later.
-   A wrong fit is caught (`RNN: heading lost, refitting`).  Blackbox with `debug_mode = RNN` records it.
-6. **The switch** (AUX2, ch6; ARM is on AUX1, ch5, as ELRS MAVLink mode wants). Flip it on the ground: `RNN refused: ...` and nothing moves; it stays off until the
-   switch is cycled.  Settled, armed and within 8 m of waypoint 0: `RNN: engaged`; off: `RNN: off`.
-
-In the air: hand launch in TAILSITTER ANGLE, fly a few manoeuvres until `INS settled`, hover near the
-start, flip.  It hands back by itself on GPS loss, a degraded estimate, a lost heading or straying
-25 m from the course (`RNN handback: ...`), and the switch always takes it back.
+99.2 % of the 488 KB code region (upstream's G474 linker script said 496 KB, past the chip's 512 KB
+end; a build it passed failed to flash at 0x08080000 -- fixed on the branch).  SITL tests of the same
+firmware: `python -m sim.fc.mavlink_sitl linktest` (RC and the mission over MAVLink),
+`python -m sim.rl.puffer.sitl_flight [--mavlink]` (a whole hand-launched flight).
