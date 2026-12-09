@@ -33,7 +33,10 @@ EEPROM = "sim/wings/pod_abs_trim_indi_model_bf2026.bin"   # the FC backup on Bet
 SWITCHES = ["aux 0 0 0 1700 2100 0 0", "aux 1 100 1 1700 2100 0 0", "aux 2 1 4 1700 2100 0 0",
             "aux 3 101 3 1700 2100 0 0", "aux 4 102 2 1700 2100 0 0", "set indi_engage_stick = 0",
             "set acc_calibration = 0,0,0,1",   # the real FC's offsets would bias SITL's ideal accelerometer
-            "feature GPS", "set gps_provider = MSP"]
+            "feature GPS", "set gps_provider = MSP",
+            # the FC's DShot300 and 4 kHz loop (the policy's step is spread over 16 PID loops;
+            # SimITL emulates DShot and its telemetry; PWM would cap the loop at 500 Hz)
+            "set motor_pwm_protocol = DSHOT300", "set pid_process_denom = 2"]
 
 
 def variant(dst, src=EEPROM):
