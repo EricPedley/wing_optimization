@@ -24,7 +24,7 @@ from sim.rl.puffer import bench as B
 from sim.rl.puffer import wind_stress as WS
 
 WING = "sim/wings/pod_abs_trim.json"
-EEPROM = "sim/wings/pod_abs_trim_indi_model.bin"   # (the older eeproms reset to defaults on this firmware: no arming)
+EEPROM = "sim/wings/pod_abs_trim_indi_model_bf2026.bin"   # the FC backup on Betaflight 2026.12.1 (rnn-policy); the older eeproms reset on it
 
 
 # the test copy's settings: arm on AUX1 (replay's ch5), TAILSITTER ANGLE on AUX2
@@ -45,7 +45,7 @@ def variant(dst, src=EEPROM):
     return dst
 
 
-def sitl(xs, T=26.0, hold=2.0, height=50.0, throttle=0.4232, eeprom=None, logms=4):
+def sitl(xs, T=26.0, hold=2.0, height=50.0, throttle=0.4232, eeprom=None, logms=4, full=False):
     """simitl-wing replay with RNN_POLICY=1: the log {column: array}, times from release."""
     from sim import wing_tune as wt
     from sim.mpc.plant import IQ, SIM_TO_AERO, qrot
@@ -74,7 +74,7 @@ def sitl(xs, T=26.0, hold=2.0, height=50.0, throttle=0.4232, eeprom=None, logms=
                   if r[:1].isdigit() and r.count(",") == len(cols) - 1])
     d = {c: a[:, i] for i, c in enumerate(cols)}
     d["ts"] = d["t"] - wt.BOOT_S - hold
-    return {k: v[d["ts"] >= 0] for k, v in d.items()}
+    return d if full else {k: v[d["ts"] >= 0] for k, v in d.items()}
 
 
 def main():
