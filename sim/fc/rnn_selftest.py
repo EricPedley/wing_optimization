@@ -35,8 +35,24 @@ OUT_FMT = "<2h3f4f3f4f"               # rnnStepOut_t (60 B)
 IN_SZ, OUT_SZ = struct.calcsize(IN_FMT), struct.calcsize(OUT_FMT)
 SLICE_US_MAX = 150                    # p99 of a slice: with the PID loop's own (~80-120 us) inside its 312 us
                                       # (the firmware aims at 120); a rare one may take up to 2.5x
-SLICES_MAX = 12                       # a step's slices: 12.8 PID loops per 4 ms step at 3.2 kHz (p99) ...
-SLICES_WORST = 15                     # ... and at worst (the next step starts up to 3 loops late)
+LOOPS_PER_STEP = 12.8                 # PID loops (a slice each) per 4 ms step: the BMI270's 3.2 kHz
+DEFER_LOOPS = 3                       # rnnPolicyUpdate's RNN_DEFER_LOOPS: a step starts up to this late, else
+                                      # the last one's rest runs at once (a burst: that loop overruns)
+
+
+def loop_grid(ns, per=LOOPS_PER_STEP, defer=DEFER_LOOPS):
+    """The steps' slices (n per step) on the PID loop's grid, a slice a loop, as rnnPolicyUpdate runs them:
+    (how many loops each step started late, the bursts)."""
+    late, bursts, loop, due = [], 0, 0, 0.0
+    for n in ns:
+        start = max(loop, int(np.ceil(due)))
+        late.append(start - int(np.ceil(due)))
+        due += per
+        loop = start + int(n)
+        if loop > int(np.ceil(due)) + defer:
+            bursts += 1
+            loop = int(np.ceil(due)) + defer
+    return np.array(late), bursts
 
 
 def unit_name(k, n):
@@ -283,10 +299,12 @@ def run(a):
     check("slice time", p99 < lim and max(slice_us) < 2.5 * lim,
           f"p99 {p99:.0f} us, median {np.median(st[used]):.0f}; worst per slice " + " ".join(str(c) for c in slice_us)
           + f" us (limits: p99 {lim}, worst {2.5 * lim:.0f}); worst step {worst_step} us")
-    smax = SLICES_MAX if not a.sitl else 10 ** 6
-    check("slices per step", np.percentile(ns, 99) <= smax and ns.max() <= smax + SLICES_WORST - SLICES_MAX,
-          f"max {ns.max()}, p99 {np.percentile(ns, 99):.0f}, median {np.median(ns):.0f}, over {SLICES_MAX}: "
-          f"{100 * np.mean(ns > SLICES_MAX):.1f}% of steps (limits: p99 {SLICES_MAX}, worst {SLICES_WORST})")
+    # the output comes before the GPS fix and the force model (their steps may finish in the next
+    # loops): on the loop's grid, no step's rest at once, and the steps' late starts bounded
+    late, bursts = loop_grid(ns)
+    check("loop grid", a.sitl or (bursts == 0 and late.max() <= DEFER_LOOPS),
+          f"slices per step median {np.median(ns):.0f} max {ns.max()}; steps started late {100 * np.mean(late > 0):.1f}% "
+          f"(by <= {late.max()} loops, p99 {np.percentile(late, 99):.0f}); bursts {bursts} (limits: 0, late <= {DEFER_LOOPS})")
 
     def changes(s):
         return [(i, int(s[i])) for i in range(1, len(s)) if s[i] != s[i - 1]]
