@@ -38,6 +38,18 @@ SLICE_US_MAX = 150                    # p99 of a slice: with the PID loop's own 
 SLICES_MAX = 12                       # a step's slices: 12.8 PID loops per 4 ms step at 3.2 kHz
 
 
+def unit_name(k, n):
+    """flight/rnn_policy.c runUnit's numbering (2 layers, 12 row blocks)."""
+    fixed = ["predict", "hfit", "gps-p0", "gps-p1", "gps-p2", "gps-v0", "gps-v1", "gps-v2", "hdg", "aero0",
+             "jac0", "jac1", "jac2", "aero-upd", "rest", "obs", "enc"]
+    if k < len(fixed):
+        return fixed[k]
+    if k == n - 1:
+        return "dec"
+    l, b = divmod(k - len(fixed), 13)
+    return f"L{l}{'fin' if b == 12 else f'b{b}'}"
+
+
 def load_record(path=REC):
     raw = open(path, "rb").read()
     n = len(raw) // (IN_SZ + OUT_SZ)
@@ -218,7 +230,12 @@ def run(a):
                 return False
         F.send("E", b"")
         r = F.recv(5.0)
+        unit_us = {}
         while r is not None and r[0] != "R":
+            if r[0] == "U":
+                u = struct.unpack(f"<{len(r[1]) // 2}H", r[1])
+                for i in range((len(u) - 1) // 2):
+                    unit_us[u[0] + i] = (u[1 + 2 * i], u[2 + 2 * i])
             r = F.recv(5.0)
         if r is None:
             print("FAIL: no report")
@@ -245,6 +262,9 @@ def run(a):
         print(f"[{'PASS' if cond else 'FAIL'}] {name}: {detail}")
 
     print(f"{n} steps ({n * 0.004:.0f} s of flight) in {time.time() - t0:.0f} s")
+    if unit_us:
+        print("units (worst / mean us over the runs that did work):")
+        print("  " + "  ".join(f"{unit_name(k, len(unit_us))} {w}/{m}" for k, (w, m) in sorted(unit_us.items())))
     for t, m in texts:
         print(f"  {t:6.2f} s  {m}")
     check("every step answered", n == len(ins) == steps, f"{n} of {len(ins)}")
