@@ -1,7 +1,7 @@
 """The RNN + INS self-test: a SITL flight's step inputs through the flight code on the flight
 controller itself (CLI `rnn_selftest`, flight/rnn_policy.c rnnPolicySelftest) -- the code that
 flies, on the chip that flies it, props off.  It catches what SITL cannot: the FC's 2 KB stack
-(the 2026-12-09 in-flight reset), its CPU time per chunk, its float maths, a fault (the FC stops
+(the 2026-12-09 in-flight reset), its CPU time per PID loop, its float maths, a fault (the FC stops
 answering).
 
     # once (or after a policy / INS change): a hand-launched SITL flight, recorded by the firmware
@@ -12,8 +12,8 @@ answering).
     # the FC on USB (disarmed; close Configurator)
     PYTHONPATH=. uv run --with pyserial python -m sim.fc.rnn_selftest run [--port /dev/ttyACM0]
 
-Exit status 0 if it passes: every step answered, the stack under 75 % of its size, the worst
-chunk well inside a PID loop, the outputs as SITL's (state changes within 0.2 s, position within
+Exit status 0 if it passes: every step answered, the stack under 75 % of its size, each PID
+loop's slice of the step well inside the loop and a step's slices within its loops, the outputs as SITL's (state changes within 0.2 s, position within
 1 m, the plant input close).  The FC's RNN is reset afterwards (it starts over as at power-up).
 """
 
@@ -33,8 +33,9 @@ COURSE = os.path.join(HERE, "selftest", "flight_hand_lap_course.json")
 IN_FMT = "<fI3f3f2f2f3i3h3B3x"        # rnnStepIn_t (naturally aligned, 72 B)
 OUT_FMT = "<2h3f4f3f4f"               # rnnStepOut_t (60 B)
 IN_SZ, OUT_SZ = struct.calcsize(IN_FMT), struct.calcsize(OUT_FMT)
-CHUNK_US_MAX = 150                    # p99 of a chunk: with the PID loop (~120 us) inside the 308 us loop;
-                                      # a rare one (the EKF's start) may take up to 2.5x
+SLICE_US_MAX = 150                    # p99 of a slice: with the PID loop's own (~80-120 us) inside its 312 us
+                                      # (the firmware aims at 120); a rare one may take up to 2.5x
+SLICES_MAX = 12                       # a step's slices: 12.8 PID loops per 4 ms step at 3.2 kHz
 
 
 def load_record(path=REC):
@@ -178,7 +179,7 @@ def run(a):
         if h is None or h[0] != "H":
             print("FAIL: no reply to rnn_selftest" + (f" ({h[0]}: {h[1]!r})" if h else ""))
             return False
-        chunks, in_sz, out_sz, dt_us = struct.unpack("<4H", h[1])
+        slots, in_sz, out_sz, dt_us = struct.unpack("<4H", h[1])
         if (in_sz, out_sz) != (IN_SZ, OUT_SZ):
             print(f"FAIL: frame sizes differ (FC in {in_sz} out {out_sz}, here {IN_SZ} {OUT_SZ}): firmware / script mismatch")
             return False
@@ -186,7 +187,7 @@ def run(a):
         # the recording's servo middles (the SITL eeprom's), not the FC's trims: the elevon model's
         # neutral, so the INS's force model sees the same deflections
         F.send("M", struct.pack("<2f", *json.load(open(COURSE)).get("servo_mid", [1500.0, 1500.0])))
-        outs, step_us, texts, chunk_t = [], [], [], []
+        outs, step_us, texts, slice_t, n_slices = [], [], [], [], []
         t0 = time.time()
         # pipelined: up to WINDOW steps in flight (the FC's USB and SITL's websocket buffer 2048 / 1400 B)
         WINDOW = 12
@@ -204,11 +205,12 @@ def run(a):
             if r[0] == "T":
                 texts.append((k * 0.004, r[1].decode(errors="replace")))
             elif r[0] == "O":
-                pad = (-(OUT_SZ + 4 + 2 * chunks)) % 4      # (the C struct's tail padding)
-                o = struct.unpack(OUT_FMT + "I" + f"{chunks}H" + "x" * pad, r[1])
-                outs.append(o[:-1 - chunks])
-                step_us.append(o[-1 - chunks])
-                chunk_t.append(o[-chunks:])
+                pad = (-(OUT_SZ + 6 + 2 * slots)) % 4       # (the C struct's tail padding)
+                o = struct.unpack(OUT_FMT + "IH" + f"{slots}H" + "x" * pad, r[1])
+                outs.append(o[:-2 - slots])
+                step_us.append(o[-2 - slots])
+                n_slices.append(o[-1 - slots])
+                slice_t.append(o[-slots:])
                 if a.progress and len(outs) % 2500 == 0:
                     print(f"  step {len(outs)}/{len(ins)} ({time.time() - t0:.0f} s)", flush=True)
             elif r[0] == "X":
@@ -221,9 +223,9 @@ def run(a):
         if r is None:
             print("FAIL: no report")
             return False
-        rep = struct.unpack(f"<4I{chunks}I", r[1])        # (the chunk count from the FC's hello)
+        rep = struct.unpack(f"<4I{slots}I", r[1])         # (the slot count from the FC's hello)
         steps, stack, stack_size, worst_step = rep[:4]
-        chunk_us = rep[4:]
+        slice_us = rep[4:]
     finally:
         link.close()
         if proc is not None:
@@ -233,8 +235,8 @@ def run(a):
     outs = np.array(outs, float)
     n = len(outs)
     if a.save:
-        np.savez(a.save, outs=outs, ref=ref[:n], step_us=np.array(step_us), chunk_us=np.array(chunk_us),
-                 chunk_t=np.array(chunk_t))
+        np.savez(a.save, outs=outs, ref=ref[:n], step_us=np.array(step_us), slice_us=np.array(slice_us),
+                 slice_t=np.array(slice_t), n_slices=np.array(n_slices))
     ok = True
 
     def check(name, cond, detail):
@@ -250,12 +252,16 @@ def run(a):
         check("stack", stack < 0.75 * stack_size, f"peak {stack} of {stack_size} B")
     else:
         print(f"[ -- ] stack: not measured (SITL)")
-    ct = np.array(chunk_t, float)
-    p99 = np.percentile(ct, 99, axis=0)
-    lim = CHUNK_US_MAX if not a.sitl else 1e9
-    check("chunk time", p99.max() < lim and max(chunk_us) < 2.5 * lim,
-          "p99 per chunk " + " ".join(f"{c:.0f}" for c in p99) + " us; worst " + " ".join(str(c) for c in chunk_us)
+    st, ns = np.array(slice_t, float), np.array(n_slices)
+    used = np.arange(slots)[None, :] < np.minimum(ns, slots)[:, None]
+    p99 = np.percentile(st[used], 99) if used.any() else 0.0
+    lim = SLICE_US_MAX if not a.sitl else 1e9
+    check("slice time", p99 < lim and max(slice_us) < 2.5 * lim,
+          f"p99 {p99:.0f} us, median {np.median(st[used]):.0f}; worst per slice " + " ".join(str(c) for c in slice_us)
           + f" us (limits: p99 {lim}, worst {2.5 * lim:.0f}); worst step {worst_step} us")
+    smax = SLICES_MAX if not a.sitl else 10 ** 6
+    check("slices per step", ns.max() <= smax,
+          f"max {ns.max()}, p99 {np.percentile(ns, 99):.0f}, median {np.median(ns):.0f} (limit {SLICES_MAX})")
 
     def changes(s):
         return [(i, int(s[i])) for i in range(1, len(s)) if s[i] != s[i - 1]]

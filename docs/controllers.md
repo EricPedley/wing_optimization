@@ -1739,10 +1739,12 @@ flight plan store.
 - **The budget.**  The G474 has 512 KB of flash and a BMI270 at 3.2 kHz.  The weights are int8 with
   per-row scales (28 KB; SITL lap 0.73 / 1.89 m vs 0.73 / 1.83 float); the EKF's covariance updates
   use F's few non-identity blocks and a closed-form Joseph update (~5x less work, the same to float
-  rounding); a policy step is spread over 12 PID loops in chunks (INS predict + GPS; force model +
-  checks; observation + encoder; each layer in 4 row chunks; decoder).  The build keeps OSD, MAVLink,
-  GPS, blackbox and the flight plan and drops CRSF, LED strip, VTX and the other protocols: 99.2 % of
-  the 488 KB code region.
+  rounding); a policy step is spread over the PID loops in small units (INS predict; the GPS fix in
+  two; the heading check; the force model in three; observation; encoder; each layer's rows in 12
+  blocks, then its update; decoder), each loop running as many as fit 120 us by their measured costs
+  (the FC self-test had fixed chunks up to 260 us).  The build keeps MAVLink, GPS, blackbox and the
+  flight plan and drops OSD, CRSF, LED strip, VTX and the other protocols: 89 % of the 488 KB code
+  region.
 
 SITL (simitl-wing `flight`: a pilot model in TAILSITTER ANGLE, Dryden wind at the airframe's height,
 the FC's DShot300 and loop rate, the M10 emulated into `gpsSol`):
