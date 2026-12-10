@@ -180,6 +180,14 @@ heading and position sigmas while off (the gate and |wind| while engaged), 7 the
 
 ### Troubleshooting
 
+- **2026-12-09 evening, the FC reset in flight** (flight 2 of `BTFL_BLACKBOX_LOG_20261209_200059`): the
+  log stops mid-flight, no disarm, at the very frame the INS went from heading search (debug 4 = 200) to
+  running (300).  The EKF's predict kept two 18x18 float work matrices (2.6 KB) on the stack, which is
+  2 KB on this FC: the first predict overflowed it.  Fixed (the work space is in the INS struct; the
+  deepest RNN call chain now needs ~0.8 KB, `-fstack-usage`).  **The INS runs from power-up whatever
+  the RNN switch says**, so a fault in it takes down manual flight too: until it has flown, keep the
+  first flights low and over something soft.
+
 - **Betaflight shows no RX** although the RX LED shows a link: the RX is sending CRSF (set its Protocol
   to MAVLink, above).  To look: `serialpassthrough UART3 420000` and read the USB port -- `c8 18 16 ...`
   frames are CRSF RC; MAVLink starts frames with `fd`.  Power-cycle the FC afterwards.
