@@ -33,7 +33,6 @@ COURSE = os.path.join(HERE, "selftest", "flight_hand_lap_course.json")
 IN_FMT = "<fI3f3f2f2f3i3h3B3x"        # rnnStepIn_t (naturally aligned, 72 B)
 OUT_FMT = "<2h3f4f3f4f"               # rnnStepOut_t (60 B)
 IN_SZ, OUT_SZ = struct.calcsize(IN_FMT), struct.calcsize(OUT_FMT)
-CHUNKS = 12
 CHUNK_US_MAX = 130                    # a chunk plus the PID loop (~120 us) inside the 308 us loop
 
 
@@ -72,7 +71,7 @@ def record(a):
     cos0 = np.cos(np.radians(F.LAT0 * 1e-7))
     geo = [[int(F.LAT0 + round(z / F.M_PER_E7)), int(F.LON0 + round(-x / (F.M_PER_E7 * cos0))),
             int(round(F.ALT0 + 100 * y))] for x, y, z in W]
-    json.dump({"course_lat_lon_altcm": geo}, open(COURSE, "w"))
+    json.dump({"course_lat_lon_altcm": geo, "servo_mid": [1500.0, 1500.0]}, open(COURSE, "w"))
     ins, outs = load_record()
     st_ = outs[:, 0].astype(int)
     print(f"recorded {len(ins)} steps ({len(ins) * 0.004:.0f} s) to {REC}; states {sorted(set(st_.tolist()))}")
@@ -183,6 +182,9 @@ def run(a):
             print(f"FAIL: frame sizes differ (FC in {in_sz} out {out_sz}, here {IN_SZ} {OUT_SZ}): firmware / script mismatch")
             return False
         F.send("C", b"".join(struct.pack("<3i", *w) for w in course))
+        # the recording's servo middles (the SITL eeprom's), not the FC's trims: the elevon model's
+        # neutral, so the INS's force model sees the same deflections
+        F.send("M", struct.pack("<2f", *json.load(open(COURSE)).get("servo_mid", [1500.0, 1500.0])))
         outs, step_us, texts = [], [], []
         t0 = time.time()
         # pipelined: up to WINDOW steps in flight (the FC's USB and SITL's websocket buffer 2048 / 1400 B)
@@ -216,7 +218,7 @@ def run(a):
         if r is None:
             print("FAIL: no report")
             return False
-        rep = struct.unpack(f"<4I{CHUNKS}I", r[1])
+        rep = struct.unpack(f"<4I{chunks}I", r[1])        # (the chunk count from the FC's hello)
         steps, stack, stack_size, worst_step = rep[:4]
         chunk_us = rep[4:]
     finally:
@@ -227,6 +229,8 @@ def run(a):
 
     outs = np.array(outs, float)
     n = len(outs)
+    if a.save:
+        np.savez(a.save, outs=outs, ref=ref[:n], step_us=np.array(step_us), chunk_us=np.array(chunk_us))
     ok = True
 
     def check(name, cond, detail):
@@ -277,6 +281,7 @@ def main():
     u.add_argument("--sitl", action="store_true", help="against SITL (its CLI websocket) instead of the FC")
     u.add_argument("--port", default=os.environ.get("FC_PORT", "/dev/ttyACM0"))
     u.add_argument("--progress", action="store_true")
+    u.add_argument("--save", help="the outputs, SITL's and the step times to this .npz")
     a = ap.parse_args()
     if a.cmd == "record":
         record(a)

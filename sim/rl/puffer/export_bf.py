@@ -121,9 +121,10 @@ def c_array(name, a, per_line=8):
 
 
 def c_int8(name, a, per_line=24):
+    """(4-aligned: the FC reads them a word -- four weights -- at a time: SMLAD)"""
     a = np.asarray(a, np.int8).ravel()
     rows = [", ".join(str(int(v)) for v in a[i:i + per_line]) for i in range(0, len(a), per_line)]
-    return f"const int8_t {name}[{len(a)}] = {{\n  " + ",\n  ".join(rows) + "\n};\n"
+    return f"const int8_t {name}[{len(a)}] __attribute__((aligned(4))) = {{\n  " + ",\n  ".join(rows) + "\n};\n"
 
 
 def quant_rows(W):
