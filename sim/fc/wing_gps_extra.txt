@@ -1,6 +1,15 @@
-# GPS on UART2 (RX2/TX2 pads); elevon servos moved to the RX1/SBUS pad (PA10, TIM2_CH4) and the LED pad (PB2, TIM5_CH1).
+# GPS receive-only on UART2 with TX/RX swapped: GPS TX -> TX2 pad (PA2). RX2 (PA3) is shorted to GND on this board,
+# so UART2 TX is NONE and PA3 is left an undriven input. The GPS cannot be configured by the FC (no FC->GPS line):
+# it must already output at 115200 (HGLRC M100 Mini default), so auto-config and auto-baud are off, and the provider
+# is NMEA: the UBLOX driver never leaves baud detection without a MON-VER reply, even with auto-config off.
+# Elevon servos are on the RX1/SBUS pad (PA10, TIM2_CH4) and the LED pad (PB2, TIM5_CH1).
 # Needs the BETAFPVG473_WING build with USE_GPS + SERVO1_PIN/SERVO2_PIN (firmware/betaflight_indi-mpc_pod_abs_trim_gps_BETAFPVG473_WING.hex).
 resource SERVO 1 A10
 resource SERVO 2 B02
-serial UART2 2 115200 57600 0 115200
+resource SERIAL_TX 2 NONE
+resource SERIAL_RX 2 A02
+serial UART2 2 115200 115200 0 115200
 feature GPS
+set gps_auto_config = OFF
+set gps_auto_baud = OFF
+set gps_provider = NMEA

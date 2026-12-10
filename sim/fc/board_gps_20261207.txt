@@ -1,0 +1,22 @@
+# The 2026-12-07 rebuild (after the 12-05 board crashed): BETAFPVG473 with the GPS firmware
+# (firmware/betaflight_indi-model_pod_abs_trim_gps_BETAFPVG473_WING.hex: USE_GPS, servos on the
+# RX1/SBUS pad PA10 and the LED pad PB2 by default).  Applied after restore_lines of the 12-05
+# config (fc_diff_all_20261205_indi_cal.txt) without its board-specific lines (servo resources and
+# centres, acc_calibration, align_board_*).
+#
+# Motors on the M3 (PB6) and M4 (PC13) pads, the two the last build left free; which one is
+# motor 1 (mmix 0, yaw +1) must be checked with a motor test, props off.
+resource MOTOR 3 NONE
+resource MOTOR 4 NONE
+resource MOTOR 1 B06
+resource MOTOR 2 C13
+# GPS on UART2 (RX2/TX2), the M100 Mini's 115200 default; the FC configures it (UBLOX, auto-config)
+serial UART2 2 115200 57600 0 115200
+feature GPS
+# servo centres back to 1500: pod_abs_v3's 9 deg horn spline on both sides (the 12-05 board had
+# 1600 / 1475 for the old horns); trim after checking the elevons sit neutral
+servo 2 1000 2000 1500 100 -1
+servo 3 1000 2000 1500 100 -1
+# the FC turned 180 deg on its plate (yaw); the plate's pitch from the motor axis comes from
+# sim/fc/acc_calib's nose up / down poses, then the offsets from a second acc_calib run
+set align_board_yaw = 180
