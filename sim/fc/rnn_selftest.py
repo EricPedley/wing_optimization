@@ -35,13 +35,15 @@ OUT_FMT = "<2h3f4f3f4f"               # rnnStepOut_t (60 B)
 IN_SZ, OUT_SZ = struct.calcsize(IN_FMT), struct.calcsize(OUT_FMT)
 SLICE_US_MAX = 150                    # p99 of a slice: with the PID loop's own (~80-120 us) inside its 312 us
                                       # (the firmware aims at 120); a rare one may take up to 2.5x
-SLICES_MAX = 12                       # a step's slices: 12.8 PID loops per 4 ms step at 3.2 kHz
+SLICES_MAX = 12                       # a step's slices: 12.8 PID loops per 4 ms step at 3.2 kHz (p99) ...
+SLICES_WORST = 15                     # ... and at worst (the next step starts up to 3 loops late)
 
 
 def unit_name(k, n):
     """flight/rnn_policy.c runUnit's numbering (2 layers, 12 row blocks)."""
-    fixed = ["predict", "hfit", "gps-p0", "gps-p1", "gps-p2", "gps-v0", "gps-v1", "gps-v2", "hdg", "aero0",
-             "jac0", "jac1", "jac2", "aero-upd", "rest", "obs", "enc"]
+    fixed = ["predict", "cov0", "cov1", "hfit", "gps-p0", "gps-p1", "gps-p2", "gps-v0", "gps-v1", "gps-v2", "hdg",
+             "aero0", "jac0", "jac1", "jac2", "aero-z0", "aero-z1", "aero-inj", "rest", "obs",
+             "enc0", "enc1", "enc2", "enc3"]
     if k < len(fixed):
         return fixed[k]
     if k == n - 1:
@@ -280,8 +282,9 @@ def run(a):
           f"p99 {p99:.0f} us, median {np.median(st[used]):.0f}; worst per slice " + " ".join(str(c) for c in slice_us)
           + f" us (limits: p99 {lim}, worst {2.5 * lim:.0f}); worst step {worst_step} us")
     smax = SLICES_MAX if not a.sitl else 10 ** 6
-    check("slices per step", ns.max() <= smax,
-          f"max {ns.max()}, p99 {np.percentile(ns, 99):.0f}, median {np.median(ns):.0f} (limit {SLICES_MAX})")
+    check("slices per step", np.percentile(ns, 99) <= smax and ns.max() <= smax + SLICES_WORST - SLICES_MAX,
+          f"max {ns.max()}, p99 {np.percentile(ns, 99):.0f}, median {np.median(ns):.0f}, over {SLICES_MAX}: "
+          f"{100 * np.mean(ns > SLICES_MAX):.1f}% of steps (limits: p99 {SLICES_MAX}, worst {SLICES_WORST})")
 
     def changes(s):
         return [(i, int(s[i])) for i in range(1, len(s)) if s[i] != s[i - 1]]

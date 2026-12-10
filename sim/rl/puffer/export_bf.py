@@ -142,6 +142,9 @@ def weight_arrays(pi, int8):
     out = ""
     for name, W in (("rnn_We", pi.We), ("rnn_Wl", np.concatenate(pi.Wl, 0)), ("rnn_Wd", pi.Wd)):
         q, sc = quant_rows(W)
+        if name == "rnn_We":
+            # the encoder's rows padded with zeros to whole words (RNN_OBS_PAD): SMLAD as the layers
+            q = np.pad(q, ((0, 0), (0, -q.shape[1] % 4)))
         out += c_int8(name, q) + c_array(name + "_s", sc)
     return out
 
@@ -155,7 +158,8 @@ extern const float rnn_Wd[(RNN_ACT + 1) * RNN_HIDDEN];
 """
     return """#define RNN_INT8 1        /* int8 weights, a float scale per output row (the FC's flash) */
 #include <stdint.h>
-extern const int8_t rnn_We[RNN_HIDDEN * RNN_OBS];
+#define RNN_OBS_PAD ((RNN_OBS + 3) & ~3)   /* the encoder's rows, zero-padded to whole words */
+extern const int8_t rnn_We[RNN_HIDDEN * RNN_OBS_PAD];
 extern const float rnn_We_s[RNN_HIDDEN];
 extern const int8_t rnn_Wl[RNN_LAYERS * 3 * RNN_HIDDEN * RNN_HIDDEN];
 extern const float rnn_Wl_s[RNN_LAYERS * 3 * RNN_HIDDEN];
