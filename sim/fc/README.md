@@ -167,6 +167,21 @@ Blackbox: `debug_mode = RNN` -- debug 0-2 the INS position (cm, x west, y up, z 
 (deg x 10), 4 state (active + 10 settled + 100 phase: 0 waiting, 2 heading search, 3 running), 5 / 6
 heading and position sigmas while off (the gate and |wind| while engaged), 7 the right motor's PWM.
 
+### The self-test (after every firmware flash, before flying)
+
+`rnn_selftest` (CLI) replays a recorded SITL flight -- hand launch, heading fit, EKF, engagement, a
+lap -- through the RNN + INS code on the FC itself, step by step over USB, and reports the peak
+stack (painted), the worst time of each of the 12 chunks (cycle counter) and the outputs against
+SITL's.  It is what would have caught the in-flight reset on the bench.  Disarmed, Configurator closed:
+
+    PYTHONPATH=. uv run --with pyserial python -m sim.fc.rnn_selftest run
+
+Pass: every step answered (a fault = the FC stops answering, the step is printed), the stack under
+75 % of 2 KB, each chunk under 130 us, the state changes within 0.2 s of SITL's, the INS position
+within 1 m, the plant input close.  ~1 min; the FC's RNN restarts afterwards and the CLI's `exit`
+reboots it.  The recording (`selftest/flight_hand_lap.bin`) is redone with `... rnn_selftest record`
+(SITL) after a change to the policy or the INS; `run --sitl` checks the harness against SITL itself.
+
 ### Before the first engaged flight (props off)
 
 1. **Actuator map**: armed, hand-held, RNN engaged with the props off (it needs a settled INS and the
