@@ -177,8 +177,11 @@ counter) and the outputs against SITL's.  It is what would have caught the in-fl
     PYTHONPATH=. uv run --with pyserial python -m sim.fc.rnn_selftest run
 
 Pass: every step answered (a fault = the FC stops answering, the step is printed), the stack under
-75 % of 2 KB, the slices' p99 under 150 us (worst under 375) and at most 12 a step, the state changes within 0.2 s of SITL's, the INS position
-within 1 m, the plant input close.  ~1 min; the FC's RNN restarts afterwards and the CLI's `exit`
+75 % of 2 KB, the slices' p99 under 150 us (worst under 375), the loop grid (the steps' slices a PID
+loop each at 12.8 loops a step: no step's rest run at once, steps starting at most 3 loops late), the
+state changes within 0.2 s of SITL's, the INS position within 1 m, the plant input close.  It prints
+each unit's worst / mean time.  2026-12-10: passed (slices p99 135 us; 1.9 % of steps start late,
+by <= 3 loops; stack 1.3 KB).  ~1 min; the FC's RNN restarts afterwards and the CLI's `exit`
 reboots it.  The recording (`selftest/flight_hand_lap.bin`) is redone with `... rnn_selftest record`
 (SITL) after a change to the policy or the INS; `run --sitl` checks the harness against SITL itself.
 
@@ -191,10 +194,12 @@ reboots it.  The recording (`selftest/flight_hand_lap.bin`) is redone with `... 
    `yaw_motors_reversed = ON`: **motor 0** on this board, the opposite of the SITL).  A wrong map is a crash.
 2. **Timing**: `tasks` in the CLI after an engaged run: the PID task's max must stay well under 308 us
    (the BMI270's 3.2 kHz, `pid_process_denom = 1`; disarmed with the INS searching it is 77 avg / 120 max).
-   The policy step runs in small units (the IMU predict, the GPS fix in two, the heading check, the
-   force model in three, the observation, the encoder, each layer's rows in 12 blocks and its update,
-   the decoder), one slice of them per PID loop: as many as fit 120 us by each unit's measured cost
-   (12.8 loops per 4 ms step).
+   The policy step runs in small units (the IMU predict and its covariance in two, the estimate, the
+   observation, the encoder in four, each layer's rows in 12 blocks and its update, the decoder; then
+   the GPS fix a measurement at a time, the heading check, the force model in seven), one slice of
+   them per PID loop: as many as fit 130 us by each unit's mean cost (12.8 loops per 4 ms step).  The
+   GPS fix and the force model come after the output (the policy sees them a step later), so their
+   steps don't delay it; such a step may finish in the next loops, the next starting up to 3 late.
 
 ### Troubleshooting
 
@@ -227,7 +232,8 @@ the detached worktree `~/code/flap_simulation-wt/bf-rnn-hw` (its `src/config` is
       USE_SERIALRX USE_SERIALRX_MAVLINK USE_TELEMETRY USE_TELEMETRY_MAVLINK USE_GPS USE_GPS_UBLOX USE_BLACKBOX \
       USE_FLIGHT_PLAN USE_RNN_POLICY"
 
-No OSD (none is used): 89 % of the 488 KB code region, RAM 83 % (upstream's G474 linker script said 496 KB, past the chip's 512 KB
+No OSD (none is used; flashing it drops `feature OSD` and `osd_uart = UART4` from the config, nothing
+else): 89 % of the 488 KB code region, RAM 84 % (upstream's G474 linker script said 496 KB, past the chip's 512 KB
 end; a build it passed failed to flash at 0x08080000 -- fixed on the branch).  SITL tests of the same
 firmware: `python -m sim.fc.mavlink_sitl linktest` (RC and the mission over MAVLink),
 `python -m sim.rl.puffer.sitl_flight [--mavlink]` (a whole hand-launched flight).
