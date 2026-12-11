@@ -1758,6 +1758,82 @@ the FC's DShot300 and loop rate, the M10 emulated into `gpsSol`):
   (gate miss median 1.6-2.1 m in true position, ~1.6 m of it the GPS's altitude drift); heading error
   at engagement < 3 deg in all; the tenth was refused (the pilot model had drifted 8 m from the start).
 
+### 5l. The first field lap, in SITL: speed, chatter, faster distillation
+
+The 2026-12-10 field flight (§5k) flew its 4-corner mission (gates 26-50 m apart) slowly, nose
+half up, with a ~6 Hz motor oscillation.  SITL with the same course and switch timing reproduces
+both: gate times 18.9 / 26.9 / 39.8 s against the field's 17.8 / 25.9 / 40.8 s, speed 4.6 vs
+3.9 m/s, the same oscillation (6.3 Hz in the field, 5.8-6.3 in SITL; continuous in the field,
+in bursts in SITL).  (The field log's elevon fields were Betaflight's unused ANGLE mix, not the
+policy's pulses -- fixed in the firmware since.)
+
+**Slow: the gate speeds, not the policy.**  The firmware gave a mission the training courses'
+hover ends (1 m/s into gate 1 and the last, <= 2.5 m/s next to them), so a plain 4-corner loop
+had 1-2.5 m/s at every gate.  The student flies the speeds it is given:
+
+| C env, the Eastgate lap, no wind | speed | nose elevation | wing-borne (nose < 35 deg) |
+|---|---|---|---|
+| teacher, the planned reference | 7.2 m/s | 17 deg | 89% |
+| student, the planned gate speeds (8.2 m/s) | 6.8 m/s | 19 deg | 82% |
+| student, the firmware's old speeds | 4.9 m/s | 42 deg | 26% |
+
+The firmware now flies a mission that does not end on its start as a loop: every gate's speed
+from its turn with its neighbours around the loop (`courseSpeeds`; a mission ending on its start
+keeps the hover ends).  SITL, the mission 7 m higher: 7.3 m/s median, wing-borne 94%, gates 1-3
+in 12 s instead of 21, banked turns (bank 16 deg where a coordinated turn needs 18; before: 5 of 13).
+At its own 3-9 m it flew into the ground before waypoint 0: the policy has no height-above-ground
+input, training keeps the ground 10-50 m below, and at speed it passes gates up to ~3.5 m low.
+Gates must be >= 10 m above home (sim/fc/README.md).
+
+**Is slow safer?**  In strong wind, yes.  The same student on the same lap (W20 <= 4: 64 starts
+anywhere on the lap; 6 and 8: 256 hover starts):
+
+| W20 | gate speeds | crashes / 10 s | gate error median |
+|---|---|---|---|
+| <= 4 | planned / slow | 0.005 / 0.000 | 2.2 / 2.4 m |
+| <= 6 | planned / slow | 0.038 / 0.009 | 2.7 / 5.8 m |
+| <= 8 | planned / slow | 0.091 / 0.025 | 4.0 / 5.4 m |
+
+Slow, thrust-borne flight crashes ~4x less at W20 6-8 (the crashes are gust stalls in wing-borne
+flight, §5e-3) but tracks much worse; in light wind fast is as safe and tracks better.  The student
+also follows scaled speeds (x1.25: 7.5 m/s, gate error 1.4 m but crashes x4 in calm air): the 9 m/s
+cap is kept.
+
+**Chatter: inherited from the teacher.**  The RL teacher's actions carry 4-9 Hz energy (elevon /
+PWM 0.25 / 0.21 rms, tanh units); the student copies it (0.15 / 0.21).  Low-passing the outputs does
+not help (it is a closed-loop oscillation: tau 40 ms doubles the gate error before it shrinks), and
+a 9x larger action-rate weight in the teacher's reward barely does (0.23 / 0.16: with the sampled
+actions the rate penalty is mostly the exploration noise's).  In the distillation it works:
+
+| test40 held-out, W20 <= 4 (128 x 30 s) | gate error median / mean / > 2 m | crashes / 10 s | 4-9 Hz elevon / PWM |
+|---|---|---|---|
+| `wp64w_gen` (flown 2026-12-10) | 1.03 / 1.31 m / 17% | 0.003 | 0.150 / 0.209 |
+| same recipe, +100 iterations | 0.98 / 1.30 m / 15% | 0.003 | 0.146 / 0.217 |
+| + action-rate penalty 10 | 1.00 / 1.27 m / 16% | 0.003 | 0.080 / 0.093 |
+| **+ penalty 30 (`wp64w_sm30`)** | **0.94 / 1.23 m / 16%** | 0.003 | **0.049 / 0.040** |
+| + penalty 100 | 1.04 / 1.31 m / 18% | 0.005 | 0.022 / 0.019 |
+| labels low-passed at 5 Hz (zero phase) | 0.96 / 1.23 m / 16% | 0.005 | 0.056 / 0.048 |
+
+(`ts_distill_wp.py --smooth 30`: 30 x the mean squared change of the action between steps, added to
+the imitation loss.)  At W20 <= 8 over 6144 x 10 s: crashes 0.020 / 10 s against 0.019 for the same
+recipe without it (0.017 for `wp64w_gen`), penalty 100 0.039.  `wp64w_sm30` is the firmware's data
+(43170c7a7, int8): SITL motor 4-9 Hz 0.02 rms against 0.09-0.12, the held-out and oblong SITL
+flights as before (gate miss median 1.6-1.9 m), the FC self-test re-recorded.
+
+![SITL, the Eastgate mission: before, loop speeds, loop speeds + the smoothed student](rnn_eastgate_sitl.png)
+
+**Faster distillation.**  95% of a DAgger iteration was the CPU env's step (the vortex-lattice aero
+in double, ~14K env-steps/s per core, ~108K on 16); the INS and wind are negligible.
+- `distill_wp_gpu.cu`: the same library API with the envs on the GPU, the physics a warp per
+  airframe as the PPO env, the gates and student observation generated from `ts_wp.h`
+  (`gen_wp_gpu.py`), device-pointer calls so the rollout never leaves the GPU.  Same results as the
+  CPU library (test40: identical at W20 <= 4, within noise at <= 8); ~520-600K env-steps/s.
+- BPTT by a parallel scan (`MinGRUPolicy.seq`): MinGRU's gates depend only on the layer's input, so
+  each layer is a linear recurrence, solved in log2(T) steps; the same gradients (1e-7).
+- An iteration (2048 envs x 512 steps) 13 s -> 4 s; a 100-iteration fine-tune 22 -> 6 min; 8192 envs
+  (4x the data) 9 s.  `gen_gpu.py` also marks the INS's `TS_INS_HOT` parts as device functions (they
+  were host-only in the generated core since the firmware-budget split).
+
 ## 6. Comparison (same plant, same figure-eight, true state)
 
 Run with `python -m sim.flat_indi.compare --random 12`. The figure-eight is 2 laps

@@ -109,6 +109,11 @@ telemetry / mission protocol and the flight plan (design and SITL results: docs/
 CRSF build).  Config: `backups/fc_diff_all_20261209_rnn_configured.txt` = the 12-09 backup +
 `rnn_mavlink_lines.txt`.
 
+**Next flash** (built 2026-12-11, not flashed yet): `firmware/betaflight_rnn-mavlink_wp64w-sm30_BETAFPVG473_WING.hex`
+-- the elevon pulses in the blackbox, a mission that does not end on its start flown as a loop at
+its turns' speeds, the smoothed student `wp64w_sm30` (docs/controllers.md 5l).  Same config.  The
+self-test recording (`selftest/flight_hand_lap.bin`) is this firmware's: the old hex fails it.
+
 ### Switches (ELRS MAVLink mode forces Hybrid switches: only ch5 goes in every packet)
 
 | channel | function |
@@ -138,9 +143,17 @@ CRSF build).  Config: `backups/fc_diff_all_20261209_rnn_configured.txt` = the 12
 
 1. Power up the airframe (any attitude is fine), radio, laptop on the backpack's network, QGC connected:
    heartbeat, attitude, GPS on the map, `RNN: AHRS up, fly to find heading` in the messages.
-2. **Mission**: QGC Plan view.  Waypoint 0 is the start hover (where you will engage), then the loop,
-   then back to 0 (the firmware closes the course if the last is not on 0).  Keep it like the training
-   courses: a loop of ~6-10 points, 15-35 m by 6-15 m, start 4-6 m outside it, heights a few m apart.
+2. **Mission**: QGC Plan view.  Waypoint 0 is the start hover (where you will engage).  Two shapes
+   (firmware 830dc9f27 on; docs/controllers.md 5l):
+   - **A loop** (the last waypoint is *not* waypoint 0; the firmware closes it): flown lap after lap,
+     each gate's nominal speed from its turn with its neighbours around the loop (up to 9 m/s), so it
+     flies wing-borne with banked turns.  Any reasonable loop; gates up to ~50 m apart have flown in SITL.
+   - **Hover to hover** (the last waypoint is waypoint 0, like the training courses: start, approach,
+     loop, approach, start): slow (1-2.5 m/s) off and onto the start.
+   **Heights: every gate >= 10 m above home.**  Training puts the ground 10-50 m below the course and
+   the policy has no height-above-ground input; flying fast it passes gates up to ~3.5 m low (SITL:
+   the 2026-12-10 Eastgate mission at its own 3-9 m flew into the ground before waypoint 0; raised
+   7 m it flew 54 s, lowest 6.5 m).  Home is the GPS altitude when it is set, so set it at launch height.
    QGC's relative-altitude items need **home**: arm first (props off / on the ground) or do the
    gyro-calibration stick command, then upload.  An upload while armed stays in RAM (no flash write --
    it would stall the FC); upload disarmed after setting home to keep it over a reboot.  Read it back.
@@ -166,6 +179,8 @@ Messages (STATUSTEXT in QGC):
 Blackbox: `debug_mode = RNN` -- debug 0-2 the INS position (cm, x west, y up, z north), 3 heading
 (deg x 10), 4 state (active + 10 settled + 100 phase: 0 waiting, 2 heading search, 3 running), 5 / 6
 heading and position sigmas while off (the gate and |wind| while engaged), 7 the right motor's PWM.
+`servo[2]` / `servo[3]` are the elevon pulses written (firmware a6e358fa1 on; before it they were
+Betaflight's unused ANGLE mix while the policy flew); `motor[]` always was the policy's.
 
 ### The self-test (after every firmware flash, before flying)
 
