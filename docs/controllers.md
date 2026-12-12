@@ -1834,6 +1834,27 @@ in double, ~14K env-steps/s per core, ~108K on 16); the INS and wind are negligi
   (4x the data) 9 s.  `gen_gpu.py` also marks the INS's `TS_INS_HOT` parts as device functions (they
   were host-only in the generated core since the firmware-budget split).
 
+**Racing the gates directly (2026-12-12).**  PPO on the gate course itself (PufferLib5 `TS_GATE`,
+`TS_GATE_PROC`: procedural loops, random-gate starts, no planner or reference, no gate speeds,
+125 Hz; reward progress + a gate term linear in the miss, `w_alive x max(1 - d / 2 m, -3)`), with the
+airframe's sideways body drag (`bodySideCdA`, pod_abs_trim 25 cm2; without it the policy flew the
+Eastgate lap at ~50 deg sideslip) and sideslip DR (side drag x0.67-1.5, yaw stiffness, roll from
+sideslip).  `gate_proc_v2` (3B, cloud) then `gate_proc_v3` (+30% hover-to-hover courses ending on a
+held start, 4B warm; the firmware's data, betaflight 150e2ee37):
+
+| | Eastgate (offline): speed, miss median / > 2 m, sideslip | test40 + held finish, W20 <= 4: gates, crashes / 10 s | Eastgate SITL (firmware), +7 m: speed, misses |
+|---|---|---|---|
+| `wp64w_sm30` (distilled, tracking) | -- | -- | ~7 m/s, lap 24 s |
+| `gate_proc_v2` | 16.5 m/s, 0.88 m / 7%, 5 deg | 3.87, 0.055 | 16.4 m/s, 0.1-3.2 m |
+| `gate_proc_v3` | 18.9 m/s, 0.88 m / 7%, 8 deg | 4.38, 0.051 | 18.4 m/s, 0.6-1.9 m, lap 8.9 s |
+
+Most test40 crashes are on the return to a held start (v3: 28 of 39), and neither policy hovers
+there: they swoop in and out ~5 m around it, nose swinging -30..+80 deg.  A hold reward after the
+finish (`w_alive x 0.5/s x max(0, 1 - d / 3 m)`, PufferLib5 50f66eb3; `gate_proc_v4`, 2B warm from
+v3 -- at v3's learning rate the warm start collapsed, 1/4 of it held) changed nothing (wander 8.8 m,
+6 m/s): the course's home is 4-6 m past the loop's first gate, too short to brake from 15 m/s, and
+the policies never learn a hover.  Hand over to the pilot at the end of the mission for now.
+
 ## 6. Comparison (same plant, same figure-eight, true state)
 
 Run with `python -m sim.flat_indi.compare --random 12`. The figure-eight is 2 laps

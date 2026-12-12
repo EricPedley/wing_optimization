@@ -109,10 +109,16 @@ telemetry / mission protocol and the flight plan (design and SITL results: docs/
 CRSF build).  Config: `backups/fc_diff_all_20261209_rnn_configured.txt` = the 12-09 backup +
 `rnn_mavlink_lines.txt`.
 
-**Next flash** (built 2026-12-11, not flashed yet): `firmware/betaflight_rnn-mavlink_wp64w-sm30_BETAFPVG473_WING.hex`
+**Next flash** (built 2026-12-12, not flashed yet): `firmware/betaflight_rnn-mavlink_gate-proc-v3_BETAFPVG473_WING.hex`
+-- the gate racer `gate_proc_v3` (PufferLib5 TS_GATE_PROC: trained on the gate course directly, no
+gate speeds, decides at 125 Hz; ~18 m/s, docs/controllers.md 5l), plus everything in the 12-11 build
+below.  A mission ending on its start (waypoint 0) is flown hover to hover: the policy holds the
+start as its last gate, but it swoops ~5 m around it rather than hovering -- take over there.  Same
+config.  The self-test recording (`selftest/flight_hand_lap.bin`) is this firmware's: older hexes fail it.
+
+Previous build (2026-12-11): `firmware/betaflight_rnn-mavlink_wp64w-sm30_BETAFPVG473_WING.hex`
 -- the elevon pulses in the blackbox, a mission that does not end on its start flown as a loop at
-its turns' speeds, the smoothed student `wp64w_sm30` (docs/controllers.md 5l).  Same config.  The
-self-test recording (`selftest/flight_hand_lap.bin`) is this firmware's: the old hex fails it.
+its turns' speeds, the smoothed student `wp64w_sm30`.
 
 ### Switches (ELRS MAVLink mode forces Hybrid switches: only ch5 goes in every packet)
 
