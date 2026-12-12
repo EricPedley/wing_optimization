@@ -91,7 +91,12 @@ WING_KEYS = (
     "lift_cutoff_sweep_deg",
     # drag area of everything that is not wing -- booms, motor bells, the
     # props' own drag, a pod -- m^2, acting at the CG against the airspeed
-    "parasite_cda")
+    "parasite_cda",
+    # the airframe moving along its span: cross-flow drag area (m^2) of the
+    # side the body and the wing's cut tips present, and where it acts (m fwd
+    # of the CG, m below it) -- body_side_forces; 0 (the default) leaves the
+    # strips' spanwise skin friction as the only sideways drag
+    "body_side_cda", "body_side_x", "body_side_z")
 
 # A panel swept past lift_cutoff_sweep_deg is outside what sweep theory (and
 # this model) describes, so instead of being forbidden it is made not to
@@ -664,7 +669,23 @@ def forces_moments(w, s, vel, omega, elevons, thrust_rl=(0.0, 0.0)):
     if w.get("fins") is not None:
         Ff, Mf = fin_forces(w, vel, omega)
         F, M = F + Ff, M + Mf
+    if w.get("body_side_cda") is not None:
+        Fb, Mb = body_side_forces(w, vel, omega)
+        F, M = F + Fb, M + Mb
     return F, M
+
+
+def body_side_forces(w, vel, omega):
+    """The airframe moving along its span (sideslip): the strips' spanwise
+    flow gets only skin friction (_forces' f_span), but the body and the
+    wing's cut tips present a bluff side to it.  Cross-flow drag on the
+    span-wise velocity at the point r = (body_side_x fwd of the CG, 0,
+    body_side_z below it): -0.5 rho |v_y| v_y body_side_cda, along -y
+    (TailsitterPhysics, ocean/tailsitter/plant.h ts_body_side)."""
+    r = jnp.stack([w["body_side_x"], 0.0, w["body_side_z"]])
+    vy = vel[1] + jnp.cross(omega, r)[1]
+    f = jnp.stack([0.0, -0.5 * RHO * jnp.abs(vy) * vy * w["body_side_cda"], 0.0])
+    return f, jnp.cross(r, f)
 
 
 def fin_forces(w, vel, omega):

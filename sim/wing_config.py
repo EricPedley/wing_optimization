@@ -119,6 +119,13 @@ class Params:
         self.lift_cutoff_sweep_deg = a.get("liftCutoffSweepDeg", 45.0)
         # drag area of the non-wing parts (booms, motors, props, pod), m^2
         self.parasite_cda = a.get("parasiteCdA", 0.0)
+        # the airframe moving along its span: cross-flow drag area (m^2) of the
+        # side the body and the wing's cut tips present -- its projected area
+        # along the span times a bluff-body Cd -- acting at bodySideX m fwd of
+        # the CG and bodySideZ m below it (wing_jax.body_side_forces); 0: none
+        self.body_side_cda = a.get("bodySideCdA", 0.0)
+        self.body_side_x = a.get("bodySideX", 0.0)
+        self.body_side_z = a.get("bodySideZ", 0.0)
         # vertical fins / winglets, flat plates in the body x-z plane:
         # {name: {x m fwd of CG, y m right of it, z m below it, area m^2,
         # aspect h^2/S}}, at most four

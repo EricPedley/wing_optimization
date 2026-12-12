@@ -328,6 +328,39 @@ def test_fin_weathervanes(tmp_path):
     assert M1[0] < M0[0], (M0[0], M1[0])
 
 
+def body_side_wing(tmp_path, cda=0.0025, x=-0.03, z=0.01):
+    """The as-built wing with the airframe's sideways (cross-flow) drag, off the
+    CG so the moments are exercised too."""
+    import json
+    with open(AS_BUILT) as f:
+        doc = json.load(f)
+    doc.setdefault("aero", {}).update(bodySideCdA=cda, bodySideX=x, bodySideZ=z)
+    path = tmp_path / "body_side.json"
+    path.write_text(json.dumps(doc))
+    return str(path)
+
+
+def test_cpp_python_equivalence_body_side(tmp_path):
+    check(compare(make_grid(), body_side_wing(tmp_path)))
+
+
+def test_body_side_drag(tmp_path):
+    """Sliding right (v > 0), the bluff side is pushed left by
+    0.5 rho v_y^2 CdA; behind and below the CG that yaws the nose into the
+    slide and rolls the wing right.  Flying straight it adds nothing."""
+    m0, m1 = wing_jax.load(AS_BUILT), wing_jax.load(body_side_wing(tmp_path))
+    v = 10.0 * np.array([np.cos(0.08), np.sin(np.radians(30.0)), np.sin(0.08)])
+    F0, M0 = wing_jax.forces(m0, v, np.zeros(3), 0, 0, (0, 0))
+    F1, M1 = wing_jax.forces(m1, v, np.zeros(3), 0, 0, (0, 0))
+    dF = 0.5 * wing_jax.RHO * v[1] ** 2 * 0.0025
+    assert abs((F0[1] - F1[1]) - dF) < 1e-6 * max(1.0, dF), (F0[1] - F1[1], dF)
+    assert M1[2] > M0[2] and M1[0] > M0[0], (M0, M1)
+    v0 = np.array([10.0, 0.0, 0.8])
+    Fa, Ma = wing_jax.forces(m0, v0, np.zeros(3), 0, 0, (0, 0))
+    Fb, Mb = wing_jax.forces(m1, v0, np.zeros(3), 0, 0, (0, 0))
+    assert np.allclose(Fa, Fb) and np.allclose(Ma, Mb)
+
+
 def test_ventral_tip_fins_roll_into_sideslip(tmp_path):
     """Sliding right (v > 0), fins below the CG are pushed left, which rolls
     the wing right: against the swept wing's own roll away from the slide,
