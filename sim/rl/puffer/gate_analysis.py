@@ -11,7 +11,8 @@ tick [+ course]; A: actions; O: done, crashed, gate crossed, crossing miss -- pe
 - attitude: speed, nose pitch, wing-borne share (nose < 35 deg), sideslip, actions' shake.  Body
   axes as plant.h: x nose, y right wing, z belly; world y up.
 - reward: the TS_GATE reward (tailsitter.cu) recomputed per control step, by component (needs
-  the course index: gate_eval --nstate 23).  Weights by flag, defaults the first gate runs'.
+  the course index: gate_eval --nstate 23).  Weights by flag, defaults the first gate runs'
+  (bonus only); --bonus-m 2 --miss-cap 3 for the current hit/miss term.
 - crashes: where crashes happen -- the approach (gates 1-2), the return to the start (last 2),
   or the loop -- and the speed at impact.
 """
@@ -87,7 +88,7 @@ def attitude(path, skip=5.0):
           f"pwm {band(A[k:, :, 2:], 1, 4):.3f}")
 
 
-def reward(path, WS, w_pos, w_alive, crash, w_rate, w_da, bonus_m):
+def reward(path, WS, w_pos, w_alive, crash, w_rate, w_da, bonus_m, miss_cap=0.0):
     z = np.load(path)
     X, A, O = z["X"], z["A"], z["O"]
     assert X.shape[2] >= 23, "the reward needs the course index: gate_eval --nstate 23"
@@ -105,7 +106,7 @@ def reward(path, WS, w_pos, w_alive, crash, w_rate, w_da, bonus_m):
         da = w_da * ((A[k] - A[k - 1]) ** 2).sum(1)
         adv = X[k, :, 19].astype(int) != g
         err = np.where(O[k, :, 2] > 0, O[k, :, 3], 2.0)
-        bon = np.where(adv, w_alive * np.maximum(0, 1 - err / bonus_m), 0.0)
+        bon = np.where(adv, w_alive * np.maximum(1 - err / bonus_m, -miss_cap), 0.0)
         live = ~done & ~start
         r = np.where(live, prog + bon - rate - da, 0.0) + np.where(done & cr, -crash, 0.0)
         comp["progress"] += prog[live].sum()
@@ -161,6 +162,8 @@ def main():
     ap.add_argument("--w-rate", type=float, default=0.001)
     ap.add_argument("--w-da", type=float, default=0.02)
     ap.add_argument("--bonus-m", type=float, default=4.0, help="the bonus falls to 0 at this miss (TS_GATE: 2 from 8de34392)")
+    ap.add_argument("--miss-cap", type=float, default=0.0, help="the miss penalty's cap, x w_alive (0: a bonus only, as before "
+                    "2026-12-12; TS_GATE now 3: w_alive * max(1 - d / bonus_m, -3))")
     a = ap.parse_args()
     WS = courses(a.courses) if a.what in ("reward", "crashes") else None
     for f in a.rollouts:
@@ -169,7 +172,7 @@ def main():
         elif a.what == "attitude":
             attitude(f)
         elif a.what == "reward":
-            reward(f, WS, a.w_pos, a.w_alive, a.crash_penalty, a.w_rate, a.w_da, a.bonus_m)
+            reward(f, WS, a.w_pos, a.w_alive, a.crash_penalty, a.w_rate, a.w_da, a.bonus_m, a.miss_cap)
         else:
             crash_sites(f, WS)
 
