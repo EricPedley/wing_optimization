@@ -211,7 +211,11 @@ def write_eval(z, WS, e, out, ground, every=2):
                        f"speed {np.linalg.norm(v[k]):.1f} m/s")
         fin_seen |= last
     if crashed:
-        wr.event(t[k1 - 1], f"CRASH at height {p[k1 - 1, 2] + ground:.1f} m, speed {np.linalg.norm(v[k1 - 1]):.1f} m/s, "
+        # ts_core.h's terminations: the ground, |body rate| > 30 rad/s, non-finite state, the position
+        # error (off with gate_eval --max-pos-err 1000); the terminating state itself is the reset's
+        h = p[k1 - 1, 2] + ground
+        why = "ground" if h < 0.2 else f"body rate > 30 rad/s (tumble limit; {np.linalg.norm(x[k1 - 1, 10:13]):.0f} rad/s a step before)"
+        wr.event(t[k1 - 1], f"CRASH ({why}) at height {h:.1f} m, speed {np.linalg.norm(v[k1 - 1]):.1f} m/s, "
                             f"nose {nose[k1 - 1]:.0f} deg, gate {g[k1 - 1]}", "Error")
     wr.close()
     return t[k1 - 1], crashed
