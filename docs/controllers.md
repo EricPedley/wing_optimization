@@ -1855,6 +1855,34 @@ v3 -- at v3's learning rate the warm start collapsed, 1/4 of it held) changed no
 6 m/s): the course's home is 4-6 m past the loop's first gate, too short to brake from 15 m/s, and
 the policies never learn a hover.  Hand over to the pilot at the end of the mission for now.
 
+**Ending in a hover (2026-12-13/14).**  The racers above never stopped at a held finish: they loitered
+and sank into the ground.  What did not help: a hold reward alone (v4), finish-practice starts with a
+farther home (A), a stronger hold reward with a speed penalty (B), a one-hot [race, hold] task input
+(TS_GATE_MODE, the PufferLib drone env's).  Nearly all of their "crashes on the return" were during the
+hold -- slow, sinking, wing-borne loiters, free in training with the ground drawn 6-50 m below.  What
+did, each warm from the last (PufferLib5 build flags, defaults off; lr 1.5e-4; new inputs zero in the
+encoder):
+
+| run | change | finish test crashes / 128 | hold 20-40 s after the finish | test40 crashes / 10 s |
+|---|---|---|---|---|
+| v3 | -- | 33 | loiter ~6 m, 6.5 m/s | 0.051 |
+| C1 | the ground 5-12 m below a hover-to-hover course (GATE_HOLD_GROUND) | 57 | 4 m, 3.4 m/s | 0.059 |
+| C2 | ~30% of episodes pure holds (GATE_P_H2H 0.5, GATE_P_FIN 0.6); hold score 1 / (1 + d / 1 m + 0.5 v) (GATE_HOLD_SHARP) | 32 | 3.2 m*, 2.8 m/s | 0.046 |
+| C3 | + body rate in the score (GATE_HOLD_OM 0.5) | 26 | 2.9 m, 2.3 m/s | 0.039 |
+| C4 | + the next gate's offset, fine: tanh(body offset / 2 m) (WP_FINE) | 23 | 2.4 m, 1.6 m/s | 0.035 |
+| C5 | score scale 0.5 m, 3B | 14 | 2.0 m, 1.1 m/s | 0.026 |
+| **C6** | 3B more | **7** | **1.8 m, 0.8 m/s** | **0.025** |
+| C7 | the home in any direction (GATE_HOME_RAND), 2.5B | 14 | 1.9 m, 0.9 m/s | 0.044 |
+
+(* C1-C2 from where the finish plane was crossed, the rest from the waypoint: `gate_analysis hold
+--courses`.)  Eastgate unchanged throughout (~19 m/s, miss median 0.7-0.8 m).  `gate_C6` is the
+firmware's data (betaflight 4f5c6d65d, `export_bf --fine`, RNN_WP_FINE).  In SITL it holds the finish
+at 0.1-0.4 m/s calm and 1-2.5 m/s in 5 m/s wind, but ~2 m below it (not thrust: SITL hovers on less
+motor than the plant; racing passes the gates only 0.5-0.9 m low), and in 3 of 8 flights it sank 5-9 m
+on the slow last legs before the finish (an overshoot and turnaround in wind, a slow corner) before
+recovering.  C7 aimed at those turnarounds but crashed one SITL lap.  Open: the slow-flight sink, the
+SITL hover offset.
+
 ## 6. Comparison (same plant, same figure-eight, true state)
 
 Run with `python -m sim.flat_indi.compare --random 12`. The figure-eight is 2 laps
