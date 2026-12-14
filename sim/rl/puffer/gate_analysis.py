@@ -135,7 +135,7 @@ def reward(path, WS, w_pos, w_alive, crash, w_rate, w_da, bonus_m, miss_cap=0.0)
               f"full-length {full.mean() * 100:.0f}% with return mean {rets[full].mean():.2f}")
 
 
-def hold(path, windows=((2, 10), (10, 20), (20, 40), (40, 80))):
+def hold(path, WS=None, windows=((2, 10), (10, 20), (20, 40), (40, 80))):
     z = np.load(path)
     X, O = z["X"], z["O"]
     g = X[:, :, 19].astype(int)
@@ -155,7 +155,8 @@ def hold(path, windows=((2, 10), (10, 20), (20, 40), (40, 80))):
             continue
         held += 1
         k0 = fin[0]
-        F = X[k0, e, 0:3]
+        # the finish: the course's last waypoint (--courses), else where its plane was crossed
+        F = WS[int(X[k0, e, 22])][gl] if WS is not None else X[k0, e, 0:3]
         for a, b in windows:
             ka, kb = k0 + int(a / DT), min(k0 + int(b / DT), kend)
             if ka >= kend:
@@ -206,14 +207,14 @@ def main():
     ap.add_argument("--miss-cap", type=float, default=0.0, help="the miss penalty's cap, x w_alive (0: a bonus only, as before "
                     "2026-12-12; TS_GATE now 3: w_alive * max(1 - d / bonus_m, -3))")
     a = ap.parse_args()
-    WS = courses(a.courses) if a.what in ("reward", "crashes") else None
+    WS = courses(a.courses) if a.what in ("reward", "crashes") or (a.what == "hold" and a.courses) else None
     for f in a.rollouts:
         if a.what == "finish":
             finish(f)
         elif a.what == "attitude":
             attitude(f)
         elif a.what == "hold":
-            hold(f)
+            hold(f, WS)
         elif a.what == "reward":
             reward(f, WS, a.w_pos, a.w_alive, a.crash_penalty, a.w_rate, a.w_da, a.bonus_m, a.miss_cap)
         else:
