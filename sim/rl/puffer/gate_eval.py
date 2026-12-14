@@ -76,6 +76,8 @@ def main():
     ap.add_argument("--act-pwm", type=float, default=0.4286837081424892)
     ap.add_argument("--save", type=int, default=1)
     ap.add_argument("--save-obs", action="store_true", help="also save the student's observations (S, float16) for rollout_mcap")
+    ap.add_argument("--save-perturb", action="store_true",
+                    help="also save each env's randomization draws at the end (P: n x 19, distill_wp_gpu.cu dl_perturb)")
     a = ap.parse_args()
 
     torch.manual_seed(a.seed)
@@ -123,8 +125,14 @@ def main():
                 ht, hs = ht * keep, hs * keep
             env.L.dl_state(st.ctypes.data_as(ctypes.POINTER(ctypes.c_double)))
             X[k] = st
+    extra = {"S": S} if S is not None else {}
+    if a.save_perturb:
+        Pd = np.zeros((a.n, 19))
+        env.L.dl_perturb.argtypes = [ctypes.POINTER(ctypes.c_double)]
+        env.L.dl_perturb(Pd.ctypes.data_as(ctypes.POINTER(ctypes.c_double)))
+        extra["P"] = Pd
     if a.save:
-        np.savez_compressed(a.out, X=X, A=A, O=O, **({"S": S} if S is not None else {}))
+        np.savez_compressed(a.out, X=X, A=A, O=O, **extra)
     d, g = O[:, :, 0] > 0, O[:, :, 2] > 0
     e = O[:, :, 3][g] if g.any() else np.array([np.nan])
     t10 = a.steps * a.n * 0.004 / 10
