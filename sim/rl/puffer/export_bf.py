@@ -180,6 +180,8 @@ def main():
     ap.add_argument("--int8", action="store_true", help="(wp) int8 weights with per-row scales: a quarter of the flash")
     ap.add_argument("--nospeed", action="store_true", help="(wp) the policy has no gate speeds in its observation "
                     "(PufferLib5 WP_NOSPEED: the gate-racing TS_GATE policies)")
+    ap.add_argument("--fine", action="store_true", help="(wp, with --wind-est) the next gate's body offset again after "
+                    "the wind, tanh(offset / 2 m) (PufferLib5 WP_FINE: 3 more inputs)")
     ap.add_argument("--decim", type=int, default=1, help="(wp) the policy decides every this many 4 ms steps, holding "
                     "its action between (TS_GATE: 2, 125 Hz); the INS and the gates still step every 4 ms")
     ap.add_argument("--hidden", type=int, default=256)
@@ -247,7 +249,7 @@ extern const float rnn_ref_u[RNN_NREF * 4];     /* feedforward: elevon L, R deg;
 def export_wp(a):
     """The waypoint student: the gates instead of the lap (no reference table)."""
     import shutil
-    n_obs = (45 if a.wind_est else 42) - (3 if a.nospeed else 0)
+    n_obs = (45 if a.wind_est else 42) - (3 if a.nospeed else 0) + (3 if a.fine else 0)
     pi = B.MinGRUPolicy(a.policy, n_obs, 4, a.hidden, a.layers)
     g = load_gates()
     name = os.path.basename(a.policy)
@@ -256,6 +258,7 @@ def export_wp(a):
 #define RNN_WP 1                /* the waypoint student: the next RNN_WP_K gates, no reference trajectory */
 #define RNN_WP_K 3
 #define RNN_WP_NOSPEED {int(a.nospeed)}        /* 1: no gate speeds in the observation */
+#define RNN_WP_FINE {int(a.fine)}           /* 1: the next gate's offset again, tanh(/2 m), after the wind */
 #define RNN_DECIM {a.decim}             /* the network decides every this many steps, its action held between */
 #define RNN_OBS {n_obs}
 #define RNN_ACT 4
