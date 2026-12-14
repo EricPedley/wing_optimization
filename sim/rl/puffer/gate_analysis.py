@@ -13,6 +13,9 @@ tick [+ course]; A: actions; O: done, crashed, gate crossed, crossing miss -- pe
 - reward: the TS_GATE reward (tailsitter.cu) recomputed per control step, by component (needs
   the course index: gate_eval --nstate 23).  Weights by flag, defaults the first gate runs'
   (bonus only); --bonus-m 2 --miss-cap 3 for the current hit/miss term.
+- hold: a held finish (a hover-to-hover course, the finish test's rollout): from the crossing of
+  the last gate on, the distance from the finish, height below it and speed by time since, and
+  the crashes in each window (crash sites lumps these in with the return to the start).
 - crashes: where crashes happen -- the approach (gates 1-2), the return to the start (last 2),
   or the loop -- and the speed at impact.
 """
@@ -132,6 +135,44 @@ def reward(path, WS, w_pos, w_alive, crash, w_rate, w_da, bonus_m, miss_cap=0.0)
               f"full-length {full.mean() * 100:.0f}% with return mean {rets[full].mean():.2f}")
 
 
+def hold(path, windows=((2, 10), (10, 20), (20, 40), (40, 80))):
+    z = np.load(path)
+    X, O = z["X"], z["O"]
+    g = X[:, :, 19].astype(int)
+    T, n = g.shape
+    stats = {w: [] for w in windows}
+    crash = {w: 0 for w in windows}
+    alive = {w: 0 for w in windows}
+    held = pre = 0
+    for e in range(n):
+        end = np.where(O[:, e, 0] > 0)[0]
+        kend = end[0] if len(end) else T
+        crashed = len(end) > 0 and O[end[0], e, 1] > 0
+        gl = g[:kend, e].max()
+        fin = np.where((O[:kend, e, 2] > 0) & (g[:kend, e] == gl))[0]     # crossings of the last gate reached
+        if not len(fin) or gl < 3:
+            pre += crashed
+            continue
+        held += 1
+        k0 = fin[0]
+        F = X[k0, e, 0:3]
+        for a, b in windows:
+            ka, kb = k0 + int(a / DT), min(k0 + int(b / DT), kend)
+            if ka >= kend:
+                continue
+            alive[(a, b)] += 1
+            d = np.linalg.norm(X[ka:kb, e, 0:3] - F, axis=1)
+            stats[(a, b)].append((np.median(d), np.median(F[1] - X[ka:kb, e, 1]), np.median(np.linalg.norm(X[ka:kb, e, 3:6], axis=1))))
+            if crashed and kend < k0 + int(b / DT):
+                crash[(a, b)] += 1
+    print(f"{os.path.basename(path)}: {held}/{n} crossed the finish ({pre} crashed before it); after the crossing, per window "
+          f"(medians over envs of the window's median): distance, height below, speed, crashes / envs flying")
+    for w in windows:
+        s_ = np.array(stats[w]) if stats[w] else np.full((1, 3), np.nan)
+        print(f"   {w[0]:2d}-{w[1]:2d} s: {np.median(s_[:, 0]):4.1f} m, {np.median(s_[:, 1]):+4.1f} m, {np.median(s_[:, 2]):4.1f} m/s; "
+              f"crashes {crash[w]}/{alive[w]}")
+
+
 def crash_sites(path, WS):
     z = np.load(path)
     X, O = z["X"], z["O"]
@@ -153,7 +194,7 @@ def crash_sites(path, WS):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("what", choices=("finish", "attitude", "reward", "crashes"))
+    ap.add_argument("what", choices=("finish", "attitude", "reward", "crashes", "hold"))
     ap.add_argument("rollouts", nargs="+")
     ap.add_argument("--courses", help="the course file the rollout flew (reward, crashes)")
     ap.add_argument("--w-pos", type=float, default=0.1, help="progress per m")
@@ -171,6 +212,8 @@ def main():
             finish(f)
         elif a.what == "attitude":
             attitude(f)
+        elif a.what == "hold":
+            hold(f)
         elif a.what == "reward":
             reward(f, WS, a.w_pos, a.w_alive, a.crash_penalty, a.w_rate, a.w_da, a.bonus_m, a.miss_cap)
         else:
