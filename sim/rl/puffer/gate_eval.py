@@ -75,6 +75,7 @@ def main():
     ap.add_argument("--act-el", type=float, default=29.334247056394815)
     ap.add_argument("--act-pwm", type=float, default=0.4286837081424892)
     ap.add_argument("--save", type=int, default=1)
+    ap.add_argument("--save-obs", action="store_true", help="also save the student's observations (S, float16) for rollout_mcap")
     a = ap.parse_args()
 
     torch.manual_seed(a.seed)
@@ -95,6 +96,7 @@ def main():
     X = np.zeros((a.steps, a.n, a.nstate))
     A = np.zeros((a.steps, a.n, 4), np.float32)
     O = np.zeros((a.steps, a.n, 4), np.float32)
+    S = np.zeros((a.steps, a.n, env.n_obs), np.float16) if a.save_obs else None
     st = np.zeros((a.n, a.nstate))
     filt = np.zeros((a.n, 4), np.float32)
     al = 1.0 if a.lp <= 0 else 1 - np.exp(-0.004 / a.lp)
@@ -102,6 +104,8 @@ def main():
     with torch.no_grad():
         for k in range(a.steps):
             to, so = env.obs()
+            if S is not None:
+                S[k] = so
             mt, _, ht = T.step(torch.as_tensor(to, device=dev), ht)
             if k % a.decim == 0:
                 ms, _, hs = St.step(torch.as_tensor(so, device=dev), hs)
@@ -120,7 +124,7 @@ def main():
             env.L.dl_state(st.ctypes.data_as(ctypes.POINTER(ctypes.c_double)))
             X[k] = st
     if a.save:
-        np.savez_compressed(a.out, X=X, A=A, O=O)
+        np.savez_compressed(a.out, X=X, A=A, O=O, **({"S": S} if S is not None else {}))
     d, g = O[:, :, 0] > 0, O[:, :, 2] > 0
     e = O[:, :, 3][g] if g.any() else np.array([np.nan])
     t10 = a.steps * a.n * 0.004 / 10
