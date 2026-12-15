@@ -193,9 +193,43 @@ def crash_sites(path, WS):
         print(f"   {name}: {m.sum()}, speed at the crash median {np.median(rows[m, 2]):.1f} m/s")
 
 
+def hover(path, WS, windows=((0, 5), (5, 15), (15, 30)), within=2.0):
+    """A hover-only rollout (distill lib built with DL_HOLD_START: every episode starts near its
+    course's finish, held): per env's first episode, the distance from the finish, height below it,
+    speed, the elevons' symmetric wobble by window; the share crashed; the time to settle within 2 m."""
+    z = np.load(path)
+    X, O, A = z["X"], z["O"], z["A"]
+    stats = {w: [] for w in windows}
+    crashed, settle, n = 0, [], X.shape[1]
+    for e in range(n):
+        end = np.where(O[:, e, 0] > 0)[0]
+        k1 = end[0] if len(end) else len(X)
+        cr = len(end) > 0 and O[end[0], e, 1] > 0
+        crashed += cr
+        F = WS[int(X[0, e, 22])][-1]
+        d = np.linalg.norm(X[:k1, e, 0:3] - F, axis=1)
+        inside = np.where(d < within)[0]
+        settle.append(inside[0] * DT if len(inside) else np.inf)
+        for (a, b) in windows:
+            ka, kb = int(a / DT), min(int(b / DT), k1)
+            if kb - ka < 50:
+                continue
+            sym = 0.5 * (A[ka:kb, e, 0] + A[ka:kb, e, 1])
+            stats[(a, b)].append((np.median(d[ka:kb]), np.percentile(d[ka:kb], 90), np.median(F[1] - X[ka:kb, e, 1]),
+                                  np.median(np.linalg.norm(X[ka:kb, e, 3:6], axis=1)), sym.std()))
+    settle = np.array(settle)
+    print(f"{os.path.basename(path)}: {n} envs; crashed {crashed} ({100 * crashed / n:.1f}%); within {within:.0f} m by "
+          f"median {np.median(settle):.1f} s, never {np.mean(~np.isfinite(settle)):.0%}")
+    for (a, b), v in stats.items():
+        if v:
+            v = np.array(v)
+            print(f"    {a:2d}-{b:2d} s: distance {np.median(v[:, 0]):.2f} m (p90 env {np.percentile(v[:, 0], 90):.2f}), "
+                  f"height below {np.median(v[:, 2]):+.2f} m, speed {np.median(v[:, 3]):.2f} m/s, elevon wobble sd {np.median(v[:, 4]):.2f}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("what", choices=("finish", "attitude", "reward", "crashes", "hold"))
+    ap.add_argument("what", choices=("finish", "attitude", "reward", "crashes", "hold", "hover"))
     ap.add_argument("rollouts", nargs="+")
     ap.add_argument("--courses", help="the course file the rollout flew (reward, crashes)")
     ap.add_argument("--w-pos", type=float, default=0.1, help="progress per m")
@@ -207,7 +241,7 @@ def main():
     ap.add_argument("--miss-cap", type=float, default=0.0, help="the miss penalty's cap, x w_alive (0: a bonus only, as before "
                     "2026-12-12; TS_GATE now 3: w_alive * max(1 - d / bonus_m, -3))")
     a = ap.parse_args()
-    WS = courses(a.courses) if a.what in ("reward", "crashes") or (a.what == "hold" and a.courses) else None
+    WS = courses(a.courses) if a.what in ("reward", "crashes", "hover") or (a.what == "hold" and a.courses) else None
     for f in a.rollouts:
         if a.what == "finish":
             finish(f)
@@ -215,6 +249,8 @@ def main():
             attitude(f)
         elif a.what == "hold":
             hold(f, WS)
+        elif a.what == "hover":
+            hover(f, WS)
         elif a.what == "reward":
             reward(f, WS, a.w_pos, a.w_alive, a.crash_penalty, a.w_rate, a.w_da, a.bonus_m, a.miss_cap)
         else:
