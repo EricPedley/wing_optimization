@@ -132,13 +132,24 @@ def span_cover(ay, dy, lo, hi):
     return jnp.clip((hi - y0) / dy, 0.0, 1.0) - jnp.clip((lo - y0) / dy, 0.0, 1.0)
 
 
-def strips(w, n=33):
-    """Per-strip arrays, same layout as TailsitterPhysics::buildStrips."""
-    n = max(3, n | 1)
+def strips(w, n=33, edges=None):
+    """Per-strip arrays, same layout as TailsitterPhysics::buildStrips.
+    ``edges``: instead of n equal strips, the right half's strip edges |y|
+    (increasing, the last the tip): a centre strip over [-edges[0], edges[0]]
+    and the rest mirrored -- a coarse lattice with its edges on the elevon's
+    ends and the prop wash's (sim.rl.puffer.coarse_dat)."""
     semi = 0.5 * w["span"]
     f0 = jnp.clip(w["root_half_width"] / semi, 0.0, 1.0)
-    dy = w["span"] / n
-    y = -semi + (jnp.arange(n) + 0.5) * dy
+    if edges is None:
+        n = max(3, n | 1)
+        dy = w["span"] / n
+        y = -semi + (jnp.arange(n) + 0.5) * dy
+    else:
+        e = jnp.asarray(edges, float)
+        yr, dr = 0.5 * (e[1:] + e[:-1]), e[1:] - e[:-1]
+        y = jnp.concatenate([-yr[::-1], jnp.zeros(1), yr])
+        dy = jnp.concatenate([dr[::-1], 2.0 * e[:1], dr])
+        n = y.shape[0]
     t = jnp.clip((jnp.abs(y) / semi - f0) / jnp.maximum(1.0 - f0, 1e-9), 0.0, 1.0)
     ay = jnp.abs(y)
     flap = span_cover(ay, dy, w["elevon_in"], w["elevon_out"])
@@ -194,7 +205,7 @@ def strips(w, n=33):
     gam_in = jnp.arctan2(w["z_break"], jnp.maximum(yb, 1e-9))
     gam_out = jnp.arctan2(w["z_tip"] - w["z_break"], jnp.maximum(semi_t - yb, 1e-9))
     s = dict(
-        y=y, dy=jnp.full(n, dy), t=t,
+        y=y, dy=jnp.broadcast_to(dy, (n,)), t=t,
         chord=pw(t, tb, w["root_chord"], w["break_chord"], w["tip_chord"]),
         tc=pw(t, tb, w["tc_root"], w["tc_break"], w["tc_tip"]),
         leX=tan_in * jnp.minimum(yt, yb) + tan_out * jnp.maximum(yt - yb, 0.0),
