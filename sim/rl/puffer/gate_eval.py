@@ -78,6 +78,9 @@ def main():
     ap.add_argument("--save-obs", action="store_true", help="also save the student's observations (S, float16) for rollout_mcap")
     ap.add_argument("--save-perturb", action="store_true",
                     help="also save each env's randomization draws at the end (P: n x 19, distill_wp_gpu.cu dl_perturb)")
+    ap.add_argument("--save-est", type=int, default=0,
+                    help="every this many steps, save each env's truth and INS estimate (E: x[0:13], xe[0:13], wind "
+                         "estimate, true wind; distill_wp_gpu.cu dl_est) -- the INS's errors in flight")
     a = ap.parse_args()
 
     torch.manual_seed(a.seed)
@@ -103,6 +106,10 @@ def main():
     filt = np.zeros((a.n, 4), np.float32)
     al = 1.0 if a.lp <= 0 else 1 - np.exp(-0.004 / a.lp)
     held = np.zeros((a.n, 4), np.float32)
+    E = np.zeros((a.steps // a.save_est, a.n, 32), np.float32) if a.save_est else None
+    eb = np.zeros((a.n, 32))
+    if E is not None:
+        env.L.dl_est.argtypes = [ctypes.POINTER(ctypes.c_double)]
     with torch.no_grad():
         for k in range(a.steps):
             to, so = env.obs()
@@ -125,7 +132,12 @@ def main():
                 ht, hs = ht * keep, hs * keep
             env.L.dl_state(st.ctypes.data_as(ctypes.POINTER(ctypes.c_double)))
             X[k] = st
+            if E is not None and k % a.save_est == 0 and k // a.save_est < len(E):
+                env.L.dl_est(eb.ctypes.data_as(ctypes.POINTER(ctypes.c_double)))
+                E[k // a.save_est] = eb
     extra = {"S": S} if S is not None else {}
+    if E is not None:
+        extra["E"] = E
     if a.save_perturb:
         Pd = np.zeros((a.n, 19))
         env.L.dl_perturb.argtypes = [ctypes.POINTER(ctypes.c_double)]
