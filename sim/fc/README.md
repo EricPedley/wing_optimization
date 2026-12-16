@@ -120,6 +120,11 @@ side force (body y; only with >= 5 m/s of airflow over the nose: full-sim wind e
 flight 2.5-3.0 -> 2.3 m/s rms) and assumes a 0.2 deg/s gyro bias (was 1.1: a calm hover's heading
 drifted 50-100 deg in 100 s, now ~12-14).  Same config, no new CLI settings.  The self-test
 recording (`selftest/flight_hand_lap.bin`) is this firmware's: run it after flashing.
+Mission: `missions/eastgate_hover_15m.plan` = the 12-10 Eastgate four waypoints raised 12 m (15 / 18 /
+21 / 18 m) plus waypoint 0 again at the end, so it finishes in a hover there.  SITL (wind 0-5 m/s, 4
+flights): the lap in ~10 s at up to 21-26 m/s, gates within 1.8-3.5 m, then it brakes onto the finish
+-- **it sinks 3-7 m doing so** (lowest 7.9-12.1 m) -- and holds it at 0.1-0.2 m/s.  With the finish at
+12 m it bottomed at 4.0 m: keep the finish >= 15 m up.
 
 Previous build (2026-12-14, never flashed): `firmware/betaflight_rnn-mavlink_gate-C6-hover_BETAFPVG473_WING.hex`
 -- the gate racer `gate_C6` (in 3 of 8 SITL flights it sank 5-9 m on the slow last legs).
