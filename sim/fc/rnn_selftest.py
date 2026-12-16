@@ -316,6 +316,15 @@ def run(a):
     dx = np.abs(outs[run_, 2:5] - ref[:n][run_, 2:5]).max() if run_.any() else 0.0
     check("INS position", dx < 1.0, f"max |difference| {dx:.3g} m over {run_.sum()} running steps")
     both = (ref[:n, 1] >= 0) & (outs[:, 1] >= 0)
+    # a held finish (the last gate, hovering) is compared for information only: open loop (the recorded
+    # airframe never answers the policy) a hover policy can settle on another solution from a rounding
+    # difference -- gate_SW21: SITL itself with one gyro input changed by 1e-6 goes to the same other
+    # outputs as the FC, 2 s into the hold (elevons 13-34 deg apart); closed loop it holds
+    hold = both & (ref[:n, 1] == ref[:n, 1].max()) & (ref[:n, 1].max() > ref[:n, 1][both].min())
+    if hold.any():
+        dh = np.abs(outs[hold, 12:14] - ref[:n][hold, 12:14])
+        print(f"[ -- ] held finish (open loop, not checked): elevon rms {np.sqrt((dh ** 2).mean()):.3g} deg over {hold.sum()} steps")
+        both &= ~hold
     if both.any():
         du = np.abs(outs[both, 12:16] - ref[:n][both, 12:16])
         el, pw = du[:, :2].max(), du[:, 2:].max()

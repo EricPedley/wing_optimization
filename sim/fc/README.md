@@ -109,7 +109,7 @@ telemetry / mission protocol and the flight plan (design and SITL results: docs/
 CRSF build).  Config: `backups/fc_diff_all_20261209_rnn_configured.txt` = the 12-09 backup +
 `rnn_mavlink_lines.txt`.
 
-**Next flash** (built 2026-12-16, not flashed yet): `firmware/betaflight_rnn-mavlink_gate-SW21-ekf2_BETAFPVG473_WING.hex`
+**Flashed 2026-12-16** (self-test passed on the FC: slices p99 137 us, no bursts, stack 1.5 KB): `firmware/betaflight_rnn-mavlink_gate-SW21-ekf2_BETAFPVG473_WING.hex`
 -- the gate racer `gate_SW21` (PufferLib5 fast-env sweep, trained from scratch) and a revised INS.
 The policy races and, on a mission ending on its start (waypoint 0), stops there and hovers.  Full
 sim against C6's successor C9: crashes 0.0049/0.0036 vs 0.0055/0.0068 per 10 s, gate miss 0.61 vs
@@ -119,7 +119,8 @@ finish held at 0.1-0.4 m/s (~2 m below the waypoint, SITL's known offset).  The 
 side force (body y; only with >= 5 m/s of airflow over the nose: full-sim wind error in forward
 flight 2.5-3.0 -> 2.3 m/s rms) and assumes a 0.2 deg/s gyro bias (was 1.1: a calm hover's heading
 drifted 50-100 deg in 100 s, now ~12-14).  Same config, no new CLI settings.  The self-test
-recording (`selftest/flight_hand_lap.bin`) is this firmware's: run it after flashing.
+recording (`selftest/flight_hand_lap.bin`) is this firmware's: run it after flashing.  (Its held finish
+is reported, not checked: open loop the hover can settle on another solution from a rounding difference.)
 Mission: `missions/eastgate_hover_15m.plan` = the 12-10 Eastgate four waypoints raised 12 m (15 / 18 /
 21 / 18 m) plus waypoint 0 again at the end, so it finishes in a hover there.  SITL (wind 0-5 m/s, 4
 flights): the lap in ~10 s at up to 21-26 m/s, gates within 1.8-3.5 m, then it brakes onto the finish
