@@ -109,12 +109,20 @@ telemetry / mission protocol and the flight plan (design and SITL results: docs/
 CRSF build).  Config: `backups/fc_diff_all_20261209_rnn_configured.txt` = the 12-09 backup +
 `rnn_mavlink_lines.txt`.
 
-**Next flash** (built 2026-12-14, not flashed yet): `firmware/betaflight_rnn-mavlink_gate-C6-hover_BETAFPVG473_WING.hex`
--- the gate racer `gate_C6`: races the gates (~19 m/s on the Eastgate mission in SITL) and, on a
-mission ending on its start (waypoint 0), stops there and hovers (SITL: 0.1-0.4 m/s calm, 1-2.5 m/s
-in 5 m/s wind, ~2 m below the waypoint).  Watch the slow last legs before the finish: in 3 of 8 SITL
-flights (12 m course, wind 0-5 m/s) it sank 5-9 m there before recovering (docs/controllers.md 5l) -- keep the mission >= 12 m
-up.  Same config.  The self-test recording (`selftest/flight_hand_lap.bin`) is this firmware's.
+**Next flash** (built 2026-12-16, not flashed yet): `firmware/betaflight_rnn-mavlink_gate-SW21-ekf2_BETAFPVG473_WING.hex`
+-- the gate racer `gate_SW21` (PufferLib5 fast-env sweep, trained from scratch) and a revised INS.
+The policy races and, on a mission ending on its start (waypoint 0), stops there and hovers.  Full
+sim against C6's successor C9: crashes 0.0049/0.0036 vs 0.0055/0.0068 per 10 s, gate miss 0.61 vs
+1.07 m, hold 0.7 m at 0.2 m/s; elevon 4-9 Hz shake ~2x C9's (0.11 vs 0.06).  SITL (11 flights,
+wind 0-5 m/s): every gate within 2 m, no sinking on the slow last legs (C6: 3 of 8 sank 5-9 m), the
+finish held at 0.1-0.4 m/s (~2 m below the waypoint, SITL's known offset).  The INS now fuses the
+side force (body y; only with >= 5 m/s of airflow over the nose: full-sim wind error in forward
+flight 2.5-3.0 -> 2.3 m/s rms) and assumes a 0.2 deg/s gyro bias (was 1.1: a calm hover's heading
+drifted 50-100 deg in 100 s, now ~12-14).  Same config, no new CLI settings.  The self-test
+recording (`selftest/flight_hand_lap.bin`) is this firmware's: run it after flashing.
+
+Previous build (2026-12-14, never flashed): `firmware/betaflight_rnn-mavlink_gate-C6-hover_BETAFPVG473_WING.hex`
+-- the gate racer `gate_C6` (in 3 of 8 SITL flights it sank 5-9 m on the slow last legs).
 
 Earlier build (2026-12-12): `firmware/betaflight_rnn-mavlink_gate-proc-v3_BETAFPVG473_WING.hex` -- the
 racer without the hover (it swoops ~5 m around a held finish).

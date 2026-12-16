@@ -59,7 +59,7 @@ def unit_name(k, n):
     """flight/rnn_policy.c runUnit's numbering (2 layers, 12 row blocks)."""
     head = ["predict", "cov0", "cov1", "hfit", "rest", "obs", "enc0", "enc1", "enc2", "enc3"]
     tail = ["gps-p0", "gps-p1", "gps-p2", "gps-v0", "gps-v1", "gps-v2", "hdg",
-            "aero0", "jac0", "jac1", "jac2", "aero-z0", "aero-z1", "aero-inj"]
+            "aero0", "jac0", "jac1", "jac2", "aero-x", "aero-z", "aero-y", "aero-inj"]
     if k < len(head):
         return head[k]
     if k >= n - len(tail):
