@@ -175,3 +175,55 @@ What it found on v4, and what changed:
 The motors are turned 90 deg on their spigots and their leads lie one per lipped channel, as on
 pod_abs_v4 (`sim/builds/pod_abs_v4.md`): 125.5 mm routed. Test prints of the comb are in
 `test_prints/motor_channels/`.
+
+## Why the search keeps coming back swept (2026-12-17)
+
+These are a dozen single evaluations of `fpv_cruiser.describe` on variants of `lipo680_hq65_abs_v4`,
+with no search run. The table first, then the reading.
+
+| variant of v4 | range on 8.4 kJ | 10 km time | static margin | what breaks |
+|---|---|---|---|---|
+| v4 as designed | 10.23 km | 12.26 min | -0.008 | nothing |
+| v4 + its nacelles reinforced (+1.6 g) | <10 km | infeasible | -0.007 | no speed covers 10 km |
+| outer panel's c/4 sweep x0.75 | 10.24 km | 12.44 min | -0.024 | trim 0.19, hover trim 0.11 |
+| ... x0.5 | 10.02 km | 13.24 min | -0.039 | trim, throw, hover trim, stall break 0.08 |
+| ... unswept | 9.23 km | infeasible | -0.065 | stall break 1.0, trim, throw |
+| unswept, tip incidence -8 -> 0 deg | 9.9 km | infeasible | -0.065 | hover trim 4.6, stall break 1.0 |
+| unswept, wing 4 / 8 mm aft | 9.4 / 0 km | infeasible | +0.014 / +0.135 | stall break 1.5-2, trim |
+
+- **The objective is a cliff.**
+  - The 680 mAh cell barely covers 10 km: v4's best range is 10.23 km, at 13.07 m/s, and it
+    "cruises" at 13.6 m/s, just above that.
+  - Anything that costs more than ~2% of range has no feasible speed and scores the penalty
+    value (20.83 min). Its own nacelle reinforcement (1.6 g) is enough.
+  - So the time is almost flat near the optimum and falls off a cliff a step away. A local
+    search (repair, ES) from any swept seed can't cross to an unswept basin: every path there
+    goes over the cliff first.
+- **Range itself barely cares about the outer panel's sweep.** Taking a quarter of it off
+  costs nothing (10.24 km), and half costs 2%, before anything is retrimmed. What moves is trim
+  and stability:
+  - The static margin swings from -0.008 to -0.065 as the panel unsweeps.
+  - Moving the wing aft to recover the margin swings it to +0.135 within 8 mm, because
+    `break_le` also sets the inner panel's sweep.
+  - `stall_break` goes from 0 to 1-2: v4's tip chord (73 mm) is longer than its break chord
+    (51 mm), which stalls the tip first once sweep no longer washes it out.
+  - An unswept wing needs a different planform (tapered the usual way, retrimmed, the CG
+    moved), several variables at once. No one-variable step from v4 gets there feasibly.
+- **The packaging pushes toward a long root.**
+  - The cell (84.4 mm) is always chordwise on the centreline (`battery_station` is a chord
+    fraction; there is no spanwise option). With the camera ahead of it and the board and GPS
+    behind, the payload line is ~135 mm long, and its CG has to sit at the neutral point.
+  - A swept planform does that with a 171 mm root chord. An unswept one needs a pod reaching
+    ~50 mm ahead of the wing, or the cell lying spanwise in a ~12% thick centre section. The
+    model can't represent the second.
+
+To find an unswept design, I'd run in this order (none of these runs has been done):
+
+1. **Search on range, not time** (`--goal endurance`, which is smooth), or on a shorter
+   `DISTANCE` (9 km), so the cliff isn't in the way. Then score the result on 10 km.
+2. **Seed unswept planforms**, tapered the usual way: break chord at least the tip chord,
+   `tip_le` near `break_le + (break_chord - tip_chord)/4`. Add a constraint on the outer
+   panel's quarter-chord sweep, not a bound, so the search can't drift back.
+3. **A spanwise cell option** in `airfoil_model` (packaging, mass moments, the CAD bay). That is
+   the configuration where unswept has a structural reason to win: the heaviest item sits on
+   the quarter chord at the CG, without a pod.
