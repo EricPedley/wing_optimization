@@ -185,15 +185,32 @@ def boom_length(standoff):
     return jnp.maximum(standoff - MOTOR_BODY_LENGTH, 0.0)
 
 
+# The nacelles print stronger than the rest (pod_abs_v4: sim.wing_cad
+# NACELLE_REINFORCE, sim.orca_project NACELLE_SETTINGS -- two walls and 15%
+# honeycomb in a box round each, from its front to 16 mm behind the leading
+# edge).  Sliced, that is 1.31 g more ABS for the pair on pod_abs_v4, whose
+# nacelles are the 13.59 mm bell's diameter: this much filament each, as
+# sliced, and scaled with the nacelle's diameter squared.  It rides with the
+# booms.  0: not reinforced.
+NACELLE_REINFORCE_VOLUME = 0.63e-6       # m^3 each, at NACELLE_REINFORCE_D
+NACELLE_REINFORCE_D = 0.01359            # m
+
+
+def nacelle_reinforce_mass():
+    """Both nacelles' reinforcement, kg (NACELLE_REINFORCE_VOLUME)."""
+    d = max(BOOM_DIAMETER, MOTOR_BELL_DIAMETER)
+    return 2.0 * NACELLE_REINFORCE_VOLUME * (d / NACELLE_REINFORCE_D) ** 2 * FILAMENT_DENSITY
+
+
 def boom_mass(standoff):
     """Mass of both motor booms, in kg, for a given standoff (prop disk ahead
-    of the leading edge, m)."""
+    of the leading edge, m), with the nacelles' reinforcement."""
     length = boom_length(standoff)
     section = 0.25 * jnp.pi * BOOM_DIAMETER ** 2
     shell = (jnp.pi * BOOM_DIAMETER * length + section) * WALL_THICKNESS
     shell_mass = shell * skin_areal_density() / WALL_THICKNESS
     infill = INFILL_VOLUME_FRACTION * FILAMENT_DENSITY * section * length
-    return 2.0 * (shell_mass + infill)
+    return 2.0 * (shell_mass + infill) + nacelle_reinforce_mass()
 
 # --- Motor mounting geometry --------------------------------------------------
 #

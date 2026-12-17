@@ -137,11 +137,29 @@ Features, after the Onshape "Flying Wing" part studio:
                    the screw's head in its own recess, so the horn, not the
                    servo's body, sets where the elevon sits along the hinge;
                    and the pocket turned HORN_SPLINE_DEG for the spline
+  motor leads      the motor turned MOTOR_CLOCK_DEG on its spigot so its
+                   pads face down: the leads leave the mount's sleeve
+                   through a notch at the bottom of its cup, over the flush
+                   bottom radial screw, and each goes into its own channel
+                   (MOTOR_WIRES of them, MOTOR_CHANNEL wide on its pitch):
+                   along the nacelle's keel to where it merges into the
+                   belly, round a MOTOR_TURN_R turn inboard, and straight to
+                   the FC pocket, up a notch in its wall.  Each is cut
+                   square to the skin (_skin_channel: a ruled loft of its
+                   section along the path), MOTOR_WIRE + MOTOR_HOLD deep,
+                   a MOTOR_LIP lip on its upper wall narrowing the mouth by
+                   MOTOR_MOUTH, so a wire pressed past the lip is held
+                   without glue.  test_prints/motor_channels/ has coupons of
+                   the comb at three mouths, printed both ways, and the
+                   real nacelle and run cut out of the body to try first;
+                   sim.wire_views renders the wires in them
+  nacelle walls    cavities.json "nacelle" boxes round each nacelle's first
+                   NACELLE_REINFORCE mm, which sim.orca_project makes
+                   modifiers printing them with two walls and denser infill
+                   (NACELLE_SETTINGS): the prop's loads go in there
   wire channels    narrow slots in the belly the wires stack in on edge,
                    shallow along the belly and chamfered up into the bays at
-                   their inboard ends: from the FC pocket along behind the
-                   leading edge and out through it just inboard of the
-                   nacelle, and from the battery bay's lead channel
+                   their inboard ends: the servo leads, from the battery bay's lead channel
                    (SERVO_LEAD_JOIN aft of the cell's forward end) to each
                    servo, at that channel's height until it is out through
                    the bay's wall
@@ -265,7 +283,17 @@ BASE_CLEAR = 0.1          # round it in the pocket
 CUP_WALL = 1.0            # the cup's wall round the stator
 CUP_GAP = 0.5             # between the cup's rim and the bell's rear edge
 PADS = ((2.7, 6.3), (-2.25, 2.25))   # the leads' pads, motor y, z: mid-edge on the base
-                          # plate, opposite a screw (the drawing) -- inboard
+                          # plate, opposite a screw (the drawing) -- inboard, before
+                          # MOTOR_CLOCK_DEG turns them
+# The motor, its mount and spigot (the screws, the lobes, the radial screws,
+# the pads and the leads' notch: everything about the shaft) turned about the
+# shaft this far from where the drawing has them, outboard toward up
+# (pod_abs_v4): the pads from inboard to straight down, so the leads leave
+# the cup under the nacelle and run aft along its keel (motor_lead_path).
+# Inboard, at the leading edge's height, they met the leading edge head on
+# and had to wrap round its nose to the belly.  One radial screw is then
+# straight down, under the leads: its head is flush, the leads lie over it.
+MOTOR_CLOCK_DEG = 90.0
 PAD_CLEAR = 0.3
 MOTOR_SCREW_GROW = 0.05   # the motor's screw holes in the flange, 0.1 mm more across
 NACELLE_FILLET = 9.5      # where the nacelle meets the wing's surfaces: no more, or
@@ -273,10 +301,43 @@ NACELLE_FILLET = 9.5      # where the nacelle meets the wing's surfaces: no more
                           # of pod_abs's leading edge) on to the mount's seat
 FAIRING = 30.0            # nacelle fairing: how far aft of the leading edge it
                           # tapers into the wing
+# The nacelle prints stronger than the rest of the airframe (pod_abs_v4): a
+# box round each, from its front to this far aft of the leading edge and this
+# much past its radius every way, goes to sim.orca_project as a modifier
+# (cavities.json "kind": "nacelle") with two walls and denser infill
+# (orca_project.NACELLE_SETTINGS).  The airframe's single wall and 2%
+# honeycomb left the nacelle a hollow shell with the motor on its end.
+NACELLE_REINFORCE = (16.0, 1.5)
 # Lead channels are narrow slots the wires stack in on edge: width, the wires' depth
 # (cut SLOT_HOLD deeper, below)
 MOTOR_SLOT = (2.5, 0.7)   # three motor wires, side by side, lying flat: measured as
-                          # the servo's lead (2026-12-06), the same slot and lips
+                          # the servo's lead (2026-12-06); now only the joint keys'
+                          # clearance from the motor channels (MOTOR_CHANNEL)
+# The motor's leads (pod_abs_v4), each in its own channel: three 30 AWG
+# silicone wires, separate, not a bonded ribbon like the servo's.  v3 laid
+# them side by side in one 2.5 mm slot behind a 1.9 mm mouth, wider than a
+# wire, so nothing held the middle one and the others slid out after it.
+# Each wire now has a channel a little wider than itself with a mouth
+# narrower than it, the channels side by side on a pitch that leaves a
+# printable rib between them (a comb), so each wire is pressed in on its own
+# and held on its own.  The mouth's narrowing is all on one wall (a lip a
+# whole line wide, MOTOR_MOUTH, rather than two half lines): on a channel
+# running level as the piece prints that is its lower wall, where the lip
+# stands on the layers under it (_lip_sides).
+MOTOR_WIRE = 0.85         # one lead, mm across (three measured 2.5 side by side)
+MOTOR_WIRES = 3
+MOTOR_CHANNEL = (1.0, 1.85)   # each wire's channel: width, and the channels' pitch
+                          # (a 0.85 mm rib between them: two lines)
+MOTOR_MOUTH = 0.45        # the mouth this much narrower than the channel: 0.55 mm
+                          # against the 0.85 mm wire; tune on the coupons
+                          # (channel_coupons "motor_comb_*")
+MOTOR_LIP = 0.6           # the lip's height up from the skin (SLOT_LIP)
+MOTOR_HOLD = 0.4          # the channel this much deeper than the wire (SLOT_HOLD):
+                          # the wire's far side presses on the lip
+MOTOR_TURN_R = 6.0        # the middle channel's radius where it turns off the keel
+MOTOR_TURN_LEGS = 3       # ...in this many straight legs
+MOTOR_KEEL_MERGE = 0.3    # the keel run ends where the nacelle's keel is within
+                          # this of the belly (motor_keel_turn)
 SERVO_SLOT = (2.5, 0.7)   # the servo's flat lead, lying flat: the bundle measured 2.5 x
                           # 0.7 (2026-12-06), the slot that wide inside, its own lips
                           # (SERVO_LIP) and the lead wholly behind them
@@ -1372,7 +1433,7 @@ def _slot_roof(lo, up, depth, hold=SLOT_HOLD, lip=SLOT_LIP):
 
 def _wire(bd, d, pts, zb, width, depth, start_top, exits=False, boxes=None, mouth=0.0, up=None,
           hold=0.0, ramp_len=SLOT_RAMP, end_top=None, end_hold=0.0, lip_h=SLOT_LIP,
-          deeper=SLOT_HOLD):
+          deeper=SLOT_HOLD, one_sided=False, query_max_x=None):
     """A lead channel along the plan polyline pts, inboard end first, ``width``
     wide and open to the belly, for a wire ``depth`` deep.  Its roof is
     _slot_roof's over the lower surface under each of its edges, so it
@@ -1388,7 +1449,10 @@ def _wire(bd, d, pts, zb, width, depth, start_top, exits=False, boxes=None, mout
     ``up``, print_up's function, for the way each leg prints).  ``exits``:
     the last leg runs out through the leading edge, where the surfaces meet.
     ``boxes``, a list, gets each leg as an oriented box, from the belly to
-    its roof."""
+    its roof.  ``one_sided``: the mouth's narrowing all on one wall (the
+    motor leads' channels).  ``query_max_x``: the last leg runs forward out
+    through a face at about that x, and its skin is taken from just short of
+    it beyond there."""
     pts = [np.asarray(q, float) for q in pts]
     pts = [q for k, q in enumerate(pts) if k == 0 or np.linalg.norm(q - pts[k - 1]) > 0.1]
     out, gone = [], 0.0
@@ -1404,7 +1468,13 @@ def _wire(bd, d, pts, zb, width, depth, start_top, exits=False, boxes=None, mout
         # each edge's roof and lip over the skin at that edge, their heights
         # square to the skin where it slopes, across the slot or along it
         # (measured upright they would leave the slot thinner than the wire)
-        edges = [_surfaces(d, *(xy + f * 0.5 * width * n3[:2]).T) for f in (-1.0, 1.0)]
+        qs = [xy + f * 0.5 * width * n3[:2] for f in (-1.0, 1.0)]
+        if query_max_x is not None and k == len(pts) - 2:
+            # (the last leg, past the face it runs out through: the skin just
+            # short of that face)
+            for q_ in qs:
+                q_[:, 0] = np.minimum(q_[:, 0], query_max_x)
+        edges = [_surfaces(d, *q_.T) for q_ in qs]
         # the skin's slope across the slot and along it
         mid = 0.5 * (edges[0][0] + edges[1][0])
         along = np.gradient(mid, ss) if len(ss) > 2 else np.zeros_like(mid)
@@ -1444,8 +1514,15 @@ def _wire(bd, d, pts, zb, width, depth, start_top, exits=False, boxes=None, mout
         # ruled between the two edges' sections
         cut = ruled(0.0, tops[0], width, tops[1])
         # the narrowing split evenly: on a wall that faces down as the piece
-        # prints the lip only bridges, as the slot's own roof does
+        # prints the lip only bridges, as the slot's own roof does.  Or
+        # (one_sided) all on one wall: the lower as the leg prints, if it
+        # runs level enough to have one (_lip_sides), else the -n3 wall
         n_lo = n_hi = 0.5 * mouth
+        if one_sided and mouth > 0.0:
+            n_lo, n_hi = (_lip_sides(mouth, n3, up(tuple(a + u3[:2] * 0.5 * run)))
+                          if up is not None else (mouth, 0.0))
+            if n_lo == n_hi:
+                n_lo, n_hi = mouth, 0.0
         for f0, f1 in ((0.0, n_lo), (width - n_hi, width)):
             if f1 > f0:
                 cut = cut - ruled(f0, lip_at(f0), f1, lip_at(f1))
@@ -1458,6 +1535,113 @@ def _wire(bd, d, pts, zb, width, depth, start_top, exits=False, boxes=None, mout
                               (0.5 * (run + width), 0.5 * width, 0.5 * (z1 - z0))))
         gone += run
     return out
+
+
+SKIN_STEP = 0.8           # mm along a skin channel between its sections
+SKIN_OUT = 1.5            # mm a skin channel's cut reaches outside the skin
+
+
+def _resample(xy, step):
+    """A plan polyline resampled every ``step`` (its corners kept)."""
+    xy = np.asarray(xy, float)
+    out = [xy[0]]
+    for a, b in zip(xy[:-1], xy[1:]):
+        n = max(1, int(np.ceil(np.linalg.norm(b - a) / step)))
+        out += [a + (b - a) * f for f in np.linspace(0.0, 1.0, n + 1)[1:]]
+    return np.array(out)
+
+
+def _skin_frames(d, xy, step=SKIN_STEP, max_x=None):
+    """Points on the lower skin along the plan polyline ``xy`` (resampled
+    every ``step``), and at each a frame square to the skin: (P (N, 3), t
+    the way along it, n into the part, a = n x t across it).  ``max_x``: the
+    skin is taken no further forward than that (where the channel runs out
+    through a face)."""
+    q = _resample(xy, step)
+    qq = q.copy()
+    if max_x is not None:
+        qq[:, 0] = np.minimum(qq[:, 0], max_x)
+    h = 0.4
+    lo = _surfaces(d, qq[:, 0], qq[:, 1])[0]
+    lx = (_surfaces(d, qq[:, 0] + h, qq[:, 1])[0] - _surfaces(d, qq[:, 0] - h, qq[:, 1])[0]) / (2 * h)
+    ly = (_surfaces(d, qq[:, 0], qq[:, 1] + h)[0] - _surfaces(d, qq[:, 0], qq[:, 1] - h)[0]) / (2 * h)
+    if max_x is not None:
+        # past the face: the frame of the last section short of it, carried
+        # straight on (a frame turning through the face fails the booleans)
+        past = q[:, 0] > max_x - 0.5
+        if past.any() and (~past).any():
+            j = np.nonzero(~past)[0][-1]
+            lo[past], lx[past], ly[past] = lo[j], lx[j], ly[j]
+    P = np.c_[q, lo]
+    n = -np.c_[lx, ly, -np.ones(len(q))]                    # into the part (up through the belly)
+    n /= np.linalg.norm(n, axis=1)[:, None]
+    tp = np.gradient(q, axis=0)
+    t = np.c_[tp, lx * tp[:, 0] + ly * tp[:, 1]]
+    t -= np.einsum("ij,ij->i", t, n)[:, None] * n
+    t /= np.linalg.norm(t, axis=1)[:, None]
+    a = np.cross(n, t)
+    return P, t, n, a
+
+
+def _through(d, P, n):
+    """How far the part goes from each skin point P along n (into it), mm:
+    to the next surface the ray meets (build()'s solid, else the sections'
+    vertical depth)."""
+    out = np.empty(len(P))
+    if _SURF is None or _SURF[0] is not d:
+        lo, up = surface_z(d, P[:, 0], P[:, 1])
+        return (up - lo) / np.maximum(np.abs(n[:, 2]), 0.2)
+    bd = _bd()
+    for i, (p, v) in enumerate(zip(P, n)):
+        hits = _SURF[1].find_intersection_points(bd.Axis(tuple(map(float, p - 0.3 * v)), tuple(map(float, v))))
+        hv = [h[0] if isinstance(h, tuple) else h for h in hits]
+        ds = sorted(float(np.dot(np.array([q.X, q.Y, q.Z]) - p, v)) for q in hv)
+        ds = [x for x in ds if x > 0.3]
+        out[i] = ds[0] if ds else 50.0
+    return out
+
+
+def _skin_channel(bd, d, xy, width, depth, mouth, lip_h, up=None, max_x=None, boxes=None,
+                  skip=0.0):
+    """A channel cut square to the lower skin along the plan polyline xy
+    (pod_abs_v4's motor leads): its cross-section, in the plane square to
+    the way it runs, ``width`` across, ``depth`` into the part from the
+    skin (less where the part is thinner, SLOT_SKIN_MIN left), open to the
+    skin through a mouth ``mouth`` narrower, the narrowing a lip ``lip_h``
+    tall on one wall: the one lower as the piece prints (``up``, print_up's
+    function), by the channel's length the way it lies, so it stands on the
+    layers under it where it runs level.  One ruled loft through sections
+    SKIN_STEP apart, so there are no overlapping legs whose slivers fail the
+    booleans.  ``skip``: it starts that far along xy.  ``boxes`` gets it as
+    oriented boxes ~8 mm long.  Returns the solid."""
+    P, t, n, a = _skin_frames(d, xy, max_x=max_x)
+    s_ = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(P[:, :2], axis=0), axis=1))]
+    keep = s_ >= skip - 1e-9
+    P, t, n, a, s_ = P[keep], t[keep], n[keep], a[keep], s_[keep]
+    room = _through(d, P, n) - SLOT_SKIN_MIN
+    D = np.clip(room, lip_h + 0.2, depth)
+    side = 1.0
+    if up is not None:
+        lean = sum(float(np.dot(a_, up(tuple(p_[:2])))) for a_, p_ in zip(a, P))
+        side = -1.0 if lean > 0 else 1.0          # the lip on the wall lower as it prints
+    w, m, O = 0.5 * width, mouth, SKIN_OUT
+    wires = []
+    for P_, n_, a_, D_ in zip(P, n, a, D):
+        prof = [(-w, -O), (w - m, -O), (w - m, lip_h), (w, lip_h), (w, D_), (-w, D_)]
+        pts = [P_ + side * u * a_ + v * n_ for u, v in prof]
+        wires.append(bd.Wire.make_polygon([tuple(map(float, q)) for q in pts], close=True))
+    cut = bd.Solid.make_loft(wires, ruled=True)
+    if boxes is not None:
+        for i0 in range(0, len(P) - 1, 10):
+            i1 = min(i0 + 10, len(P) - 1)
+            mid = 0.5 * (P[i0] + P[i1]) + n[i0] * 0.5 * (depth - O)
+            tt = P[i1] - P[i0]
+            tt /= max(np.linalg.norm(tt), 1e-9)
+            nn = n[i0] - np.dot(n[i0], tt) * tt
+            nn /= np.linalg.norm(nn)
+            boxes.append(_obb(mid, (tt, np.cross(nn, tt), nn),
+                              (0.5 * np.linalg.norm(P[i1] - P[i0]) + w, w, 0.5 * (depth + O))))
+    return cut
 
 
 def with_nacelles(d, L, wing, r=None):
@@ -1862,10 +2046,38 @@ def spigot():
                     for ri, qi in zip(r, q)]
         sp["radial"] = tuple(a0 + 45.0 + 90.0 * i for i in range(4))
     from shapely.geometry import Polygon
+    # turned on the shaft (MOTOR_CLOCK_DEG): the lobes, the motor's screws and
+    # the radial screws together, so they keep their relation
+    sh = np.asarray(sp["shaft"], float)
+    sp["yz"] = [tuple(sh + q) for q in _clock(np.asarray(sp["yz"], float) - sh)]
+    sp["screws"] = [tuple(q) for q in _clock(sp["screws"])]
+    sp["radial"] = tuple(a + MOTOR_CLOCK_DEG for a in sp["radial"])
     key = Polygon(sp["yz"]).buffer(-SPIGOT_KEY[0])
     sp["key"] = [tuple(p) for p in np.array(key.simplify(1e-3).exterior.coords)[:-1]]
     sp["yz"] = _armed(sp["yz"], sp["shaft"], sp["radial"])
     return sp
+
+
+def _clock(yz, deg=None):
+    """Points (the right motor's y, z about its shaft, mm: +y inboard) turned
+    ``deg`` (default MOTOR_CLOCK_DEG) about the shaft, outboard toward up --
+    the radial screws' angle convention (RADIAL_HOLE)."""
+    q = np.radians(MOTOR_CLOCK_DEG if deg is None else deg)
+    yz = np.atleast_2d(np.asarray(yz, float))
+    return np.c_[yz[:, 0] * np.cos(q) + yz[:, 1] * np.sin(q),
+                 yz[:, 1] * np.cos(q) - yz[:, 0] * np.sin(q)]
+
+
+def pad_outline(out_to=None, grow=0.0):
+    """The leads' pads (PADS) as an outline in the right motor's y, z about
+    its shaft, turned with it (MOTOR_CLOCK_DEG); ``out_to``: carried out
+    radially, the way they face, to that radius (the leads' notch through
+    the mount's cup), grown ``grow`` across."""
+    (py0, py1), (pz0, pz1) = PADS
+    if out_to is not None:
+        py1 = max(py1, out_to)
+    box = [(py0 - grow, pz0 - grow), (py1 + grow, pz0 - grow), (py1 + grow, pz1 + grow), (py0 - grow, pz1 + grow)]
+    return [tuple(q) for q in _clock(box)]
 
 
 def _armed(yz, shaft, radial):
@@ -1933,13 +2145,9 @@ def motor_mount(d, L, side):
     mount = mount - _between(bd, (floor, y, z), (rim + 0.01, y, z), r_cup - CUP_WALL)
     tri = [(y + sgn * py, z + pz) for py, pz in base_outline(sp["screws"], BASE_PLATE[0] + BASE_CLEAR)]
     mount = mount - _prism(bd, bd.Plane.YZ.offset(face), tri, floor - face + 0.01)
-    (py0, py1), (pz0, pz1) = PADS
-    g = PAD_CLEAR
-    # out through the wall from the pads, on the side they are
-    py0, py1 = (py0, r_cup + 1.0) if py0 > 0 else (py0, py1)
-    pz0, pz1 = (-r_cup - 1.0, pz1) if pz1 < 0 else (pz0, pz1)
-    mount = mount - (bd.Pos(0.5 * (face + rim + 0.01), y + sgn * 0.5 * (py0 + py1), z + 0.5 * (pz0 + pz1))
-                     * bd.Box(rim + 0.01 - face, py1 - py0 + 2 * g, pz1 - pz0 + 2 * g))
+    # out through the wall from the pads, the way they face
+    notch = [(y + sgn * py, z + pz) for py, pz in pad_outline(out_to=r_cup + 1.0, grow=PAD_CLEAR)]
+    mount = mount - _prism(bd, bd.Plane.YZ.offset(face), notch, rim + 0.01 - face)
     mount = mount - _between(bd, (boom_front - 0.01, y, z), (rim + 0.01, y, z), MOUNT_BORE)
     for dy, dz in sp["screws"]:
         c = (y + sgn * dy, z + dz)
@@ -2170,22 +2378,30 @@ def lead_channels(bd, d, L, T, sgn, deep, fc_top, lead_top, bw, Ts, boxes=None):
     from sim import components as comp
     side_y = -sgn                                      # y sign of this side
     wing_y = lambda ay: side_y * ay
-    start, turn, _ = motor_lead_path(d, L, sgn)
-    leave = (-surface_le(d, abs(turn[1])) + 3.0, turn[1])
     up = print_up(d, L)
-    # at the board's height until it is out through the FC pocket's wall,
-    # then straight down to the slot's depth along the skin
+    # each wire in its own channel (MOTOR_CHANNEL), at the board's height
+    # until it is out through the FC pocket's wall, then straight down to the
+    # channel's depth along the skin, across the belly and along the
+    # nacelle's keel out through its front
     from shapely.geometry import LineString, Polygon
     fc = L["fc"]
     Pf = _pitch(_pivots(L)["fc"], fc["pitchDeg"])
     outline = [tuple((Pf @ [x, y, fc["zFloor"], 1.0])[:2]) for x, y in fc_pocket_outline(L, T)[0]]
     pocket = Polygon(outline).buffer(CLEAR)
-    leg = LineString([start, turn])
-    inside = leg.intersection(pocket)
-    hold = (inside.length if not inside.is_empty else 0.0) + 0.5 * MOTOR_SLOT[0]
-    out = _wire(bd, d, [start, turn, leave], deep, *MOTOR_SLOT, fc_top, exits=True, boxes=boxes,
-                mouth=SLOT_MOUTH["motor"], up=up, hold=hold, ramp_len=0.0,
-                lip_h=SERVO_LIP, deeper=SERVO_LIP)
+    out = []
+    for path in motor_channel_paths(d, L, sgn):
+        # down the pocket's wall from the board, straight, to the skin
+        leg = LineString(path[:2])
+        inside = leg.intersection(pocket)
+        hold = (inside.length if not inside.is_empty else 0.0) + 0.5 * MOTOR_CHANNEL[0]
+        out += _wire(bd, d, [path[0], np.asarray(path[0]) + (np.asarray(path[1]) - path[0])
+                             * hold / np.linalg.norm(np.asarray(path[1]) - path[0])],
+                     deep, MOTOR_CHANNEL[0], MOTOR_WIRE, fc_top, boxes=boxes, hold=hold, ramp_len=0.0,
+                     lip_h=MOTOR_LIP, deeper=MOTOR_HOLD)
+        # ...and along it, square to it
+        out.append(_skin_channel(bd, d, path, MOTOR_CHANNEL[0], MOTOR_WIRE + MOTOR_HOLD,
+                                 MOTOR_MOUTH, MOTOR_LIP, up=up, max_x=nacelle_front(L) - 0.2,
+                                 boxes=boxes, skip=hold - 0.5 * MOTOR_CHANNEL[0]))
     # from the foot of the notch the lead comes down the bay's wall in
     # (body_cuts_and_adds), square out from the wall, then for the servo, at
     # the slot's own depth along the skin
@@ -2234,24 +2450,133 @@ def _servo_lead_join(d, L):
     return float(x_fwd)
 
 
+def nacelle_reinforce_box(d, L, side):
+    """The box round one nacelle (1: right) that prints with more walls and
+    infill (NACELLE_REINFORCE), as an oriented box with "kind": "nacelle"."""
+    m = L["motor"]
+    aft, grow = NACELLE_REINFORCE
+    x0, x1 = -surface_le(d, abs(m["y"])) - aft, nacelle_front(L)
+    xs = np.linspace(x0, x1, 12)
+    zc, r = nacelle_axis(d, L, xs)
+    lo, up = surface_z(d, xs, [-abs(m["y"])] * len(xs))
+    z0 = float(min(np.min(zc - r), np.min(lo))) - grow
+    z1 = float(max(np.max(zc + r), np.max(up))) + grow
+    half_y = nacelle_max_radius() + grow
+    y = (-1.0 if side > 0 else 1.0) * abs(m["y"])
+    return dict(_obb((0.5 * (x0 + x1), y, 0.5 * (z0 + z1)), np.eye(3),
+                     (0.5 * (x1 - x0), half_y, 0.5 * (z1 - z0))), kind="nacelle")
+
+
+def nacelle_axis(d, L, x):
+    """The nacelle's axis height and radius at x (the right one's; the left
+    mirrors it), mm: as _nacelle lofts it."""
+    m = L["motor"]
+    x_front, x_le = nacelle_front(L), -surface_le(d, abs(m["y"]))
+    x_hold, x_end = x_front - (SOCKET_DEPTH_CLEAR + 1.0), x_le - FAIRING
+    xs = np.atleast_1d(np.asarray(x, float))
+    lo, up = surface_z(d, np.minimum(xs, x_le - 0.05), [-abs(m["y"])] * len(xs))
+    t = np.clip((x_hold - xs) / max(x_hold - x_end, 1e-9), 0.0, 1.0)
+    zc = m["z"] + (0.5 * (lo + up) - m["z"]) * t * t * (3.0 - 2.0 * t)
+    return zc, np.maximum(nacelle_radius(xs, x_front, x_le), 0.4)
+
+
+def motor_keel_turn(d, L):
+    """x, mm, where the motor leads' channel leaves the nacelle's keel and
+    turns inboard: where the keel has faired into the belly to within
+    MOTOR_KEEL_MERGE, so the turn and the run inboard lie on the belly, not
+    across the nacelle's flank."""
+    m = L["motor"]
+    x_front = nacelle_front(L)
+    xs = np.arange(x_front - 2.0, -surface_le(d, abs(m["y"])) - FAIRING, -0.5)
+    zc, r = nacelle_axis(d, L, xs)
+    lo, _ = surface_z(d, xs, [-abs(m["y"])] * len(xs))
+    merged = np.nonzero(zc - r >= lo - MOTOR_KEEL_MERGE)[0]
+    return float(xs[merged[0]] if len(merged) else xs[-1])
+
+
 def motor_lead_path(d, L, sgn):
-    """The motor leads' path in plan (sgn = 1: y < 0), CAD mm: from the pad
-    on the motor's side of the board's motor arm straight to just behind the
-    leading edge beside the nacelle's base, and to the mount face.  (Shorter
-    than airfoil_model.motor_lead_route, which still goes by the leading edge
-    and so errs long.)"""
+    """The motor leads' path in plan (sgn = 1: y < 0), CAD mm, the middle
+    wire's channel (MOTOR_CHANNEL): from the pad on the motor's side of the
+    board's motor arm, inboard end first, out through the FC pocket's wall
+    and straight across the belly to where it turns (MOTOR_TURN_R) on to
+    the nacelle's keel (motor_keel_turn), then along the keel to just past
+    the nacelle's front, where the leads come down out of the motor mount's
+    cup (MOTOR_CLOCK_DEG: the pads face down).  (airfoil_model.
+    motor_lead_route still goes by the leading edge.)"""
     import airfoil.airfoil_model as am
     fc, m = L["fc"], L["motor"]
-    w = MOTOR_SLOT[0]
     wing_y = lambda ay: -sgn * ay
     ps = float(fc.get("plugSide", 1))
-    x_le = lambda ay: -surface_le(d, ay)
-    le_m = -surface_le(d, abs(m["y"]))
-    r_le = float(nacelle_radius(le_m, nacelle_front(L), le_m))   # at the leading edge
-    y_out = abs(m["y"]) - r_le - SLOT_NACELLE_WALL - 0.5 * w
-    behind = lambda ay: x_le(ay) - SLOT_LE_WALL - 0.5 * w
     pad = (fc["x"] - ps * am.FC_MOTOR_PAD[1] * 1e3, wing_y(am.FC_MOTOR_PAD[0] * 1e3))
-    return (pad, (behind(y_out), wing_y(y_out)), (m["mountX"], wing_y(abs(m["y"]))))
+    ym, R = abs(m["y"]), MOTOR_TURN_R
+    xt = motor_keel_turn(d, L)
+    # the turn: aft along the keel, then inboard
+    arc = [(xt - R * np.sin(q), wing_y(ym - R * (1.0 - np.cos(q))))
+           for q in np.radians(np.linspace(0.0, 90.0, MOTOR_TURN_LEGS + 1))]
+    return [pad] + arc[::-1] + [(nacelle_front(L) + 1.0, wing_y(ym))]
+
+
+def motor_comb_width():
+    """The motor leads' channels side by side, mm across (MOTOR_CHANNEL)."""
+    return (MOTOR_WIRES - 1) * MOTOR_CHANNEL[1] + MOTOR_CHANNEL[0]
+
+
+def motor_channel_paths(d, L, sgn):
+    """Each motor lead's own channel in plan, the middle one motor_lead_path
+    and the others MOTOR_CHANNEL[1] either side of it (parallel), inboard
+    end first."""
+    mid = np.asarray(motor_lead_path(d, L, sgn), float)
+    # mitred: a point for each of the middle's, so no short legs (the
+    # channel's cuts overlap at every joint, and slivers there fail the
+    # booleans)
+    t = np.diff(mid, axis=0)
+    t /= np.linalg.norm(t, axis=1)[:, None]
+    nrm = np.c_[-t[:, 1], t[:, 0]]                       # left of the way it runs
+    at = np.vstack([nrm[:1], nrm[:-1] + nrm[1:], nrm[-1:]])
+    at /= np.einsum("ij,ij->i", at, np.vstack([nrm[:1], nrm[1:], nrm[-1:]]))[:, None]
+    out = []
+    for k in range(MOTOR_WIRES):
+        off = (k - 0.5 * (MOTOR_WIRES - 1)) * MOTOR_CHANNEL[1]
+        out.append([tuple(q) for q in mid + off * at])
+    return out
+
+
+def motor_wires(d, L, sgn):
+    """The motor's leads as they lie (for the wire views: sim.wire_views),
+    one polyline each, CAD mm: from the motor's pad, straight out of the
+    cup through its notch, aft under the mount's sleeve, into its channel
+    at the nacelle's front and along it, against the channel's roof
+    (MOTOR_HOLD past the wire, so the lips hold it), square to the skin as
+    _skin_channel cuts it, to the FC pocket's wall, and up it to the board.
+    Needs build()'s solid (_SURF) for the nacelles' skin.  Returns [(N, 3)
+    array]."""
+    m, fc = L["motor"], L["fc"]
+    y_m, z_m = -sgn * abs(m["y"]), m["z"]
+    r_sleeve = nacelle_max_radius()
+    r_w = 0.5 * MOTOR_WIRE
+    x_pad = m["mountX"] + 0.5 * BASE_PLATE[1]
+    pads = _clock([(0.5 * (PADS[0][0] + PADS[0][1]), dz) for dz in
+                   np.linspace(PADS[1][0] + 0.75, PADS[1][1] - 0.75, MOTOR_WIRES)])
+    pads = sorted((y_m + sgn * py, z_m + pz) for py, pz in pads)
+    paths = motor_channel_paths(d, L, sgn)
+    order = np.argsort([p_[-1][1] for p_ in paths])
+    x_front = nacelle_front(L)
+    out = [None] * len(paths)
+    for k, j in enumerate(order):
+        P, t, n, a = _skin_frames(d, paths[j], max_x=x_front - 0.2)
+        D = np.clip(_through(d, P, n) - SLOT_SKIN_MIN, MOTOR_LIP + 0.2, MOTOR_WIRE + MOTOR_HOLD)
+        chan = P + n * (D - r_w)[:, None]
+        # the pocket's end: up its wall to the board
+        top = np.array([[*chan[0, :2], fc["zFloor"] + 1.0]])
+        # the motor end: out of the channel at the nacelle's front, under the
+        # sleeve, then up through the cup's notch to its pad
+        yk = chan[-1, 1]
+        py, pz = pads[k]
+        under = np.array([[x_front, yk, z_m - r_sleeve - r_w],
+                          [x_pad - 1.5, yk, z_m - r_sleeve - r_w],
+                          [x_pad, py, pz]])
+        out[j] = np.vstack([top, chan, under])
+    return out
 
 
 def lead_report(d, L):
@@ -2573,7 +2898,7 @@ def joint_key(bd, d, L, side, R):
     for (xa, ya), (xb, yb) in zip(path[:-1], path[1:]):
         if min(abs(ya), abs(yb)) <= yj <= max(abs(ya), abs(yb)) and abs(yb - ya) > 1e-9:
             x_ch = xa + (xb - xa) * (yj - abs(ya)) / (abs(yb) - abs(ya))
-            x_fwd = min(x_fwd, x_ch - 0.5 * MOTOR_SLOT[0] - TONGUE_SOCKET_WALL - c - 0.5 * ln)
+            x_fwd = min(x_fwd, x_ch - 0.5 * motor_comb_width() - TONGUE_SOCKET_WALL - c - 0.5 * ln)
     x_aft = x_socket + TONGUE_SOCKET_WALL + c + 0.5 * ln
     if x_fwd < x_aft:
         return None, None, None
@@ -3130,8 +3455,11 @@ def build(d, L=None, R=None, cavities=None):
     T = placements(d, L)
     R = knuckle_radius(d) if R is None else R
     wing = wing_solid(d)
+    # the surfaces the channels follow are the nacelles' too: the motor
+    # leads run along their keels
+    nacelled = with_nacelles(d, L, wing)
     global _SURF
-    _SURF = (d, wing)
+    _SURF = (d, nacelled)
     chan = []
     cuts, adds = body_cuts_and_adds(d, L, T, chan)
     global LAST_PAYLOAD
@@ -3139,7 +3467,7 @@ def build(d, L=None, R=None, cavities=None):
     LAST_PAYLOAD = pl
     if pl is not None:
         cuts, adds = cuts + pl["cuts"], adds + pl["adds"]
-    body = with_nacelles(d, L, wing)
+    body = nacelled
     for a in adds:
         body = body + a
     parts = {}
@@ -3220,6 +3548,19 @@ def build(d, L=None, R=None, cavities=None):
         if abs(c_[1]) - ey < yj:
             hold("fuselage", box)
         if abs(c_[1]) + ey > yj:
+            hold("wing_right" if c_[1] < 0 else "wing_left", box)
+    # the nacelles, to print stronger: to whichever pieces they reach
+    for side in (1, -1):
+        box = nacelle_reinforce_box(d, L, side)
+        c_, h_ = np.asarray(box["center"]), np.asarray(box["half"])
+        if nose:
+            hold("body", box)
+            if c_[0] + h_[0] > x0 + 0.5:
+                hold("nose", box)
+            continue
+        if abs(c_[1]) - h_[1] < yj:
+            hold("fuselage", box)
+        if abs(c_[1]) + h_[1] > yj:
             hold("wing_right" if c_[1] < 0 else "wing_left", box)
     for name, side in (("wing_right", 1), ("wing_left", -1)):
         sgn = 1.0 if side > 0 else -1.0
@@ -3318,8 +3659,7 @@ def motor_solid(side=1):
                   BASE_PLATE[1])
     for dy, dz in sp["screws"]:
         base = base - bd.Pos(0, flip * dy, dz) * cyl(0.7, -0.1, 1.1)
-    (py0, py1), (pz0, pz1) = PADS
-    base = base + bd.Pos(0.5, flip * 0.5 * (py0 + py1), 0.5 * (pz0 + pz1)) * bd.Box(1.0, py1 - py0, pz1 - pz0)
+    base = base + _prism(bd, ax, [(flip * py, pz) for py, pz in pad_outline()], 1.0)
     stator = cyl(5.0, 1.0, rear)
     bell = cyl(bell_r, rear, length)
     shaft = cyl(0.75, -0.8, length + proud)
@@ -3651,6 +3991,89 @@ def channel_coupons():
     return out
 
 
+# The motor leads' channels (MOTOR_CHANNEL, pod_abs_v4) as coupons: a comb of
+# MOTOR_WIRES channels for each mouth narrowing here, printed both ways the
+# airframe has them: up through the layers (as along the nacelle's keel, the
+# body printing nose down) and level (as across the belly).  Comb k (1 to 3)
+# has k tally lines on the back; the middle one is MOTOR_MOUTH.
+MOTOR_COMB_MOUTHS = (0.35, 0.45, 0.55)
+
+
+def motor_comb_coupons():
+    """{"motor_comb_upright": solid, "motor_comb_level": solid}, as they
+    print (z up): strips with a comb of MOTOR_WIRES channels cut into the
+    front face for each of MOTOR_COMB_MOUTHS, each channel MOTOR_CHANNEL[0]
+    wide and MOTOR_WIRE + MOTOR_HOLD deep, its mouth narrowed by a lip
+    MOTOR_LIP tall on one wall (level: the lower one, as _skin_channel puts
+    it)."""
+    bd = _bd()
+    w, pitch = MOTOR_CHANNEL
+    deep = MOTOR_WIRE + MOTOR_HOLD
+    tw, td, tp = COUPON_TALLY
+    comb = (MOTOR_WIRES - 1) * pitch + w
+    out = {}
+    for level in (False, True):
+        gap = COUPON_WALL[1 if level else 0]
+        run = len(MOTOR_COMB_MOUTHS) * (comb + gap) + gap
+        thick = deep + COUPON_BACK + td
+        L_, H_ = (2 * COUPON_LEN, run) if level else (run, COUPON_LEN)
+        z_off = COUPON_FOOT[1] if level else 0.0
+        strip = bd.Pos(0.5 * L_, 0.5 * thick, z_off + 0.5 * H_) * bd.Box(L_, thick, H_)
+        if level:
+            strip = strip + bd.Pos(0.5 * L_, 0.5 * thick, 0.5 * z_off) * bd.Box(
+                L_, thick + 2 * COUPON_FOOT[0], z_off)
+
+        def along(a0, a1, y0, y1, extra=1.0):
+            # a box over a0..a1 across the row, y0..y1 into the strip, the channel's length
+            if level:
+                return bd.Pos(0.5 * L_, 0.5 * (y0 + y1), z_off + 0.5 * (a0 + a1)) * bd.Box(
+                    L_ + extra, y1 - y0, a1 - a0)
+            return bd.Pos(0.5 * (a0 + a1), 0.5 * (y0 + y1), 0.5 * H_) * bd.Box(a1 - a0, y1 - y0, H_ + extra)
+
+        for k, m in enumerate(MOTOR_COMB_MOUTHS):
+            c0 = gap + k * (comb + gap)
+            for j in range(MOTOR_WIRES):
+                s0 = c0 + j * pitch
+                ch = along(s0, s0 + w, -1.0, deep)
+                # the lip: on the lower wall when level (it stands on the
+                # layers under it), else on the channel's +a wall
+                l0 = s0 if level else s0 + w - m
+                ch = ch - along(l0, l0 + m, -1.5, MOTOR_LIP, extra=2.0)
+                strip = strip - ch
+            mid = c0 + 0.5 * comb
+            for i in range(k + 1):
+                if level:
+                    xt = 0.5 * L_ + (i - 0.5 * k) * tp
+                    strip = strip - bd.Pos(xt, thick, z_off + mid) * bd.Box(tw, 2 * td, comb)
+                else:
+                    xt = mid + (i - 0.5 * k) * tp
+                    strip = strip - bd.Pos(xt, thick, 0.5 * H_) * bd.Box(tw, 2 * td, H_ + 1.0)
+        out["motor_comb_level" if level else "motor_comb_upright"] = strip
+    return out
+
+
+def motor_channel_tests(d, L, body):
+    """The airframe itself round the motor leads' channels, to print as the
+    body does (nose down) before the whole: {"nacelle": the right nacelle
+    from its front to past the turn, with the keel's channels; "run": a
+    span of the belly with the channels across it}."""
+    bd = _bd()
+    m = L["motor"]
+    y_m = -abs(m["y"])
+    x_turn = motor_keel_turn(d, L)
+    x_le = -surface_le(d, abs(m["y"]))
+    big = 200.0
+    box = lambda x0, x1, y0, y1: bd.Pos(0.5 * (x0 + x1), 0.5 * (y0 + y1), 0.0) * bd.Box(x1 - x0, y1 - y0, big)
+    r = nacelle_max_radius() + TEST_MARGIN
+    out = {"nacelle": body & box(x_turn - MOTOR_TURN_R - TEST_MARGIN, nacelle_front(L) + 0.01,
+                                 y_m - r, y_m + MOTOR_TURN_R + r)}
+    path = np.asarray(motor_lead_path(d, L, 1.0))
+    ya = y_m + MOTOR_TURN_R + r + 10.0
+    xa = float(np.interp(ya, path[1::-1, 1], path[1::-1, 0]))
+    out["run"] = body & box(xa - 8.0, x_le + 0.01, ya, ya + 15.0)
+    return out
+
+
 GPS_COUPON_LEAD = 12.0    # the lead's groove on the GPS coupon, out from the recess
 
 
@@ -3890,6 +4313,17 @@ def main():
                     print(f"warning: test print {test}/{name} is empty for this design: skipped")
                     continue
                 export_closed_stl(_bd(), s, os.path.join(out, "test_prints", test, f"{name}.stl"))
+    # the motor leads' channels: coupons to pick the mouth on, and the
+    # airframe's own nacelle and run round them
+    import shutil
+    mdir = os.path.join(out, "test_prints", "motor_channels")
+    shutil.rmtree(mdir, ignore_errors=True)
+    os.makedirs(mdir, exist_ok=True)
+    body = parts.get("body", parts.get("wing_right"))
+    tests = {**motor_comb_coupons(), **(motor_channel_tests(d, L, body) if body is not None else {})}
+    for name, s in tests.items():
+        export_closed_stl(_bd(), s, os.path.join(mdir, f"{name}.stl"))
+        print(f"test print motor_channels/{name}: {s.volume / 1e3:.2f} cm3")
     if direct_drive(L):
         import shutil
         hdir = os.path.join(out, "test_prints", "horn_angle")

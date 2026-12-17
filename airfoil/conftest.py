@@ -11,6 +11,8 @@ _PINNED = dict(PROP="51mm_tri", MATERIAL="lwpla", DIRECT_DRIVE=False, WINGLET=Fa
                GROWTH_WEIGHT=1.0, EFFICIENCY_WEIGHT=0.1 / 9.0, DEPARTURE_WEIGHT=2.0,
                # no GPS over the board (pod_abs_v3's): neither its mass nor its room
                GPS_ON_FC=None, PAYLOAD_MASS=0.0,
+               # nor pod_abs_v4's reinforced nacelles
+               NACELLE_REINFORCE_VOLUME=0.0,
                FIXED_MASS=am.FIXED_MASS - am.PAYLOAD_MASS)
 
 

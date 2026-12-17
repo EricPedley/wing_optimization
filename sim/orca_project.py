@@ -207,6 +207,11 @@ BLOCKER_GROW = 0.5
 # phase, so the webs are packed closer there instead.
 HORN_INFILL_GROW = 3.0
 HORN_INFILL = {"sparse_infill_density": "8%"}
+# Round each motor nacelle ("kind": "nacelle" in cavities.json, sim.wing_cad
+# NACELLE_REINFORCE; pod_abs_v4) two walls and denser infill, as a modifier
+# and not a support blocker: the airframe's single wall and 2% honeycomb left
+# the nacelle a hollow shell carrying the motor on its end.
+NACELLE_SETTINGS = {"wall_loops": "2", "sparse_infill_density": "15%"}
 PLATE_NAMES = {1: "centre piece", 2: "elevons", 3: "wing panels", 4: "hardware (PETG)"}
 # one part at a time, left to right (the LW-PLA); the rest layer by layer
 BY_OBJECT = {1, 2, 3}
@@ -604,6 +609,10 @@ def parts(d, cad_dir, plating=PLATING["lwpla"], layout=None):
                 b = np.clip(b @ R.T, lo, hi)
                 vols.append(("modifier_part", b, {**s_}))
         for b in cavities.get(name, []):
+            if b.get("kind") == "nacelle":
+                vols.append(("modifier_part", np.clip(_obb_box(b, 0.0) @ R.T, lo, hi),
+                             {**tilt.get("wing", ({}, 0))[0], **NACELLE_SETTINGS}))
+                continue
             vols.append(("support_blocker", np.clip(_obb_box(b) @ R.T, lo, hi), {}))
             if b.get("kind") == "horn":
                 vols.append(("modifier_part", np.clip(_obb_box(b, HORN_INFILL_GROW) @ R.T, lo, hi),
@@ -908,7 +917,8 @@ def write(path, items, settings, name, orca_version="2.4.2", plating=PLATING["lw
         partx = ""
         for vid, (sub_t, _, s) in zip(vids, it["volumes"]):
             pname = {"normal_part": it["name"], "support_blocker": f"{it['name']} no support"}.get(
-                sub_t, f"{it['name']} {'horn infill' if s.get('sparse_infill_density') else 'fin'}")
+                sub_t, f"{it['name']} " + ("nacelle" if s.get("wall_loops")
+                                          else "horn infill" if s.get("sparse_infill_density") else "fin"))
             pmeta = "".join(f'      <metadata key="{k}" value="{escape(str(val))}"/>\n' for k, val in s.items())
             partx += (f'    <part id="{vid}" subtype="{sub_t}">\n      <metadata key="name" value="{pname}"/>\n'
                       '      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n'
