@@ -122,3 +122,56 @@ CAD with `uv run --with build123d python -m sim.wing_cad sim/wings/fpv_lipo680_a
 
 Test prints of each mount, the airframe cut down round it with its part, are in
 `sim/cad_out/fpv_lipo680_abs/test_prints/{motor,camera,vtx,belly}/`.
+
+## Wiring: every lead routed through the CAD (`sim.harness`)
+
+`lipo680_hq65_abs_v4` (sim config `sim/wings/fpv_lipo680_abs_v4.json`) with every lead in it:
+
+    uv run --with build123d --with shapely python -m sim.wing_cad sim/wings/fpv_lipo680_abs_v4.json
+    uv run --with build123d --with trimesh --with pyvista --with shapely --with rtree --with networkx \
+        --with scikit-image --with embreex --with matplotlib python -m sim.harness sim/wings/fpv_lipo680_abs_v4.json
+
+`sim.harness` voxelizes what the CAD leaves free inside the skin, outside every printed part and
+component. Each lead is routed through it in turn as a shortest path that keeps its own radius
+clear, including of the leads routed before it. It writes the following to
+`sim/cad_out/fpv_lipo680_abs_v4/harness/`:
+
+- `harness.png`: the airframe ghosted, with the components and every lead drawn.
+- `voxels.png`: cuts through the free space.
+- `report.json`: each lead's length, the room round it and its tight spots, plus any two leads
+  that run into each other.
+
+The motor leads are `wing_cad`'s own, in their channels. Where a lead leaves the board or the
+VTX is ASSUMED: anywhere on the part, since only the motor and battery pads are on the board's
+sketch. The lead diameters are also ASSUMED (`harness.LEADS`).
+
+What it found on v4, and what changed:
+
+- **No way from the front of the cavity to the board.** The bay is cut tight round the cell, and
+  the VTX sits on the cell's front with the board on its back. The camera's and the VTX's leads
+  and the receiver's coax could reach the board only by going under the cell and up its side,
+  through the bay's 0.3 mm clearance. Fixed:
+  - `wing_cad.HARNESS_CHANNEL`, a 5.6 x 2.5 mm channel in the bay's roof over the cell, on the
+    centreline from the VTX's pocket to the board's. The roof has 14 mm of material to spare.
+  - With the cell in, the channel is a tunnel. The VTX's lead takes it, 17.5 mm.
+  - The camera's lead (78 mm) and the coax (47 mm) run under the cell instead, then come up
+    into the board's pocket where it is wide. Between the VTX and the board, the layout puts
+    the cell about 5 mm above the bay cover's floor. Check that on the cover test print: if the
+    cell actually rests on the floor, those two need the roof channel too, and the VTX's
+    pocket needs a way into it past the VTX.
+- **Each servo lead crossed all three motor-lead channels** in the belly, at (-108, ±13) mm.
+  - Both are cut at the skin, so the leads would have stacked about 0.6 mm proud, with each
+    channel cutting the other's lips.
+  - A straight servo lead can't avoid the comb, so the motor channels now dip one servo slot
+    deeper where they cross (`wing_cad.motor_dips`). The servo's ribbon lies flat over the
+    motor leads and holds them in.
+  - pod_abs_v4 has no such crossing.
+- Every other lead routes with room. The only tight spots are in the channels meant to grip:
+  the GPS lead's groove, the battery lead's end pocket and side channel, and the servo slots.
+- The prop disks clear the inboard leading edge by 0.72 mm. That is inside the model's 1 mm
+  `PROP_DISK_MARGIN`, which was set from the as-built wing and its similar graze, but the blade
+  flexes, so check it on the first spin-up.
+
+The motors are turned 90 deg on their spigots and their leads lie one per lipped channel, as on
+pod_abs_v4 (`sim/builds/pod_abs_v4.md`): 125.5 mm routed. Test prints of the comb are in
+`test_prints/motor_channels/`.

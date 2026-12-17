@@ -289,7 +289,6 @@ def main():
     path = np.asarray(wc.motor_lead_path(d, L, sgn))
     plan = np.linalg.norm(np.diff(path, axis=0), axis=1)
     keel = plan[-1]
-    x_front = wc.nacelle_front(L)
     # arc length (along mid) of the nacelle's front: mid ends with 3 points
     # under the mount; its channel part ends at the front
     s_front = s[-4]

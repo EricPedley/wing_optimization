@@ -243,6 +243,9 @@ GPS_LEAD_TAPER = 8.0      # ...and the taper's, down to LEAD_SLOT
 LOLLIPOP = (13.0, 3.62)   # the lollipop's head in its sleeve: diameter, thick; it stands
                           # in an alcove off the cavity's left side, its axis across the span
 BELLY_CLEAR = 0.3         # round the GPS and the lollipop
+HARNESS_CHANNEL = (5.6, 2.5)  # over the cell from the VTX to the board: width, height (the
+                          # camera's 3 leads, the VTX's 4 and a 1.13 mm coax, two deep;
+                          # 1 mm of wall to the side channels, LEAD_CHANNEL_W in from BAY_W)
 DIPOLE_HALF = 30.0        # the T's arms, out from its centre
 DIPOLE_AFT = 3.0          # its line ahead of the VTX pocket's aft end
 DIPOLE_SLOT = (1.2, 1.6)  # the groove the arms press into: width, the arm's depth in it
@@ -1602,7 +1605,7 @@ def _through(d, P, n):
 
 
 def _skin_channel(bd, d, xy, width, depth, mouth, lip_h, up=None, max_x=None, boxes=None,
-                  skip=0.0):
+                  skip=0.0, dips=()):
     """A channel cut square to the lower skin along the plan polyline xy
     (pod_abs_v4's motor leads): its cross-section, in the plane square to
     the way it runs, ``width`` across, ``depth`` into the part from the
@@ -1612,14 +1615,15 @@ def _skin_channel(bd, d, xy, width, depth, mouth, lip_h, up=None, max_x=None, bo
     function), by the channel's length the way it lies, so it stands on the
     layers under it where it runs level.  One ruled loft through sections
     SKIN_STEP apart, so there are no overlapping legs whose slivers fail the
-    booleans.  ``skip``: it starts that far along xy.  ``boxes`` gets it as
-    oriented boxes ~8 mm long.  Returns the solid."""
+    booleans.  ``skip``: it starts that far along xy.  ``dips``: where it
+    goes that much deeper (motor_dips).  ``boxes`` gets it as oriented boxes
+    ~8 mm long.  Returns the solid."""
     P, t, n, a = _skin_frames(d, xy, max_x=max_x)
     s_ = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(P[:, :2], axis=0), axis=1))]
     keep = s_ >= skip - 1e-9
     P, t, n, a, s_ = P[keep], t[keep], n[keep], a[keep], s_[keep]
     room = _through(d, P, n) - SLOT_SKIN_MIN
-    D = np.clip(room, lip_h + 0.2, depth)
+    D = np.clip(room, lip_h + 0.2, depth + _dip(P, dips))
     side = 1.0
     if up is not None:
         lean = sum(float(np.dot(a_, up(tuple(p_[:2])))) for a_, p_ in zip(a, P))
@@ -2364,6 +2368,51 @@ def body_cuts_and_adds(d, L, T, boxes=None):
     return cuts, adds
 
 
+def servo_lead_plan(d, L, sgn, bw=None, Ts=None):
+    """The servo lead's slot in plan, CAD mm (sgn = 1: y < 0), as
+    lead_channels cuts it: from the foot of its notch in the bay's side wall,
+    out square to the wall, to the corner of the servo's end face, the last
+    SERVO_LEAD_RUNOUT square to that face."""
+    from sim import components as comp
+    bw = 0.5 * BAY_W if bw is None else bw
+    if Ts is None:
+        Ts = np.diag([1.0, sgn, 1.0, 1.0]) @ placements(d, L)["servo"]
+    wing_y = lambda ay: -sgn * ay
+    P = _pitch(_pivots(L)["battery"], L["battery"]["pitchDeg"])
+    xj = _servo_lead_join(d, L)
+    sd = SERVO_SLOT[1] + SERVO_LIP
+    a = (P @ [xj, wing_y(bw + 0.5 * sd), L["battery"]["zFloor"], 1.0])[:2]
+    ex, ey = comp.SERVO_WIRE_EXIT
+    b = _servo_point(Ts, (ex, ey, 0.0))[:2]
+    out_ = _servo_point(Ts, (ex, ey - SERVO_LEAD_RUNOUT, 0.0))[:2]
+    side = np.array([a[0], wing_y(bw + sd + SERVO_SLOT[0])])
+    return [a, side, out_, b]
+
+
+def motor_dips(d, L, sgn, path, bw=None, Ts=None):
+    """Where a motor lead's channel (plan polyline ``path``) crosses the
+    servo lead's slot (servo_lead_plan): [(point, half length, extra depth)].
+    The two are cut at the skin to their own depths, so crossing they would
+    take each other's lips and stack the leads proud of the belly: the motor
+    channel dips there under the servo's slot, and the servo's ribbon lies
+    flat over the motor leads, holding them in."""
+    from shapely.geometry import LineString
+    hit = LineString([tuple(map(float, q)) for q in path]).intersection(
+        LineString([tuple(map(float, q)) for q in servo_lead_plan(d, L, sgn, bw, Ts)]))
+    pts = [] if hit.is_empty else [hit] if hit.geom_type == "Point" else list(getattr(hit, "geoms", []))
+    half = 0.5 * SERVO_SLOT[0] + MOTOR_CHANNEL[0] + 0.5
+    return [(np.array([q.x, q.y]), half, SERVO_SLOT[1] + SERVO_LIP) for q in pts
+            if q.geom_type == "Point"]
+
+
+def _dip(P, dips):
+    """The extra depth at each of the points P (plan, first two columns)."""
+    extra = np.zeros(len(P))
+    for c, half, e in dips:
+        extra = np.where(np.linalg.norm(P[:, :2] - c, axis=1) <= half, np.maximum(extra, e), extra)
+    return extra
+
+
 def lead_channels(bd, d, L, T, sgn, deep, fc_top, lead_top, bw, Ts, boxes=None):
     """One side's lead channels (sgn = 1: y < 0).  The motor's leaves the FC
     pocket and runs straight to the nacelle's base, out through the leading
@@ -2376,8 +2425,6 @@ def lead_channels(bd, d, L, T, sgn, deep, fc_top, lead_top, bw, Ts, boxes=None):
     comes straight down from its side channel in (body_cuts_and_adds).
     ``lead_top`` is unused."""
     from sim import components as comp
-    side_y = -sgn                                      # y sign of this side
-    wing_y = lambda ay: side_y * ay
     up = print_up(d, L)
     # each wire in its own channel (MOTOR_CHANNEL), at the board's height
     # until it is out through the FC pocket's wall, then straight down to the
@@ -2401,19 +2448,14 @@ def lead_channels(bd, d, L, T, sgn, deep, fc_top, lead_top, bw, Ts, boxes=None):
         # ...and along it, square to it
         out.append(_skin_channel(bd, d, path, MOTOR_CHANNEL[0], MOTOR_WIRE + MOTOR_HOLD,
                                  MOTOR_MOUTH, MOTOR_LIP, up=up, max_x=nacelle_front(L) - 0.2,
-                                 boxes=boxes, skip=hold - 0.5 * MOTOR_CHANNEL[0]))
+                                 boxes=boxes, skip=hold - 0.5 * MOTOR_CHANNEL[0],
+                                 dips=motor_dips(d, L, sgn, path, bw, Ts)))
     # from the foot of the notch the lead comes down the bay's wall in
     # (body_cuts_and_adds), square out from the wall, then for the servo, at
     # the slot's own depth along the skin
-    P = _pitch(_pivots(L)["battery"], L["battery"]["pitchDeg"])
-    xj = _servo_lead_join(d, L)
-    sd = SERVO_SLOT[1] + SERVO_LIP
-    a = (P @ [xj, wing_y(bw + 0.5 * sd), L["battery"]["zFloor"], 1.0])[:2]
     # the lead leaves the end face square to it: straight out before it turns
+    a, side, out_, b = servo_lead_plan(d, L, sgn, bw, Ts)
     ex, ey = comp.SERVO_WIRE_EXIT
-    b = _servo_point(Ts, (ex, ey, 0.0))[:2]
-    out_ = _servo_point(Ts, (ex, ey - SERVO_LEAD_RUNOUT, 0.0))[:2]
-    side = np.array([a[0], wing_y(bw + sd + SERVO_SLOT[0])])
     # where it leaves the servo it is at the body's mid-depth: the slot reaches
     # up to it along the run-out from the end face
     end_top = _servo_point(Ts, (ex, ey, 0.0))[2] + 0.5 * SERVO_SLOT[1] + SERVO_LIP
@@ -2564,7 +2606,9 @@ def motor_wires(d, L, sgn):
     out = [None] * len(paths)
     for k, j in enumerate(order):
         P, t, n, a = _skin_frames(d, paths[j], max_x=x_front - 0.2)
-        D = np.clip(_through(d, P, n) - SLOT_SKIN_MIN, MOTOR_LIP + 0.2, MOTOR_WIRE + MOTOR_HOLD)
+        dips = motor_dips(d, L, sgn, paths[j])
+        D = np.clip(_through(d, P, n) - SLOT_SKIN_MIN, MOTOR_LIP + 0.2,
+                    MOTOR_WIRE + MOTOR_HOLD + _dip(P, dips))
         chan = P + n * (D - r_w)[:, None]
         # the pocket's end: up its wall to the board
         top = np.array([[*chan[0, :2], fc["zFloor"] + 1.0]])
@@ -3330,6 +3374,9 @@ def payload(d, L, wing, others=()):
                placeholder until the bay cover takes it in).
       lollipop an alcove off the cavity's left side beside the VTX, the head
                standing with its axis across the span.
+      harness  a channel in the bay's roof over the cell, on the centreline,
+               from the VTX's pocket to the board's (HARNESS_CHANNEL): the
+               camera's and VTX's leads and the receiver's coax to the board
       dipole   a groove either side across the span, from the cavity's sides
                out to the arms' ends, DIPOLE_AFT ahead of the VTX pocket's aft
                end: the T's middle crosses the cavity.
@@ -3378,6 +3425,19 @@ def payload(d, L, wing, others=()):
         if x1_ > x0_:
             cuts.append(bd.Pos(0.5 * (x0_ + x1_), 0, 0.5 * (belly + vtop))
                         * bd.Box(x1_ - x0_, 2 * hw, vtop - belly))
+    # --- the harness's way back to the board: a channel in the bay's roof
+    # over the cell, on the centreline between the side channels, from the
+    # VTX's pocket to the board's.  With the cell in it is a tunnel: the
+    # camera's and the VTX's leads and the receiver's coax lie in it, held by
+    # the cell.  Without it they could reach the board only under the cell
+    # and up its side, in the bay's CLEAR (sim.harness found them there).
+    hw_, hh_ = HARNESS_CHANNEL
+    x0_, x1_ = L["fc"]["x"], vx0 + 1.0
+    if x1_ > x0_:
+        top_b = _cell_roof(L)
+        ch = bd.Pos(0.5 * (x0_ + x1_), 0.0, top_b - 0.01) * bd.Box(
+            x1_ - x0_, hw_, hh_ + 0.01, align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN))
+        cuts.append(_pitched(bd, ch, _pivots(L)["battery"], b["pitchDeg"]))
     g = VTX_COVER_GAP
     if v.get("onCell", 0.0) < 0.5:        # on the cell, the bay's cover is under it
         parts["vtx_cover"] = wing & (bd.Pos(0.5 * (vx0 + vx1), 0, 0.5 * (belly + v["zFloor"]))
@@ -4052,11 +4112,13 @@ def motor_comb_coupons():
     return out
 
 
-def motor_channel_tests(d, L, body):
+def motor_channel_tests(d, L, pieces):
     """The airframe itself round the motor leads' channels, to print as the
     body does (nose down) before the whole: {"nacelle": the right nacelle
     from its front to past the turn, with the keel's channels; "run": a
-    span of the belly with the channels across it}."""
+    span of the belly with the channels across it}, each cut from whichever
+    of ``pieces`` (the printed structure) it is on, the largest (None if
+    none reaches)."""
     bd = _bd()
     m = L["motor"]
     y_m = -abs(m["y"])
@@ -4065,12 +4127,22 @@ def motor_channel_tests(d, L, body):
     big = 200.0
     box = lambda x0, x1, y0, y1: bd.Pos(0.5 * (x0 + x1), 0.5 * (y0 + y1), 0.0) * bd.Box(x1 - x0, y1 - y0, big)
     r = nacelle_max_radius() + TEST_MARGIN
-    out = {"nacelle": body & box(x_turn - MOTOR_TURN_R - TEST_MARGIN, nacelle_front(L) + 0.01,
-                                 y_m - r, y_m + MOTOR_TURN_R + r)}
+    def cut(b):
+        got = []
+        for p_ in pieces:
+            try:
+                c_ = p_ & b
+                if c_.volume > 1e-3:
+                    got.append(c_)
+            except Exception:
+                pass
+        return max(got, key=lambda c_: c_.volume) if got else None
+    out = {"nacelle": cut(box(x_turn - MOTOR_TURN_R - TEST_MARGIN, nacelle_front(L) + 0.01,
+                              y_m - r, y_m + MOTOR_TURN_R + r))}
     path = np.asarray(motor_lead_path(d, L, 1.0))
     ya = y_m + MOTOR_TURN_R + r + 10.0
     xa = float(np.interp(ya, path[1::-1, 1], path[1::-1, 0]))
-    out["run"] = body & box(xa - 8.0, x_le + 0.01, ya, ya + 15.0)
+    out["run"] = cut(box(xa - 8.0, x_le + 0.01, ya, ya + 15.0))
     return out
 
 
@@ -4319,9 +4391,14 @@ def main():
     mdir = os.path.join(out, "test_prints", "motor_channels")
     shutil.rmtree(mdir, ignore_errors=True)
     os.makedirs(mdir, exist_ok=True)
-    body = parts.get("body", parts.get("wing_right"))
-    tests = {**motor_comb_coupons(), **(motor_channel_tests(d, L, body) if body is not None else {})}
+    # the structure round the right nacelle and its run: the one body, or
+    # the centre piece and the right panel, whichever the nacelle is on
+    pieces = [parts[k] for k in ("body", "fuselage", "wing_right") if k in parts]
+    tests = {**motor_comb_coupons(), **(motor_channel_tests(d, L, pieces) if pieces else {})}
     for name, s in tests.items():
+        if s is None:
+            print(f"warning: test print motor_channels/{name} is empty for this design: skipped")
+            continue
         export_closed_stl(_bd(), s, os.path.join(mdir, f"{name}.stl"))
         print(f"test print motor_channels/{name}: {s.volume / 1e3:.2f} cm3")
     if direct_drive(L):
