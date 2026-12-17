@@ -109,6 +109,34 @@ telemetry / mission protocol and the flight plan (design and SITL results: docs/
 CRSF build).  Config: `backups/fc_diff_all_20261209_rnn_configured.txt` = the 12-09 backup +
 `rnn_mavlink_lines.txt`.
 
+**Flashed 2026-12-16** (self-test passed on the FC: slices p99 137 us, no bursts, stack 1.5 KB): `firmware/betaflight_rnn-mavlink_gate-SW21-ekf2_BETAFPVG473_WING.hex`
+-- the gate racer `gate_SW21` (PufferLib5 fast-env sweep, trained from scratch) and a revised INS.
+The policy races and, on a mission ending on its start (waypoint 0), stops there and hovers.  Full
+sim against C6's successor C9: crashes 0.0049/0.0036 vs 0.0055/0.0068 per 10 s, gate miss 0.61 vs
+1.07 m, hold 0.7 m at 0.2 m/s; elevon 4-9 Hz shake ~2x C9's (0.11 vs 0.06).  SITL (11 flights,
+wind 0-5 m/s): every gate within 2 m, no sinking on the slow last legs (C6: 3 of 8 sank 5-9 m), the
+finish held at 0.1-0.4 m/s (~2 m below the waypoint, SITL's known offset).  The INS now fuses the
+side force (body y; only with >= 5 m/s of airflow over the nose: full-sim wind error in forward
+flight 2.5-3.0 -> 2.3 m/s rms) and assumes a 0.2 deg/s gyro bias (was 1.1: a calm hover's heading
+drifted 50-100 deg in 100 s, now ~12-14).  Same config, no new CLI settings.  The self-test
+recording (`selftest/flight_hand_lap.bin`) is this firmware's: run it after flashing.  (Its held finish
+is reported, not checked: open loop the hover can settle on another solution from a rounding difference.)
+Mission: `missions/eastgate_hover_15m.plan` = the 12-10 Eastgate four waypoints raised 12 m (15 / 18 /
+21 / 18 m) plus waypoint 0 again at the end, so it finishes in a hover there.  SITL (wind 0-5 m/s, 4
+flights): the lap in ~10 s at up to 21-26 m/s, gates within 1.8-3.5 m, then it brakes onto the finish
+-- **it sinks 3-7 m doing so** (lowest 7.9-12.1 m) -- and holds it at 0.1-0.2 m/s.  With the finish at
+12 m it bottomed at 4.0 m: keep the finish >= 15 m up.
+
+Previous build (2026-12-14, never flashed): `firmware/betaflight_rnn-mavlink_gate-C6-hover_BETAFPVG473_WING.hex`
+-- the gate racer `gate_C6` (in 3 of 8 SITL flights it sank 5-9 m on the slow last legs).
+
+Earlier build (2026-12-12): `firmware/betaflight_rnn-mavlink_gate-proc-v3_BETAFPVG473_WING.hex` -- the
+racer without the hover (it swoops ~5 m around a held finish).
+
+Previous build (2026-12-11): `firmware/betaflight_rnn-mavlink_wp64w-sm30_BETAFPVG473_WING.hex`
+-- the elevon pulses in the blackbox, a mission that does not end on its start flown as a loop at
+its turns' speeds, the smoothed student `wp64w_sm30`.
+
 ### Switches (ELRS MAVLink mode forces Hybrid switches: only ch5 goes in every packet)
 
 | channel | function |
@@ -138,9 +166,17 @@ CRSF build).  Config: `backups/fc_diff_all_20261209_rnn_configured.txt` = the 12
 
 1. Power up the airframe (any attitude is fine), radio, laptop on the backpack's network, QGC connected:
    heartbeat, attitude, GPS on the map, `RNN: AHRS up, fly to find heading` in the messages.
-2. **Mission**: QGC Plan view.  Waypoint 0 is the start hover (where you will engage), then the loop,
-   then back to 0 (the firmware closes the course if the last is not on 0).  Keep it like the training
-   courses: a loop of ~6-10 points, 15-35 m by 6-15 m, start 4-6 m outside it, heights a few m apart.
+2. **Mission**: QGC Plan view.  Waypoint 0 is the start hover (where you will engage).  Two shapes
+   (firmware 830dc9f27 on; docs/controllers.md 5l):
+   - **A loop** (the last waypoint is *not* waypoint 0; the firmware closes it): flown lap after lap,
+     each gate's nominal speed from its turn with its neighbours around the loop (up to 9 m/s), so it
+     flies wing-borne with banked turns.  Any reasonable loop; gates up to ~50 m apart have flown in SITL.
+   - **Hover to hover** (the last waypoint is waypoint 0, like the training courses: start, approach,
+     loop, approach, start): slow (1-2.5 m/s) off and onto the start.
+   **Heights: every gate >= 10 m above home.**  Training puts the ground 10-50 m below the course and
+   the policy has no height-above-ground input; flying fast it passes gates up to ~3.5 m low (SITL:
+   the 2026-12-10 Eastgate mission at its own 3-9 m flew into the ground before waypoint 0; raised
+   7 m it flew 54 s, lowest 6.5 m).  Home is the GPS altitude when it is set, so set it at launch height.
    QGC's relative-altitude items need **home**: arm first (props off / on the ground) or do the
    gyro-calibration stick command, then upload.  An upload while armed stays in RAM (no flash write --
    it would stall the FC); upload disarmed after setting home to keep it over a reboot.  Read it back.
@@ -166,6 +202,26 @@ Messages (STATUSTEXT in QGC):
 Blackbox: `debug_mode = RNN` -- debug 0-2 the INS position (cm, x west, y up, z north), 3 heading
 (deg x 10), 4 state (active + 10 settled + 100 phase: 0 waiting, 2 heading search, 3 running), 5 / 6
 heading and position sigmas while off (the gate and |wind| while engaged), 7 the right motor's PWM.
+`servo[2]` / `servo[3]` are the elevon pulses written (firmware a6e358fa1 on; before it they were
+Betaflight's unused ANGLE mix while the policy flew); `motor[]` always was the policy's.
+
+### The self-test (after every firmware flash, before flying)
+
+`rnn_selftest` (CLI) replays a recorded SITL flight -- hand launch, heading fit, EKF, engagement, a
+lap -- through the RNN + INS code on the FC itself, step by step over USB, and reports the peak
+stack (painted), the time of each PID loop's slice of a step and the slices per step (cycle
+counter) and the outputs against SITL's.  It is what would have caught the in-flight reset on the bench.  Disarmed, Configurator closed:
+
+    PYTHONPATH=. uv run --with pyserial python -m sim.fc.rnn_selftest run
+
+Pass: every step answered (a fault = the FC stops answering, the step is printed), the stack under
+75 % of 2 KB, the slices' p99 under 150 us (worst under 375), the loop grid (the steps' slices a PID
+loop each at 12.8 loops a step: no step's rest run at once, steps starting at most 3 loops late), the
+state changes within 0.2 s of SITL's, the INS position within 1 m, the plant input close.  It prints
+each unit's worst / mean time.  2026-12-10: passed (slices p99 135 us; 1.9 % of steps start late,
+by <= 3 loops; stack 1.3 KB).  ~1 min; the FC's RNN restarts afterwards and the CLI's `exit`
+reboots it.  The recording (`selftest/flight_hand_lap.bin`) is redone with `... rnn_selftest record`
+(SITL) after a change to the policy or the INS; `run --sitl` checks the harness against SITL itself.
 
 ### Before the first engaged flight (props off)
 
@@ -176,9 +232,22 @@ heading and position sigmas while off (the gate and |wind| while engaged), 7 the
    `yaw_motors_reversed = ON`: **motor 0** on this board, the opposite of the SITL).  A wrong map is a crash.
 2. **Timing**: `tasks` in the CLI after an engaged run: the PID task's max must stay well under 308 us
    (the BMI270's 3.2 kHz, `pid_process_denom = 1`; disarmed with the INS searching it is 77 avg / 120 max).
-   The policy step runs in 12 chunks, one per PID loop (12.8 loops per 4 ms step).
+   The policy step runs in small units (the IMU predict and its covariance in two, the estimate, the
+   observation, the encoder in four, each layer's rows in 12 blocks and its update, the decoder; then
+   the GPS fix a measurement at a time, the heading check, the force model in seven), one slice of
+   them per PID loop: as many as fit 130 us by each unit's mean cost (12.8 loops per 4 ms step).  The
+   GPS fix and the force model come after the output (the policy sees them a step later), so their
+   steps don't delay it; such a step may finish in the next loops, the next starting up to 3 late.
 
 ### Troubleshooting
+
+- **2026-12-09 evening, the FC reset in flight** (flight 2 of `BTFL_BLACKBOX_LOG_20261209_200059`): the
+  log stops mid-flight, no disarm, at the very frame the INS went from heading search (debug 4 = 200) to
+  running (300).  The EKF's predict kept two 18x18 float work matrices (2.6 KB) on the stack, which is
+  2 KB on this FC: the first predict overflowed it.  Fixed (the work space is in the INS struct; the
+  deepest RNN call chain now needs ~0.8 KB, `-fstack-usage`).  **The INS runs from power-up whatever
+  the RNN switch says**, so a fault in it takes down manual flight too: until it has flown, keep the
+  first flights low and over something soft.
 
 - **Betaflight shows no RX** although the RX LED shows a link: the RX is sending CRSF (set its Protocol
   to MAVLink, above).  To look: `serialpassthrough UART3 420000` and read the USB port -- `c8 18 16 ...`
@@ -199,9 +268,10 @@ the detached worktree `~/code/flap_simulation-wt/bf-rnn-hw` (its `src/config` is
 
     make BETAFPVG473_WING TOOLS_DIR=/home/miller/code/betaflight/tools OPTIONS="CLOUD_BUILD USE_DSHOT \
       USE_SERIALRX USE_SERIALRX_MAVLINK USE_TELEMETRY USE_TELEMETRY_MAVLINK USE_GPS USE_GPS_UBLOX USE_BLACKBOX \
-      USE_FLIGHT_PLAN USE_RNN_POLICY USE_OSD USE_OSD_SD"
+      USE_FLIGHT_PLAN USE_RNN_POLICY"
 
-99.2 % of the 488 KB code region (upstream's G474 linker script said 496 KB, past the chip's 512 KB
+No OSD (none is used; flashing it drops `feature OSD` and `osd_uart = UART4` from the config, nothing
+else): 89 % of the 488 KB code region, RAM 84 % (upstream's G474 linker script said 496 KB, past the chip's 512 KB
 end; a build it passed failed to flash at 0x08080000 -- fixed on the branch).  SITL tests of the same
 firmware: `python -m sim.fc.mavlink_sitl linktest` (RC and the mission over MAVLink),
 `python -m sim.rl.puffer.sitl_flight [--mavlink]` (a whole hand-launched flight).
