@@ -120,8 +120,9 @@ SERVO_MASS = 0.009           # kg, both servos, 4.5 g each
 # Payload carried beyond the as-built aircraft's own hardware (none on it):
 # PAYLOAD_NOSE_MASS of it at PAYLOAD_NOSE_X aft of the root leading edge (a
 # forward-looking camera), the rest with the flight controller (VTX, GPS).
-# Its volume is not packaged: it rides in or on the centre pod.
-PAYLOAD_MASS = 0.0           # kg, all of it
+# Its volume is not packaged: it rides in or on the centre pod, but for the
+# GPS over the board (GPS_ON_FC).
+PAYLOAD_MASS = 0.003         # kg, all of it: the GPS (pod_abs_v3), 3 g weighed
 PAYLOAD_NOSE_MASS = 0.0      # kg, the part at the nose
 PAYLOAD_NOSE_X = 0.010       # m aft of the root leading edge
 # VTX_MASS of the payload is a video transmitter in a pocket of its own on the
@@ -326,6 +327,15 @@ FC_PLATE_CLEAR = 0.0005      # m
 # is the lid's top above the grommet's foot, and the roof has only the lid's
 # diamond to clear (sim/assets/components fc_plate, fc).
 FC_LID_TOP = 0.0053          # m, above the board's bottom
+FC_LID_T = 0.001             # m, the lid's own thickness (sim.components profiles)
+# The GPS over the board (pod_abs_v3): in a recess in the roof over the FC's
+# pocket, open into it, which it goes up into through a hole in the lid, so it
+# stands on the lid's underside, its patch up under SKIN_MIN of roof (sim.wing_cad
+# gps_height: the module, its patch and their clearances).  Its mass is in
+# PAYLOAD_MASS, with the board.  None: no GPS there (the FPV cruiser's is aft).
+GPS_ON_FC = {"dx": -0.002,          # m, its centre aft of the board's (ahead: -)
+             "side": 0.0156,        # m, 15 mm square and its clearance
+             "stack": 0.0071}       # m, bottom to the patch's top
 # Fore-and-aft gap the board needs from the cell to sit beside it rather than
 # on it: the battery lead and plug, and a printed wall between the pockets.
 # Closer than this (or overlapping) and the board is on the cell.
@@ -1998,7 +2008,24 @@ def lid_ceiling(fc_station_frac, pf, n=3):
     u = jnp.clip((x - s.le) / c, 0.0, 1.0)
     up = (section_height(s, u) + camber_line(u, s.a1, s.a2) * c
           + 0.5 * thickness_at(u, s.thick))
-    return jnp.min(up - section_height(root, jnp.clip(x / c0, 0.0, 1.0)))
+    lid = jnp.min(up - section_height(root, jnp.clip(x / c0, 0.0, 1.0)))
+    if GPS_ON_FC is None:
+        return lid
+    # ...and with a GPS standing on the lid's underside (GPS_ON_FC), its
+    # stack less the lid's thickness over the lid's top, under SKIN_MIN of
+    # roof over its square: as a ceiling for the lid, which bay_layout keeps
+    # SKIN_MIN + POCKET_CLEAR under
+    gs = GPS_ON_FC["side"]
+    g = jnp.linspace(-0.5 * gs, 0.5 * gs, 3)
+    gx, gy = jnp.meshgrid(xc + GPS_ON_FC["dx"] + g, g)
+    gx, gy = gx.ravel(), jnp.abs(gy.ravel())
+    s = pf_at(pf, jnp.clip(gy / semi, 0.0, 1.0))
+    c = jnp.maximum(s.chord, 1e-9)
+    u = jnp.clip((gx - s.le) / c, 0.0, 1.0)
+    up = (section_height(s, u) + camber_line(u, s.a1, s.a2) * c
+          + 0.5 * thickness_at(u, s.thick))
+    gps = jnp.min(up - section_height(root, jnp.clip(gx / c0, 0.0, 1.0)))
+    return jnp.minimum(lid, gps - GPS_ON_FC["stack"] + FC_LID_T + POCKET_CLEAR)
 
 
 def bay_layout(root_chord, root_thickness, battery_station, fc_station_frac,
@@ -2186,6 +2213,9 @@ def hardware_layout(p):
                   # where the boom meets the wing: the leading edge point
                   # the motor is offset from
                   "leZ": f(z_motor)},
+        # the GPS over the board (GPS_ON_FC): its centre, on the centreline
+        **({"gps": {"x": f(fc_station(g["root_chord"], g["fc_station"])) + GPS_ON_FC["dx"],
+                    "onFc": 1.0}} if GPS_ON_FC is not None else {}),
         **({"camera": {"faceX": CAMERA_FACE_X, "pivot": [f(v) for v in camera_pivot(pf)]}}
            if CAMERA_LENGTH else {}),
         **({"vtx": {"x0": f(_vtx_x(pf, g["vtx_station"])[0]),
@@ -2451,6 +2481,39 @@ def direct_drive_slack(g, pf, ny=5, nx=7):
     top = (mid + half) - (zc + hd) - (SKIN_MIN + POCKET_CLEAR)
     bottom = (zc - hd) - (mid - half) - SERVO_COVER
     return jnp.minimum(jnp.min(top), jnp.min(bottom))
+
+
+# The direct-drive servo's panel in plan (sim.wing_cad DD_COVER_XY): this far
+# fore and aft of the hinge axis, and this far inboard of the output face.
+DD_COVER_PLAN = (0.0125, 0.025)    # m
+DD_BAY_WALL = 0.001                # m, between its recess and the centreline bays
+
+
+def direct_drive_bay_slack(g, pf, battery_station, fc_station_frac, vtx_station_frac):
+    """How far the direct-drive servo's panel (DD_COVER_PLAN) keeps clear of
+    the centreline bays in plan, m: the cell's (BATTERY_BAY_FWD/AFT past it,
+    its side clearance), the board's plate and the VTX's pocket.  Clear of
+    each either across the span or along the chord, by DD_BAY_WALL; the
+    least over them.  With an unswept hinge near the root the servos land
+    beside the bay, which the packaging checks never saw."""
+    c = pf.chord[0]
+    y_out = g["elevon_inboard_y"] - DD_OUTPUT
+    y_in = y_out - DD_COVER_PLAN[1]
+    xs = jnp.stack([hinge_line_at(g, pf, y_in)[0], hinge_line_at(g, pf, y_out)[0]])
+    x0, x1 = jnp.min(xs) - DD_COVER_PLAN[0], jnp.max(xs) + DD_COVER_PLAN[0]
+    xb = battery_station * c
+    xf = fc_station(c, fc_station_frac)
+    boxes = [(xb - BATTERY_BAY_FWD, xb + BATTERY_LENGTH + BATTERY_BAY_AFT,
+              0.5 * BATTERY_WIDTH + BATTERY_SIDE_CLEARANCE),
+             (xf - 0.5 * FC_ARM_SPAN, xf + 0.5 * FC_ARM_SPAN, FC_PLATE_HALF_SPAN + FC_PLATE_CLEAR)]
+    if VTX_MASS:
+        xv0, xv1 = _vtx_x(pf, vtx_station_frac)
+        boxes.append((xv0, xv1, 0.5 * VTX_SIZE[1]))
+    out = jnp.inf
+    for b0, b1, half in boxes:
+        apart = jnp.maximum(y_in - half, jnp.maximum(x0 - b1, b0 - x1))
+        out = jnp.minimum(out, apart - DD_BAY_WALL)
+    return out
 
 
 def servo_slack(chord, thickness, servo_chord_frac, x_hinge, a1=0.0, a2=0.0):
@@ -4123,6 +4186,9 @@ def constraints(p, cl_max=None, deflection_deg=None, _r=None, _lat=None):
                   "servo_inboard_of_elevon", "servo_outboard_of_elevon"):
             out.pop(k)
         out["direct_drive_fit"] = jnp.maximum(0.0, -direct_drive_slack(g, pf)) / 0.001
+        # ...and its panel clear of the centreline bays.  Per mm.
+        out["direct_drive_bay"] = jnp.maximum(0.0, -direct_drive_bay_slack(
+            g, pf, g["battery_station"], g["fc_station"], g["vtx_station"])) / 0.001
     return out
 
 

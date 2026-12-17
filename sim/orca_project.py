@@ -186,6 +186,7 @@ PARTS = {
     # span-up as the centre piece is: the latch's block and tab lie in the layers
     "bay_cover": (4, LEFT_UP, HARDWARE, False),
     "motor_mount_right": (4, None, HARDWARE, False), "motor_mount_left": (4, None, HARDWARE, False),
+    "motor_spigot_right": (4, None, HARDWARE, False), "motor_spigot_left": (4, None, HARDWARE, False),
     # the keys only line the parts up: the process's own settings
     "joint_key_right": (4, SIDEWAYS, {}, False), "joint_key_left": (4, SIDEWAYS, {}, False),
     "tip_key_right": (4, SIDEWAYS, {}, False), "tip_key_left": (4, SIDEWAYS, {}, False),

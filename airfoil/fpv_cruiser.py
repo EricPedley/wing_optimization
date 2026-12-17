@@ -59,13 +59,16 @@ DISTANCE = 10000.0              # m
 # the thrust-available check; v_full the charged cell, for the ESC's current
 # limit (duty_cap).  Sizes are boxes: the 18650's cylinder is packaged as its
 # square.
-#   lipo680  a typical 680 mAh 1S pouch, ASSUMED: weigh and measure the one on
+#   lipo680  the 680 mAh 1S pouch: 84.4 x 17 x 7 mm, the 480's section and
+#            longer (Onshape "Mini 1S Plane": "680 mah 1s batt"; the 17 mm is
+#            the bag's, the cell itself 15.5, sim.wing_cad BAY_W); its mass
+#            ASSUMED: weigh the one on
 #            hand.  85% drawn less a 5% reserve (7.3 kJ) left every design
 #            searched ~10% short of 10 km, so 93% and no reserve (8.4 kJ).
 #   18650    a 3000 mAh Li-ion 18650 at 50 g, drawn from 4.2 V to ~2.9 V
 #            (90%) at a 3.55 V mean; ~1-2 C here, well inside such a cell.
 BATTERIES = {
-    "lipo680": dict(mah=680.0, mass=0.0180, dims=(0.061, 0.018, 0.0085),
+    "lipo680": dict(mah=680.0, mass=0.0180, dims=(0.0844, 0.017, 0.007),
                     v_mean=3.7, usable=0.93, v_end=3.5, v_full=4.2),
     "18650": dict(mah=3000.0, mass=0.0500, dims=(0.065, 0.018, 0.018),
                   v_mean=3.55, usable=0.90, v_end=3.1, v_full=4.2),
@@ -119,8 +122,12 @@ BATTERY_COVER = 0.0018 + 0.0003  # m
 PAYLOAD_MASS = CAMERA_MASS + VTX_MASS + GPS_MASS + LOLLIPOP_MASS + DIPOLE_MASS
 PAYLOAD_NOSE_MASS = CAMERA_MASS
 # The camera's lens face this far into the nose (airfoil_model.CAMERA_*): its
-# path from level to straight down has to fit under the top skin.
-CAMERA_FACE_X = 0.0             # m aft of the root LE: the lens at the leading edge
+# path over CAMERA_TILT has to stay under the top skin (sim.wing_cad cuts it).
+# The lens at the leading edge; it tilts down to 45 deg only.  (sim.wing_cad
+# places the camera itself, so that the lens is flush with the skin both
+# level and at -45 deg; this is its position for the mass and the VTX.)
+CAMERA_FACE_X = 0.0             # m aft of the root LE
+CAMERA_TILT = (0.0, -45.0)      # deg, nose-down negative
 # Measured off its model (Onshape "Protos": Camera): a 9 mm lens barrel 10.5 mm
 # long ahead of a 14 x 12 x 5 mm body, the side screws' axis 5.9 mm ahead of
 # the body's back face (9.6 mm behind the lens face) at mid height.  Turning
@@ -177,10 +184,11 @@ def configure(battery="lipo680", prop=None, kv=11000.0, material="lwpla", direct
                                  + prop_mass * am.MOTOR_BODY_LENGTH) / motor_each
     am.PAYLOAD_MASS, am.PAYLOAD_NOSE_MASS = PAYLOAD_MASS, PAYLOAD_NOSE_MASS
     am.PAYLOAD_NOSE_X = PAYLOAD_NOSE_X
+    am.GPS_ON_FC = None                  # its GPS is behind the bay (sim.wing_cad payload)
     am.VTX_MASS, am.CAMERA_LENGTH, am.VTX_CELL_GAP = VTX_MASS, CAMERA_LENGTH, VTX_CELL_GAP
     am.VTX_GAP, am.CAMERA_FACE_X, am.VTX_ON_CELL = VTX_GAP, CAMERA_FACE_X, VTX_ON_CELL
     am.BATTERY_COVER = BATTERY_COVER
-    am.CAMERA_PIVOT, am.CAMERA_BARREL = CAMERA_PIVOT, CAMERA_BARREL
+    am.CAMERA_PIVOT, am.CAMERA_BARREL, am.CAMERA_TILT = CAMERA_PIVOT, CAMERA_BARREL, CAMERA_TILT
     am.FIXED_MASS = (am.BATTERY_MASS + am.MOTOR_MASS + am.AVIONICS_MASS
                      + am.SERVO_MASS + am.PAYLOAD_MASS)
     am.MIN_ALPHA_PITCH_HOVER = am.MIN_ALPHA_ROLL_HOVER = HOVER_AUTHORITY

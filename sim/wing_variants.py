@@ -234,6 +234,7 @@ def cad_layout(h):
                     "zFloor": h["vtx"]["zFloor"], "pitchDeg": h["vtx"]["pitchDeg"],
                     "onCell": h["vtx"].get("onCell", 0.0)}}
            if "vtx" in h else {}),
+        **({"gps": {"x": -h["gps"]["x"], "onFc": h["gps"]["onFc"]}} if "gps" in h else {}),
     }
 
 

@@ -245,3 +245,19 @@ def test_the_motor_mount_stands_ahead_of_the_leading_edge():
     le = [float(am.pf_le_point(pf, (y + dy) / semi)[0]) for dy in (-reach, 0.0, reach)]
     face = float(am.pf_le_point(pf, y / semi)[0]) + float(am.motor_mount_station(g["motor_standoff"]))
     assert min(le) - (face + am.MOTOR_RADIAL_SCREW_AFT) >= am.MOTOR_RADIAL_SCREW_CLEARANCE - 1e-6
+
+
+def test_a_gps_over_the_board_needs_its_stack_under_the_roof(built, monkeypatch):
+    """GPS_ON_FC: the GPS stands on the lid's underside, so the lid's ceiling
+    comes down to the roof over the GPS's square less the GPS's stack (less
+    the lid's own thickness), and the board's slack with it.  A taller GPS
+    takes that much more."""
+    g = am.unpack(built)
+    pf = am.planform_of(g)
+    free = float(am.lid_ceiling(g["fc_station"], pf))
+    gps = dict(dx=0.0, side=0.0156, stack=0.0071)
+    monkeypatch.setattr(am, "GPS_ON_FC", gps)
+    with_gps = float(am.lid_ceiling(g["fc_station"], pf))
+    assert with_gps < free
+    monkeypatch.setattr(am, "GPS_ON_FC", dict(gps, stack=0.0081))
+    assert float(am.lid_ceiling(g["fc_station"], pf)) == pytest.approx(with_gps - 0.001, abs=1e-9)
