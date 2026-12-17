@@ -650,12 +650,12 @@ def flow(w, s, vel, omega, elevons, thrust_rl):
     if elevons.ndim == 2:
         e = jax.vmap(section)(elevons)
         k = elevons.shape[0]
-        shared = dict(c_hat=c_hat, s_hat=s_hat, n_hat=n_hat, vs=vs, v2=v2, rev=rev,
+        shared = dict(c_hat=c_hat, s_hat=s_hat, n_hat=n_hat, un=un, vs=vs, v2=v2, rev=rev,
                       alpha=alpha, clmax=clmax, a_stall=a_s)
         out = {kk: jnp.broadcast_to(v, (k,) + v.shape) for kk, v in shared.items()}
     else:
         e = section(elevons)
-        out = dict(c_hat=c_hat, s_hat=s_hat, n_hat=n_hat, vs=vs, v2=v2, rev=rev,
+        out = dict(c_hat=c_hat, s_hat=s_hat, n_hat=n_hat, un=un, vs=vs, v2=v2, rev=rev,
                    alpha=alpha, clmax=clmax, a_stall=a_s)
     out.update(a_ind=alpha + e["shift"] - e["a_eff"], shift=e["shift"], kf=e["kf"],
                flap_m=e["flap_m"], flap_cd=e["flap_cd"], a_eff=e["a_eff"], gam=e["gam"])
@@ -732,9 +732,26 @@ def _forces(w, s, q, thrust_rl):
     xs = jnp.where(q["rev"], -1.0, 1.0)[:, None]
     f_dir = q["c_hat"] * (sa * xs) + q["n_hat"] * (-ca)
     d_dir = q["c_hat"] * (-ca * xs) + q["n_hat"] * (-sa)
-    f_span = q["s_hat"] * (-0.5 * RHO * jnp.abs(q["vs"]) * q["vs"] * 0.5 * w["cd0"] * dA)[:, None]
+    # Skin friction.  The section drag above acts on the flow normal to the
+    # quarter-chord line only (simple sweep theory), and the spanwise flow
+    # gets half of cd0 as friction on its own, so a panel swept by lam has
+    # cd0 (cos^3 lam + sin^3 lam / 2) of the unswept panel's profile drag:
+    # 0.71 at 30 deg, 0.58 at 40.  Friction does not work that way -- a
+    # yawed flat plate drags as an unyawed one -- so with cd0_friction (the
+    # share of cd0 that is friction) that share acts on the whole surface
+    # velocity instead, chordwise and spanwise, and leaves only the rest
+    # (pressure drag) to the section and its own spanwise half-cd0 term.
+    # 0, the default, is TailsitterPhysics' model exactly.
+    phi = w.get("cd0_friction", 0.0)
+    span_k = 0.5 - jnp.minimum(phi, 0.5)
+    f_span = q["s_hat"] * (-0.5 * RHO * jnp.abs(q["vs"]) * q["vs"] * span_k * w["cd0"] * dA)[:, None]
+    cf = phi * cd0_for(w, s["tc"])
+    cd = cd - cf
+    vt = jnp.sqrt(q["un"] ** 2 + q["vs"] ** 2)
+    f_fric = -(0.5 * RHO * cf * dA * vt)[:, None] * (q["un"][:, None] * q["c_hat"]
+                                                     + q["vs"][:, None] * q["s_hat"])
     f_l = f_dir * (qd * dA * cl)[:, None]
-    f_d = d_dir * (qd * dA * cd)[:, None] + f_span
+    f_d = d_dir * (qd * dA * cd)[:, None] + f_span + f_fric
     f = f_l + f_d
     xa = jnp.where(q["rev"], 0.75, 0.25)
     rf = jnp.stack([w["cgX"] - (s["leX"] + xa * chord), s["y"], w["cgZ"] - s["zUp"]], 1)

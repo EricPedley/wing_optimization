@@ -486,3 +486,24 @@ def test_form_factor_charges_thickness(tmp_path):
     assert float(wing_jax.cd0_for(on.w, 0.10)) == pytest.approx(cd0)
     assert float(wing_jax.cd0_for(on.w, 0.20)) == pytest.approx(
         cd0 * (1.0 + 2.7 * 0.2 + 100 * 0.2 ** 4) / ref)
+
+
+def test_friction_share_charges_sweep():
+    """cd0_friction (off by default, as the C++ model): 0 is the model
+    exactly; 1 puts all of cd0 on the whole surface velocity, which costs a
+    swept panel what simple sweep theory had taken off it, about
+    cd0 q S (1 - cos^3 lam - sin^3 lam / 2) per strip."""
+    m = wing_jax.load(AS_BUILT)
+    s = m.s
+    v = np.array([12.0, 0.0, 0.6])
+    drag = lambda w: -float(wing_jax.forces_moments(w, s, v, np.zeros(3), np.zeros(2))[0][0])
+    d0 = drag(m.w)
+    assert drag(dict(m.w, cd0_friction=0.0)) == pytest.approx(d0, rel=1e-9)
+    d1 = drag(dict(m.w, cd0_friction=1.0))
+    lam = np.asarray(s["lam"])
+    q = 0.5 * wing_jax.RHO * float(np.dot(v, v))
+    lost = 1.0 - np.cos(lam) ** 3 - 0.5 * np.abs(np.sin(lam)) ** 3
+    want = float(np.sum(np.asarray(wing_jax.cd0_for(m.w, s["tc"])) * q
+                        * np.asarray(s["chord"] * s["ds"]) * lost))
+    assert want > 0.0
+    assert d1 - d0 == pytest.approx(want, rel=0.15)

@@ -3893,6 +3893,14 @@ MAX_PANEL_SWEEP_DEG = 45.0
 # config leaves it off, as it was flown.
 CD0_FORM_FACTOR = 1.0
 CD0_TC_REF = 0.10
+# The share of that cd0 which is skin friction, acting on the whole surface
+# velocity rather than on the flow normal to the quarter chord (see
+# sim/wing_jax._forces): with 0, as the simulator flies, sweep cuts a panel's
+# profile drag by cos^3 + sin^3/2 of its quarter-chord sweep (0.58 at 40 deg),
+# which no friction does.  ASSUMED ~0.5 where set: two faces of a flat plate
+# at Re 1e5, laminar to turbulent, are cf ~0.008-0.015 of the 0.02.  Off
+# here so the optimizer stays the simulator's model; fpv_cruiser --friction.
+CD0_FRICTION_SHARE = 0.0
 # ...but only a little of the wing may be like that.  A short, steep panel
 # -- a pod's nose, a side-on step, a raked tip -- is a fuselage or a
 # fairing, and leaving out its lift is fair.  A panel swept past the fade
@@ -4012,6 +4020,13 @@ def _shortfall(value, floor):
 def _excess(value, ceiling):
     """Fractional overshoot above a ceiling, zero when satisfied."""
     return jnp.maximum(0.0, value - ceiling) / jnp.maximum(jnp.abs(ceiling), 1e-9)
+
+
+# An unswept platform (constraints "outer_sweep", "pod_width"), off unless set:
+# the outer panel's quarter-chord sweep at most this, deg, and the centre at
+# most this share of the semi-span (fpv_cruiser --max-sweep).
+MAX_OUTER_C4_SWEEP_DEG = None
+MAX_POD_FRAC = 0.3
 
 
 def constraints(p, cl_max=None, deflection_deg=None, _r=None, _lat=None):
@@ -4135,6 +4150,15 @@ def constraints(p, cl_max=None, deflection_deg=None, _r=None, _lat=None):
         # centre strip, and of the inner panel too when that is swept past
         # the lift cutoff -- a fairing from the pod into the wing, not wing.
         # Per mm.
+        # An unswept platform, when asked for (MAX_OUTER_C4_SWEEP_DEG): the
+        # outer panel's quarter chord no further back than that, per 5 deg,
+        # and the centre (pod and fairing, which may sweep) no wider than
+        # MAX_POD_FRAC of the semi-span, per 0.05.  Off (None) for every
+        # design not searched for that.
+        **({} if MAX_OUTER_C4_SWEEP_DEG is None else {
+            "outer_sweep": jnp.maximum(0.0, pf_panel_sweeps(pf, 0.25)[1]
+                                       - MAX_OUTER_C4_SWEEP_DEG) / 5.0,
+            "pod_width": jnp.maximum(0.0, g["break_frac"] - MAX_POD_FRAC) / 0.05}),
         "elevon_outside_pod": jnp.maximum(
             0.0, elevon_root_y(pf) - g["elevon_inboard_y"]) / 0.001,
         # ...and its inboard end, square to an aft-swept hinge, gets out of

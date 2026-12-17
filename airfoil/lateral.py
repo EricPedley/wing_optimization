@@ -168,6 +168,7 @@ def strip_wing(am, g, r):
         "flap_clmax_keep": am.FLAP_CLMAX_KEEP, "flap_post_fade_deg": am.FLAP_POST_FADE_DEG,
         "slipstream_dev": 0.5, "slipstream_width": 1.0, "cd0": 0.02,
         "cd0_form_factor": am.CD0_FORM_FACTOR, "cd0_tc_ref": am.CD0_TC_REF,
+        "cd0_friction": am.CD0_FRICTION_SHARE,
         "flap_drag_k": FLAP_DRAG_K,
         "cdmax": jnp.minimum(1.11 + 0.018 * span ** 2 / r["area"], 2.0),
     }

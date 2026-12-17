@@ -217,13 +217,93 @@ with no search run. The table first, then the reading.
     ~50 mm ahead of the wing, or the cell lying spanwise in a ~12% thick centre section. The
     model can't represent the second.
 
-To find an unswept design, I'd run in this order (none of these runs has been done):
+## Unswept, searched (2026-12-17)
 
-1. **Search on range, not time** (`--goal endurance`, which is smooth), or on a shorter
-   `DISTANCE` (9 km), so the cliff isn't in the way. Then score the result on 10 km.
-2. **Seed unswept planforms**, tapered the usual way: break chord at least the tip chord,
-   `tip_le` near `break_le + (break_chord - tip_chord)/4`. Add a constraint on the outer
-   panel's quarter-chord sweep, not a bound, so the search can't drift back.
-3. **A spanwise cell option** in `airfoil_model` (packaging, mass moments, the CAD bay). That is
-   the configuration where unswept has a structural reason to win: the heaviest item sits on
-   the quarter chord at the CG, without a pod.
+The runs suggested above, done. New `fpv_cruiser` options:
+- `--goal range`: the farthest flight on the cell at its own best speed. It is smooth where the
+  10 km time is a cliff, so the searches run on it and the results are scored on time after.
+- `--max-sweep 10`: the outer panel's quarter chord swept at most 10 deg, and the swept centre
+  at most 30% of the semi-span. Both are constraints (`outer_sweep`, `pod_width`), not bounds.
+- `--cell-across`: the cell lies across the span, its 84.4 mm along y. The model's cell is a box
+  by its extent along and across the chord, so this swaps the two. ASSUMED good enough to find
+  the platform: the lead-reach checks still think the leads leave the cell's end on the
+  centreline, and `wing_cad`'s bay can't build it.
+- `--friction`: the share of cd0 that is skin friction (below).
+
+Each row: repair, then a 30 min range ES, then a 30 min speed ES. All with the nacelles
+reinforced, in ABS, on the 680 mAh cell.
+
+| platform | servos | cell | 10 km | cruise | range | mass | stall | file |
+|---|---|---|---|---|---|---|---|---|
+| swept | pushrod | along | **11.39 min** | 14.6 m/s | 10.27 km | 103 g | 9.8 m/s | `lipo680_hq65_abs_linkage.json` |
+| swept | direct drive | along | 11.66 min | 14.3 m/s | 10.12 km | 104 g | 9.3 m/s | `lipo680_hq65_abs_v5.json` |
+| swept | pushrod | across | 11.88 min | 14.0 m/s | 10.66 km | 101 g | 8.8 m/s | |
+| unswept | pushrod | across | 12.74 min | 13.1 m/s | 10.47 km | 105 g | 8.0 m/s | `lipo680_hq65_abs_unswept_across.json` |
+| unswept | pushrod | along | 13.18 min | 12.6 m/s | 10.13 km | 105 g | 8.5 m/s | |
+| unswept | direct drive | along | none: 9.69 km at best | | | 116 g | | |
+
+(Range is at each design's own best-range speed. The range ES alone reached more, 10.71 km
+swept and 10.74 km swept with the cell across, at slower cruise.)
+
+- **v5** is v4 re-searched to carry the reinforced nacelles: 11.66 min against v4's 12.26.
+  v4 with them doesn't cover 10 km. It is a design only: no sim config, CAD or harness check
+  yet.
+- **Pushrods are worth ~5% of range on either platform.** Direct drive pins each servo, with
+  its mass, at its elevon's inboard end on the hinge line.
+- **Unswept loses on the payload row, not the wing.** The model packs camera, VTX, cell bay
+  and FC in one row on the centreline, which wants a ~100-160 mm root.
+  - A swept planform gets that root from its inner panel and tapers to 59 mm at the tip.
+  - An unswept one has to carry the long chord outboard, or grow a pod. Carrying it outboard
+    means 50% more wing area (shell 36 g against 24 g). A pod puts the CG aft: static margin
+    -0.06, and an elevon trim that swings from +20 deg to -12 deg across the speeds, with the
+    drag that goes with it.
+  - The cell across the span takes it out of the row. From the same start, the range ES
+    then reaches 10.47 km unswept against 10.74 km swept, 2.5% apart.
+  - What's left is the board stack. Shrinking that design's chords 10% gains range (10.63 km)
+    but fails `vtx_fit`, `packaging`, `servo_width` and `hover_trim`.
+
+### The strip model's sweep law favours sweep
+
+`sim/wing_jax` (and `TailsitterPhysics`, which it mirrors) applies each strip's whole cd0 to
+the flow normal to the quarter chord (simple sweep theory). The spanwise flow gets half of
+cd0 as friction of its own. So a panel swept by lam has cd0 (cos^3 lam + sin^3 lam / 2) of an
+unswept panel's profile drag: 0.85 at 20 deg, 0.71 at 30, 0.58 at 40. Friction doesn't work
+that way: a yawed flat plate drags the same as an unyawed one. Only the pressure drag follows
+the normal flow, and even that drag rises, since the normal section is thicker
+(t/c / cos lam) and at a lower Reynolds number (Re cos lam). Neither of those is modelled.
+
+`cd0_friction` (`airfoil_model.CD0_FRICTION_SHARE`, `fpv_cruiser --friction`) puts that share
+of cd0 on the whole surface velocity, chordwise and spanwise. The remaining share stays on the
+section plane, with its own spanwise term. 0 is the default and is the simulator's model
+exactly (`sim/test_wing_equiv.py`). The C++ model hasn't changed, so the sim still flies
+share 0. cd0 = 0.02 is itself assumed, not fitted.
+- Flat-plate friction at Re 1e5 is cf ~0.008-0.015 over both faces, so ~0.5 of the 0.02.
+- The bubble and the thicker normal section push the effective share higher.
+
+The same searches (range ES, scored on time) at the two ends:
+
+| friction share | swept, pushrod | unswept, cell across | unswept, cell along |
+|---|---|---|---|
+| 0 (the sim) | 11.39 min / 10.27 km | 12.74 min / 10.47 km | 13.18 min / 10.13 km |
+| 0.5 | 11.86 min / 10.54 km | 12.95 min / 10.43 km | 13.53 min / 10.24 km |
+| 1.0 | 12.87 min / 10.18 km | 13.26 min / 10.34 km | 13.88 min / 10.19 km |
+
+(The share 0 row's range is at its time-optimal design, the others' at their range-optimal
+designs.)
+
+- At share 1 the unswept wing with the cell across has the most range. Swept still covers
+  10 km sooner: its best-range speed is 13.0 m/s against 11.6.
+- The unswept designs carry the payload row's chord, so they are lightly loaded (stall 8.0 m/s
+  against 9.5), and that makes them slow.
+- The swept design kept its 41.5 deg outer sweep at share 0.5. At share 1 its ES didn't move
+  from the share 0.5 seed, so 12.87 min is an upper bound for swept there.
+
+So I don't think there is an unswept platform that wins under this objective and this
+payload, unless the payload row changes. If it does exist, I'd look here:
+1. **Pack across, not along.** VTX beside the FC, or both beside the cell, in the inner panel.
+   That needs a 2D bay layout in `airfoil_model` (`bay_layout`, `vtx_slack`) and in
+   `wing_cad`. It is the one change that shortens the root a straight wing has to carry.
+2. **Measure the sweep law** before trusting either answer. A swept and an unswept flat test
+   panel, or the sysid fits of a swept and an unswept airframe, would set `cd0_friction`.
+3. If the share comes out high, decide whether `TailsitterPhysics` should take the same term.
+   That is a C++ change and a re-run of `sim/test_wing_equiv.py`.

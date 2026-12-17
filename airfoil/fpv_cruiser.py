@@ -38,6 +38,21 @@ acro designs (airfoil_model, lateral), with:
              envelope_lateral on that one state), and elevon trim there
              inside MAX_TRIM_DEFLECTION.
 
+  --goal     speed (the above), endurance (the longest flight that still
+             covers DISTANCE), or range (the farthest flight on the energy,
+             at its own best speed, nothing else required).  The time to
+             DISTANCE is a cliff -- a design short of it has no feasible
+             speed at all -- so range is the goal to search other basins on;
+             score what it finds on speed after.
+  --friction share of cd0 that is skin friction (airfoil_model.CD0_FRICTION_SHARE).
+             The simulator's strips put all of cd0 on the flow normal to the
+             quarter chord, which makes sweep cut profile drag by cos^3 (0.58
+             at 40 deg); friction acts on the whole surface velocity.
+  --max-sweep  an unswept platform: the outer panel's quarter chord no
+             further back than this (deg) and the swept centre no wider than
+             airfoil_model.MAX_POD_FRAC of the semi-span, as constraints
+             ("outer_sweep", "pod_width"), not bounds.
+
 The design files record the options they were made with ("config"); pass
 the same --battery / --prop / --kv to every later mode on them.
 
@@ -143,7 +158,7 @@ CONFIG = {}                     # what configure() was last given
 
 
 def configure(battery="lipo680", prop=None, kv=11000.0, material="lwpla", direct_drive=False,
-              goal="speed"):
+              goal="speed", cell_across=False):
     """Point airfoil_model and sim.powertrain at the cruiser: ``battery`` a
     BATTERIES key, ``prop`` (diameter m, pitch m, blades, mass kg) or None for
     the bench-fitted HQ 65 mm, ``kv`` the Specter 1202.5's winding,
@@ -156,6 +171,8 @@ def configure(battery="lipo680", prop=None, kv=11000.0, material="lwpla", direct
     CONFIG.clear()
     CONFIG.update(battery=battery, prop=list(prop) if prop else None, kv=kv, material=material,
                   direct_drive=bool(direct_drive), goal=goal)
+    if cell_across:
+        CONFIG["cell_across"] = True
     GOAL = goal
     am.DIRECT_DRIVE = bool(direct_drive)
     am.use_material(material)
@@ -174,6 +191,13 @@ def configure(battery="lipo680", prop=None, kv=11000.0, material="lwpla", direct
     am.THRUST_PER_MOTOR = float(pt.full_throttle_thrust(0.0, b["v_mean"])) / am.G
     am.BATTERY_MASS = b["mass"]
     am.BATTERY_LENGTH, am.BATTERY_WIDTH, am.BATTERY_THICKNESS = b["dims"]
+    if cell_across:
+        # the cell across the span, centred, its long side along y: the
+        # model's cell is a box by its extent along the chord (LENGTH) and
+        # across it (WIDTH), so turning it is swapping the two.  ASSUMED
+        # good enough to find the platform: the leads leave its end, now
+        # out at y = +-length/2, which the lead-reach checks do not know
+        am.BATTERY_LENGTH, am.BATTERY_WIDTH = am.BATTERY_WIDTH, am.BATTERY_LENGTH
     am.MOTOR_MASS = 2 * motor_each
     am.MOTOR_BELL_DIAMETER = MOTOR_BELL_DIAMETER
     am.MOTOR_LENGTH = MOTOR_LENGTH
@@ -237,7 +261,11 @@ def speed_terms(am, p, r):
     # through the grid's best and its neighbours), and the range there.
     flies = ((jnp.minimum(1.0 - cr["drag"] / jnp.maximum(t_avail, 1e-6),
                           TRIM_TOL - cr["trim_residual"]) >= 0.0)
-             & (V >= ENDURANCE_STALL_MARGIN * r["v_stall"]))
+             & (V >= ENDURANCE_STALL_MARGIN * r["v_stall"])
+             # a cruise solve that diverged (drag <= 0, or power under the
+             # avionics' own) is not flight: it scored millions of km of
+             # range once, an exploit of the range goal
+             & (cr["drag"] > 0.0) & (cr["power"] > 1.0))
     t_air = USABLE_ENERGY / jnp.maximum(cr["power"], 1e-6) / 60.0          # min
     t_ok = jnp.where(flies, t_air, 0.0)
     k = jnp.clip(jnp.argmax(t_ok), 1, len(V_GRID) - 2)
@@ -251,6 +279,15 @@ def speed_terms(am, p, r):
         short = jnp.maximum(0.0, 1.0 - range_km * 1e3 / DISTANCE)
         miss = jnp.where(endurance > 0.0, short, 1.0)
         v_use = v_end
+    # Range: the farthest it flies on the energy, at the speed that does it,
+    # with no distance to make.  Smooth where the time to DISTANCE is a cliff
+    # (a design short of it by a metre has no feasible speed): a search goal
+    # for reaching other basins, the result scored on DISTANCE after.
+    reach = jnp.where(flies, t_air * 60.0 * V, 0.0)
+    v_range = V[jnp.argmax(reach)]
+    if GOAL == "range":
+        miss = jnp.where(range_km > 0.0, 0.0, 1.0)
+        v_use = v_range
 
     # Stability at the chosen speed, trimmed, wings level and in 10 deg of
     # sideslip, thrust = half the drag each.
@@ -265,7 +302,8 @@ def speed_terms(am, p, r):
     trim = am._excess(jnp.abs(_at(v_use, V, cr["elevon"])), am.MAX_TRIM_DEFLECTION)
     minutes = DISTANCE / jnp.where(feasible, v_best, V[0]) / 60.0
     return {
-        "cost": -endurance if GOAL == "endurance" else minutes,
+        "cost": (-endurance if GOAL == "endurance" else -range_km if GOAL == "range"
+                 else minutes),
         "minutes": minutes, "v_cruise": v_best,
         "endurance_min": endurance, "v_endurance": v_end, "range_km": range_km,
         "penalty": miss ** 2 + pitch_short ** 2 + lat_short ** 2 + trim ** 2,
@@ -454,8 +492,17 @@ def main():
     ap.add_argument("--kv", type=float, default=11000.0, help="Specter 1202.5 winding")
     ap.add_argument("--material", default="lwpla", help="airfoil_model.MATERIALS key")
     ap.add_argument("--direct-drive", action="store_true", help="servos on the hinge, as pod_abs")
-    ap.add_argument("--goal", default="speed", choices=("speed", "endurance"),
-                    help="least time for DISTANCE, or longest flight that can still cover it")
+    ap.add_argument("--goal", default="speed", choices=("speed", "endurance", "range"),
+                    help="least time for DISTANCE, or longest flight that can still cover it, "
+                         "or farthest flight (a smooth search goal)")
+    ap.add_argument("--cell-across", action="store_true",
+                    help="the cell lies across the span (its long side along y)")
+    ap.add_argument("--max-sweep", type=float, default=None,
+                    help="an unswept platform: the outer panel's quarter chord at most this "
+                         "far back, deg, and the swept centre at most 30%% of the semi-span")
+    ap.add_argument("--friction", type=float, default=None,
+                    help="share of cd0 that is skin friction, on the whole surface velocity "
+                         "(airfoil_model.CD0_FRICTION_SHARE; 0, the simulator's model, by default)")
     ap.add_argument("--out")
     ap.add_argument("--warm", nargs="+", default=[])
     ap.add_argument("--seed", type=int, default=0)
@@ -474,7 +521,16 @@ def main():
                 json.dump({"battery": args.battery, "airframe": args.warm[0], "rows": rows},
                           f, indent=1)
         return
-    fc.configure(args.battery, prop, args.kv, args.material, args.direct_drive, args.goal)
+    fc.configure(args.battery, prop, args.kv, args.material, args.direct_drive, args.goal,
+                 args.cell_across)
+    if args.friction is not None:
+        import airfoil.airfoil_model as am
+        am.CD0_FRICTION_SHARE = args.friction
+        fc.CONFIG["friction"] = args.friction
+    if args.max_sweep is not None:
+        import airfoil.airfoil_model as am
+        am.MAX_OUTER_C4_SWEEP_DEG = args.max_sweep
+        fc.CONFIG["max_sweep"] = args.max_sweep
     oe.write = fc.write                  # report the cruiser's numbers
     if args.mode == "sim":
         x = oe.load_designs(args.warm)[0]
