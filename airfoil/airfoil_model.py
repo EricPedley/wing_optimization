@@ -434,6 +434,11 @@ DIRECT_DRIVE = True    # pod_abs: servos on the hinge
 DD_BODY_FWD = 0.01194        # m, body ahead of the output axis
 DD_BODY_AFT = 0.00405        # m, behind it
 DD_OUTPUT = 0.0005 + 0.00385 # m, output face to the elevon's end: gap, slider and horn disc
+# Along the axis inboard of the output face: the body, then the gearbox, which
+# runs between these two distances aft of the axis (m, negative: ahead of it;
+# sim.components SERVO_BOXES "gearbox": x 1.51..7.94 mm, the axis at x -4).
+DD_SERVO_BODY = 0.018        # m
+DD_SERVO_GEARBOX = (-DD_BODY_FWD, -0.00551)
 DD_THROW_DEG = 45.0
 DD_ARM = 0.0045 / np.sin(np.radians(45.0))   # m, SERVO_MAX_FORCE's arm
 
@@ -1396,9 +1401,18 @@ def winglet_items(pf):
 
 
 def pf_at(pf, span_fraction):
-    """The loft (a Section) at a semi-span fraction, or an array of them."""
+    """The loft (a Section) at a semi-span fraction, or an array of them.
+
+    Linear across each panel, but the thickness as the CAD and the strips
+    loft it (sim.wing_mesh.section_geom): the thickness *ratio* linear, times
+    the chord.  Linear thickness, as this used to be, is up to ~3 mm thicker
+    mid-panel on a steeply tapered thick root (FPV v5's 155 -> 67 mm inner
+    panel), which put a direct-drive servo the model passed 1.3 mm through
+    the printed belly."""
     i = lambda v: jnp.interp(span_fraction, pf.f, v)
-    return Section(i(pf.chord), i(pf.thick), i(pf.le), i(pf.a1), i(pf.a2),
+    chord = i(pf.chord)
+    tc = i(pf.thick / jnp.maximum(pf.chord, 1e-9))
+    return Section(chord, tc * chord, i(pf.le), i(pf.a1), i(pf.a2),
                    i(pf.z), i(pf.inc))
 
 
@@ -1595,7 +1609,7 @@ def wing_mass(span, root_chord, tip_chord, root_thickness, tip_thickness, pf=Non
     tau = pf.thick / jnp.maximum(pf.chord, 1e-9)
     s_b = (pf.f[2] - pf.f[1]) / jnp.maximum(pf.f[3] - pf.f[1], 1e-12)
     line = lambda v: v[1] + (v[3] - v[1]) * s_b
-    tau_line = line(pf.thick) / jnp.maximum(line(pf.chord), 1e-9)
+    tau_line = line(tau)                  # the ratio is what is linear (pf_at)
     mean_thickness_ratio = 0.5 * (tau[1] + tau[3]) + 0.5 * (tau[2] - tau_line)
     perimeter_factor = 2.0 * (1.0 + 1.5 * mean_thickness_ratio ** 2)
     return area * perimeter_factor * skin_areal_density()
@@ -2470,34 +2484,52 @@ def direct_drive_station(g, pf):
 def direct_drive_slack(g, pf, ny=5, nx=7):
     """How far the direct-drive servo's box clears the skins, m: the least
     of (upper surface - top - roof) and (bottom - lower surface - cover) over
-    its footprint.  The box is centred on the hinge axis in depth, runs
-    DD_BODY_FWD ahead of it and DD_BODY_AFT behind, across SERVO_WIDTH inboard
-    of the output face, and is turned about the axis to the chord line of the
-    section at its middle (like the linkage servo's pocket, which pitches with
-    its section).  Its pocket opens to the belly behind a cover, as that one's
-    does."""
+    its footprint.  Placed as sim.wing_cad.dd_servo_T places it: the output
+    face DD_OUTPUT inboard of the elevon's end *along the hinge axis*, the
+    body DD_SERVO_BODY inboard of that along the axis and DD_BODY_FWD ahead
+    of it to DD_BODY_AFT behind, square to the hinge in plan, with the
+    gearbox (DD_SERVO_GEARBOX) on past the body's forward end; centred on
+    the axis in depth and turned about it to the chord line of the section
+    at its middle (like the linkage servo's pocket, which pitches with its
+    section).  Its pocket opens to the belly behind a cover, as that one's
+    does.  This used to be a streamwise box across SERVO_WIDTH of span,
+    which on a hinge swept 40 deg samples other parts of the section than
+    the servo fills (FPV v5: 1.3 mm of the printed servo out of the belly
+    where this passed)."""
     semi = 0.5 * pf.span
-    y1 = g["elevon_inboard_y"] - DD_OUTPUT
-    ys = jnp.linspace(y1 - SERVO_WIDTH, y1, ny)
-    yc, _ = direct_drive_station(g, pf)
+    ye = g["elevon_inboard_y"]
+    y2 = ye - SERVO_WIDTH
+    xa, za = hinge_line_at(g, pf, y2)
+    xb, zb = hinge_line_at(g, pf, ye)
+    ax = jnp.stack([xb - xa, ye - y2, zb - za])
+    ax = ax / jnp.linalg.norm(ax)                         # outboard along the hinge
+    n = jnp.stack([ax[1], -ax[0]]) / jnp.maximum(jnp.hypot(ax[0], ax[1]), 1e-9)  # aft, in plan
+    o = jnp.stack([xb, ye, zb]) - ax * DD_OUTPUT          # the output face, on the axis
+    yc = o[1] - ax[1] * 0.5 * SERVO_WIDTH
     slope = -jnp.tan(jnp.radians(pf_at(pf, jnp.clip(yc / semi, 0.0, 1.0)).inc))
-    d = jnp.linspace(-DD_BODY_FWD, DD_BODY_AFT, nx)
-    xh, zh = hinge_line_at(g, pf, ys)
-    x = xh[:, None] + d[None, :]
-    zc = zh[:, None] + slope * d[None, :]
-    s = pf_at(pf, jnp.clip(ys / semi, 0.0, 1.0))
-    c = jnp.maximum(s.chord, 1e-9)[:, None]
-    u = (x - s.le[:, None]) / c
-    uc = jnp.clip(u, 0.0, 1.0)
-    sec = Section(*(v[:, None] for v in s))
-    mid = section_height(sec, uc) + camber_line(uc, sec.a1, sec.a2) * c
-    half = 0.5 * thickness_at(uc, sec.thick)
-    # off the section's chord (ahead of the LE or past the TE) there is no wing
-    half = jnp.where((u < 0.0) | (u > 1.0), -1.0, half)
-    hd = 0.5 * SERVO_DEPTH
-    top = (mid + half) - (zc + hd) - (SKIN_MIN + POCKET_CLEAR)
-    bottom = (zc - hd) - (mid - half) - SERVO_COVER
-    return jnp.minimum(jnp.min(top), jnp.min(bottom))
+    boxes = ((0.0, DD_SERVO_BODY, -DD_BODY_FWD, DD_BODY_AFT),
+             (DD_SERVO_BODY, SERVO_WIDTH) + DD_SERVO_GEARBOX)
+    import numpy as np
+    out = []
+    for s0, s1, d0, d1 in boxes:
+        S, D = np.meshgrid(np.linspace(s0, s1, ny), np.linspace(d0, d1, nx), indexing="ij")
+        S, D = jnp.asarray(S.ravel()), jnp.asarray(D.ravel())
+        x = o[0] - S * ax[0] + D * n[0]
+        y = o[1] - S * ax[1] + D * n[1]
+        zc = o[2] - S * ax[2] + slope * D
+        s = pf_at(pf, jnp.clip(y / semi, 0.0, 1.0))
+        c = jnp.maximum(s.chord, 1e-9)
+        u = (x - s.le) / c
+        uc = jnp.clip(u, 0.0, 1.0)
+        mid = section_height(s, uc) + camber_line(uc, s.a1, s.a2) * c
+        half = 0.5 * thickness_at(uc, s.thick)
+        # off the section's chord (ahead of the LE or past the TE) there is no wing
+        half = jnp.where((u < 0.0) | (u > 1.0), -1.0, half)
+        hd = 0.5 * SERVO_DEPTH
+        top = (mid + half) - (zc + hd) - (SKIN_MIN + POCKET_CLEAR)
+        bottom = (zc - hd) - (mid - half) - SERVO_COVER
+        out.append(jnp.minimum(jnp.min(top), jnp.min(bottom)))
+    return jnp.minimum(*out)
 
 
 # The direct-drive servo's panel in plan (sim.wing_cad DD_COVER_XY): this far

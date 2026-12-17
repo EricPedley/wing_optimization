@@ -93,12 +93,15 @@ SECTION_VARS = ("break_frac", "break_chord", "break_thickness", "break_camber_a1
 
 
 def on_the_line(p, tb):
-    """The break moved to ``tb`` along the straight root-to-tip line."""
+    """The break moved to ``tb`` along the straight root-to-tip line (the
+    thickness ratio is what is linear: airfoil_model.pf_at)."""
     v = lambda k: p[am.DESIGN_VARS.index(k)]
     line = lambda r, t: r + tb * (t - r)
+    chord = line(v("root_chord"), v("tip_chord"))
     return with_vars(p, break_frac=tb,
-                     break_chord=line(v("root_chord"), v("tip_chord")),
-                     break_thickness=line(v("root_thickness"), v("tip_thickness")),
+                     break_chord=chord,
+                     break_thickness=chord * line(v("root_thickness") / v("root_chord"),
+                                                  v("tip_thickness") / v("tip_chord")),
                      break_camber_a1=line(v("camber_a1"), v("tip_camber_a1")),
                      break_camber_a2=line(v("camber_a2"), v("tip_camber_a2")),
                      break_le=tb * v("tip_le"), break_z=tb * v("tip_z"),
@@ -128,6 +131,9 @@ def test_shape_gradients(built):
 def test_break_on_the_line_changes_nothing(built):
     """Moving the break along the straight root-to-tip line is the same wing:
     mass, balance, trim and the strip model's lateral checks all agree."""
+    # the built wing's break was on the line linear in thickness, which is
+    # not straight in the thickness ratio (pf_at): put it on the line first
+    built = on_the_line(built, float(built[am.DESIGN_VARS.index("break_frac")]))
     moved = on_the_line(built, 0.3)
     a, b = am.evaluate(built), am.evaluate(moved)
     for k in ("mass", "cg_station", "static_margin", "i_roll", "area", "mac", "alpha_trim"):
