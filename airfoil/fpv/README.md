@@ -310,12 +310,13 @@ cell, which neither the model nor the CAD offers.
 - Motors: bell 11.6 mm off the wing; the prop disk clears the leading edge by 0.70 mm (inside
   the model's 1 mm PROP_DISK_MARGIN, as v4's 0.72); motor leads 132 mm.
 - `sim.harness` routes every lead: camera 72.8 mm, VTX 10.5, receiver coax 41.7, GPS 14.9,
-  battery 23.5, servos 56.6 / 56.9. **One open item:** each servo lead, climbing from its
-  belly slot into the bay wall's notch, touches the nearest motor lead by 0.3 mm
-  (`crossing: motor right 0 and servo right`, x -105.4, y +-9). That is just inboard of
-  `motor_dips`' dip under the slot (2.75 mm round its crossing), where the motor channel
-  comes back up. Widening that dip toward the pocket, or ending the notch a channel's width
-  further aft, should clear it. Not done.
+  battery 23.5, servos 56.6 / 57.0.
+  - At first each servo lead touched the nearest motor lead by 0.3 mm. That was where it
+    climbs from its belly slot into the bay wall's notch, just past `motor_dips`' dip round
+    their crossing.
+  - The motor channel now also dips wherever it runs within the dip's reach of the servo's
+    slot (pod_abs_v4's channels are unchanged). One touch is left, 0.05 mm, under the
+    router's 0.35 mm voxel.
 - Not printed or flown. The sim config is written; its eeprom name is the default `wing.bin`.
 
 ### The strip model's sweep law favours sweep

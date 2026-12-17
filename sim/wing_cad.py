@@ -2401,8 +2401,17 @@ def motor_dips(d, L, sgn, path, bw=None, Ts=None):
         LineString([tuple(map(float, q)) for q in servo_lead_plan(d, L, sgn, bw, Ts)]))
     pts = [] if hit.is_empty else [hit] if hit.geom_type == "Point" else list(getattr(hit, "geoms", []))
     half = 0.5 * SERVO_SLOT[0] + MOTOR_CHANNEL[0] + 0.5
-    return [(np.array([q.x, q.y]), half, SERVO_SLOT[1] + SERVO_LIP) for q in pts
+    dips = [(np.array([q.x, q.y]), half, SERVO_SLOT[1] + SERVO_LIP) for q in pts
             if q.geom_type == "Point"]
+    if dips:
+        # ...and wherever else the two run that close: near the bay wall the
+        # servo's slot turns along the motor channel into the notch, and a dip
+        # round the crossing alone came back up under it (FPV v5: the leads
+        # 0.3 mm into each other, sim.harness)
+        plan = LineString([tuple(map(float, q)) for q in servo_lead_plan(d, L, sgn, bw, Ts)])
+        dips += [(np.array(plan.interpolate(s).coords[0]), half, SERVO_SLOT[1] + SERVO_LIP)
+                 for s in np.arange(0.0, plan.length, 0.5)]
+    return dips
 
 
 def _dip(P, dips):
