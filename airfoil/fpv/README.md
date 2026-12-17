@@ -235,19 +235,21 @@ reinforced, in ABS, on the 680 mAh cell.
 
 | platform | servos | cell | 10 km | cruise | range | mass | stall | file |
 |---|---|---|---|---|---|---|---|---|
-| swept | pushrod | along | **11.39 min** | 14.6 m/s | 10.27 km | 103 g | 9.8 m/s | `lipo680_hq65_abs_linkage.json` |
-| swept | direct drive | along | 11.66 min | 14.3 m/s | 10.12 km | 104 g | 9.3 m/s | `lipo680_hq65_abs_v5.json` |
+| swept | pushrod | along | **11.37 min** | 14.7 m/s | 10.27 km | 102 g | 10.0 m/s | `lipo680_hq65_abs_linkage.json` (*) |
+| swept | direct drive | along | 11.77 min | 14.2 m/s | 10.52 km | 107 g | 8.9 m/s | `lipo680_hq65_abs_v5.json` (*) |
 | swept | pushrod | across | 11.88 min | 14.0 m/s | 10.66 km | 101 g | 8.8 m/s | |
-| unswept | pushrod | across | 12.74 min | 13.1 m/s | 10.47 km | 105 g | 8.0 m/s | `lipo680_hq65_abs_unswept_across.json` |
+| unswept | pushrod | across | 12.72 min | 13.1 m/s | 10.49 km | 105 g | 8.0 m/s | `lipo680_hq65_abs_unswept_across.json` (*, no belly GPS) |
 | unswept | pushrod | along | 13.18 min | 12.6 m/s | 10.13 km | 105 g | 8.5 m/s | |
 | unswept | direct drive | along | none: 9.69 km at best | | | 116 g | | |
+
+(*) re-searched on the corrected model (below: the loft, the direct-drive servo, the belly
+GPS). The rest are from before those fixes.
 
 (Range is at each design's own best-range speed. The range ES alone reached more, 10.71 km
 swept and 10.74 km swept with the cell across, at slower cruise.)
 
-- **v5** is v4 re-searched to carry the reinforced nacelles: 11.66 min against v4's 12.26.
-  v4 with them doesn't cover 10 km. It is a design only: no sim config, CAD or harness check
-  yet.
+- **v5** is v4 re-searched to carry the reinforced nacelles: 11.77 min against v4's 12.26.
+  v4 doesn't cover 10 km with them. It is built in CAD and routed (below).
 - **Pushrods are worth ~5% of range on either platform.** Direct drive pins each servo, with
   its mass, at its elevon's inboard end on the hinge line.
 - **Unswept loses on the payload row, not the wing.** The model packs camera, VTX, cell bay
@@ -261,6 +263,60 @@ swept and 10.74 km swept with the cell across, at slower cruise.)
     then reaches 10.47 km unswept against 10.74 km swept, 2.5% apart.
   - What's left is the board stack. Shrinking that design's chords 10% gains range (10.63 km)
     but fails `vtx_fit`, `packaging`, `servo_width` and `hover_trim`.
+
+### Building v5: where the model and the CAD disagreed
+
+Taking v5 through `fpv_cruiser sim` and `sim.wing_cad` showed the optimizer had passed it on
+geometry the CAD doesn't build. The searches above were then re-run on the corrected model, for
+the rows marked so.
+
+1. **The loft.** `airfoil_model.pf_at` interpolated absolute thickness linearly across each
+   panel. `wing_mesh` (the CAD) and the strips interpolate the thickness *ratio*, times the
+   chord. On v5's 155 -> 67 mm inner panel the model's section was up to ~3 mm thicker
+   mid-panel than the printed one. Now the ratio is linear; the surfaces match the CAD to
+   0.02 mm.
+2. **The direct-drive servo.** `direct_drive_slack` sampled a streamwise box across
+   SERVO_WIDTH of span. The CAD (`dd_servo_T`) puts the output on the hinge axis, so the body
+   lies square to the hinge, turned 40 deg on v5's. Now placed as the CAD places it, body and
+   gearbox.
+   - With 1 and 2 together, the first v5 had its servo 1.3 mm out of the belly (CAD fit
+     -0.2 / -1.3 mm) where the model gave +0.05 mm. The corrected model reads -2.31 mm (the
+     CAD's -1.30 less the 1 mm cover), and v4 -0.84 mm (CAD -0.81).
+3. **The belly GPS** (the user's spot, behind the bay) wasn't packaged at all: the model's
+   `GPS_ON_FC` is pod_abs's GPS over the board, off for the FPV. v4 had depth to spare there,
+   but v5's 148 mm root didn't. `gps_belly_fit` (`airfoil_model.GPS_BELLY`, set by
+   fpv_cruiser) mirrors `wing_cad._gps_spot`:
+   - the recess's pad opening behind the bay cover's latch (3.4 mm behind the bay) and the
+     board's pocket (22.2 mm aft of its centre: the pocket follows the board's and plate's
+     hulls, wider than FC_ARM_SPAN);
+   - plus the search's 1 mm step;
+   - and the module, its patch and a skin of depth over the recess (7.9 mm).
+
+Unchanged by these: the time and range of every row. The aero already used the ratio. What
+changed is which designs are feasible, and the swept ones had been using the extra inner-panel
+depth. The unswept design with the cell across fails the belly GPS outright: with the cell
+across, the board's pocket and the recess run off its 108 mm root. Its GPS would go beside the
+cell, which neither the model nor the CAD offers.
+
+#### v5 as built in CAD (`sim/wings/fpv_lipo680_abs_v5.json`)
+
+    uv run python -m airfoil.fpv_cruiser sim --battery lipo680 --material abs --direct-drive \
+        --warm airfoil/fpv/lipo680_hq65_abs_v5.json --name fpv_lipo680_abs_v5
+    uv run --with build123d --with shapely python -m sim.wing_cad sim/wings/fpv_lipo680_abs_v5.json
+
+- `fit.json`: battery skin +8.4 / +2.1 mm, board +2.7 / +8.6 mm (on the cell), servo
+  +1.5 / +1.0 mm (the cover's 1 mm under it), GPS on the centreline at x -122.9 mm. Every
+  STL is closed.
+- Motors: bell 11.6 mm off the wing; the prop disk clears the leading edge by 0.70 mm (inside
+  the model's 1 mm PROP_DISK_MARGIN, as v4's 0.72); motor leads 132 mm.
+- `sim.harness` routes every lead: camera 72.8 mm, VTX 10.5, receiver coax 41.7, GPS 14.9,
+  battery 23.5, servos 56.6 / 56.9. **One open item:** each servo lead, climbing from its
+  belly slot into the bay wall's notch, touches the nearest motor lead by 0.3 mm
+  (`crossing: motor right 0 and servo right`, x -105.4, y +-9). That is just inboard of
+  `motor_dips`' dip under the slot (2.75 mm round its crossing), where the motor channel
+  comes back up. Widening that dip toward the pocket, or ending the notch a channel's width
+  further aft, should clear it. Not done.
+- Not printed or flown. The sim config is written; its eeprom name is the default `wing.bin`.
 
 ### The strip model's sweep law favours sweep
 
@@ -289,7 +345,7 @@ The same searches (range ES, scored on time) at the two ends:
 | 1.0 | 12.87 min / 10.18 km | 13.26 min / 10.34 km | 13.88 min / 10.19 km |
 
 (The share 0 row's range is at its time-optimal design, the others' at their range-optimal
-designs.)
+designs. All of this table predates the loft, servo and GPS fixes.)
 
 - At share 1 the unswept wing with the cell across has the most range. Swept still covers
   10 km sooner: its best-range speed is 13.0 m/s against 11.6.

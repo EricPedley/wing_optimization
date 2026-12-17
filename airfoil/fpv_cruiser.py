@@ -208,7 +208,8 @@ def configure(battery="lipo680", prop=None, kv=11000.0, material="lwpla", direct
                                  + prop_mass * am.MOTOR_BODY_LENGTH) / motor_each
     am.PAYLOAD_MASS, am.PAYLOAD_NOSE_MASS = PAYLOAD_MASS, PAYLOAD_NOSE_MASS
     am.PAYLOAD_NOSE_X = PAYLOAD_NOSE_X
-    am.GPS_ON_FC = None                  # its GPS is behind the bay (sim.wing_cad payload)
+    am.GPS_ON_FC = None                  # its GPS is behind the bay (sim.wing_cad payload)...
+    am.GPS_BELLY = am.GPS_BELLY_FPV      # ...packaged there
     am.VTX_MASS, am.CAMERA_LENGTH, am.VTX_CELL_GAP = VTX_MASS, CAMERA_LENGTH, VTX_CELL_GAP
     am.VTX_GAP, am.CAMERA_FACE_X, am.VTX_ON_CELL = VTX_GAP, CAMERA_FACE_X, VTX_ON_CELL
     am.BATTERY_COVER = BATTERY_COVER

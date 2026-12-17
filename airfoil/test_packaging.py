@@ -261,3 +261,22 @@ def test_a_gps_over_the_board_needs_its_stack_under_the_roof(built, monkeypatch)
     assert with_gps < free
     monkeypatch.setattr(am, "GPS_ON_FC", dict(gps, stack=0.0081))
     assert float(am.lid_ceiling(g["fc_station"], pf)) == pytest.approx(with_gps - 0.001, abs=1e-9)
+
+
+def test_a_belly_gps_needs_depth_behind_the_bay(built, monkeypatch):
+    """GPS_BELLY (the FPV cruiser's GPS behind the bay, wing_cad._gps_spot):
+    off by default, so no constraint; on, it is checked where the section
+    thins behind the bay, so a taller module takes that much more, and a bay
+    pushed aft takes the recess off the trailing edge."""
+    assert "gps_belly_fit" not in am.constraints(built)
+    monkeypatch.setattr(am, "GPS_BELLY", am.GPS_BELLY_FPV)
+    g = am.unpack(built)
+    pf = am.planform_of(g)
+    s = float(am.gps_belly_slack(pf, g["battery_station"], g["fc_station"]))
+    tall = dict(am.GPS_BELLY_FPV, size=(0.015, 0.015, 0.005))
+    monkeypatch.setattr(am, "GPS_BELLY", tall)
+    assert float(am.gps_belly_slack(pf, g["battery_station"], g["fc_station"])) == \
+        pytest.approx(s - 0.001, abs=1e-9)
+    monkeypatch.setattr(am, "GPS_BELLY", am.GPS_BELLY_FPV)
+    aft = with_vars(built, battery_station=0.9, fc_station=0.95)
+    assert float(am.constraints(aft)["gps_belly_fit"]) > 0.0

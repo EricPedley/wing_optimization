@@ -2059,6 +2059,48 @@ def lid_ceiling(fc_station_frac, pf, n=3):
     return jnp.minimum(lid, gps - GPS_ON_FC["stack"] + FC_LID_T + POCKET_CLEAR)
 
 
+# A GPS in the belly behind the cell's bay (the FPV cruiser's: sim.wing_cad
+# _gps_spot), packaged when set (fpv_cruiser sets it; None: no such GPS):
+# its recess and pad opening clear of the bay cover's latch, which reaches
+# "latch" behind the bay, and of the board's lid, and the section deep enough
+# over the recess for the module and its patch.  All m, sim.wing_cad's:
+# GPS, GPS_PATCH, BELLY_CLEAR, GPS_WALL, GPS_PAD_SLOT; "latch" measured off
+# its cavity (FPV v4 and v5), and "fc_reach" the board's pocket aft of its
+# centre: wing_cad cuts it round the board's and plate's own hulls, whose arm
+# tips stand past FC_ARM_SPAN's square (FPV v5's, measured); "step" the
+# search's (1 mm), so its first clear spot can be that far aft of the edge.
+GPS_BELLY = None
+GPS_BELLY_FPV = {"size": (0.015, 0.015, 0.004), "patch": 0.0025, "clear": 0.0003,
+                 "wall": 0.0015, "pad": 0.002, "latch": 0.0034, "fc_reach": 0.0222,
+                 "step": 0.001}
+
+
+def gps_belly_slack(pf, battery_station, fc_station_frac):
+    """How much deeper the section is than the belly GPS needs over its
+    recess, m (positive fits), with the recess as far forward as it can go:
+    its pad opening's front behind the latch's reach and the board's
+    pocket's aft end.  The corners of the recess and its walls, as
+    wing_cad._gps_spot samples them, and the middle."""
+    gb = GPS_BELLY
+    c0 = pf.chord[0]
+    semi = 0.5 * pf.span
+    gx, gy, gz = gb["size"]
+    cw = gb["clear"] + gb["wall"]
+    bay_aft = battery_station * c0 + BATTERY_LENGTH + BATTERY_BAY_AFT
+    lid_aft = fc_station(c0, fc_station_frac) + gb["fc_reach"]
+    x0 = jnp.maximum(bay_aft + gb["latch"], lid_aft) + gb["pad"] + gb["step"]
+    import numpy as np
+    xs = x0 + jnp.asarray(np.array([0.0, 0.5, 1.0])) * (gx + 2.0 * cw)
+    ys = jnp.asarray(np.array([0.0, 0.5 * gy + cw]))
+    X, Y = jnp.meshgrid(xs, ys)
+    X, Y = X.ravel(), Y.ravel()
+    s = pf_at(pf, jnp.clip(Y / semi, 0.0, 1.0))
+    c = jnp.maximum(s.chord, 1e-9)
+    u = (X - s.le) / c
+    depth = jnp.where((u < 0.0) | (u > 1.0), 0.0, thickness_at(jnp.clip(u, 0.0, 1.0), s.thick))
+    return jnp.min(depth) - (gz + gb["patch"] + 2.0 * gb["clear"] + SKIN_MIN)
+
+
 def bay_layout(root_chord, root_thickness, battery_station, fc_station_frac,
                a1, a2, edge=None, lid=None):
     """Where the cell and the board sit in the root section, and the room
@@ -3655,6 +3697,8 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
                           battery_edge_bounds(g["battery_station"], pf),
                           lid_ceiling(g["fc_station"], pf)),
         "fc_edge_slack": fc_edge_slack(g["fc_station"], pf),
+        **({"gps_belly_slack": gps_belly_slack(pf, g["battery_station"], g["fc_station"])}
+           if GPS_BELLY is not None else {}),
         **({"vtx_slack": vtx_slack(pf, g["vtx_station"], g["battery_station"],
                                    g["fc_station"])} if VTX_MASS else {}),
         "hinge_cover": hinge_cover(g, pf),
@@ -4157,6 +4201,8 @@ def constraints(p, cl_max=None, deflection_deg=None, _r=None, _lat=None):
         "fc_width": jnp.maximum(0.0, -r["fc_edge_slack"]) / 0.001,
         # ...and the VTX in its own pocket: deep enough, wide enough at its
         # edges, and clear of the cell, the board and the camera.  Per mm.
+        **({"gps_belly_fit": jnp.maximum(0.0, -r["gps_belly_slack"]) / 0.001}
+           if GPS_BELLY is not None else {}),
         **({"vtx_fit": sum(jnp.maximum(0.0, -v) for v in r["vtx_slack"].values()) / 0.001}
            if VTX_MASS else {}),
         # ...and the servo across its own span: the section under its
