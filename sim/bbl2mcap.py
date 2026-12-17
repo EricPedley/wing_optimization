@@ -15,17 +15,28 @@ Topics
                  rcCommand, gyroADC (deg/s, FLU: [0] roll right +, [1] = -q,
                  [2] = -r), motor, servo, imuQuaternion (w, x, y, z), flight
                  mode flags ...
-  /fc/gps        blackbox GPS frames, if any
+  /fc/location   the GPS fixes as foxglove.LocationFix, for the Map panel
+  /world/origin  world's origin (the first fix) as foxglove.LocationFix, at
+                 1 Hz: in the 3D panel set Frame > Location topic to it and
+                 ENU frame to world, then add a map layer (satellite).  Its
+                 altitude is the GPS's (MSL), not WGS 84 ellipsoidal
+  /fc/gps        blackbox GPS frames, if any, plus enu (m from the first fix:
+                 east, north, up) and alt_m.  GPS_altitude is 0.1 m and
+                 GPS_velned cm/s on this firmware, whatever the decoder's
+                 header says
   /sim/truth     sim ground truth: position, attitude, body rates (pqr),
                  airspeed, alpha/beta, moments about the CG -- aero_m* (all
                  strip aerodynamics) = elevon_m* (the elevons' share) +
                  airframe_m* (the rest), prop_m* (thrust, reaction, gyro) --
                  elevons, thrust, stalled strips per side ...
   /tf            world -> body (truth) and world -> body_fc (the FC's own
-                 attitude estimate, drawn at the true position)
+                 attitude estimate, drawn at the true position; on a real
+                 log, at the GPS position, interpolated to 100 Hz)
   /scene         wing planform in body and body_fc; flight path in world
 
-Frames: world is x = launch heading, y = left, z = up; body is x = nose,
+Frames: world is x = launch heading, y = left, z = up (a sim flight) or
+x = east, y = north, z = up from the first GPS fix (a real log, the FC's
+heading turned onto the GPS ground track); body is x = nose,
 y = left wing, z = dorsal (FLU), origin at the CG.  Moments in /sim/truth
 are in the aero frame (x forward, y right, z down): mx > 0 rolls right
 wing down, my > 0 pitches nose up, mz > 0 yaws nose right; p, q, r likewise.
@@ -82,6 +93,45 @@ def wait_stable(path, settle=2.0, timeout=120.0):
 
 # --- blackbox -----------------------------------------------------------------
 
+def with_gps_home(src, dst):
+    """Copy a blackbox file, giving every log that has GPS frames a zero home.
+
+    blackbox_decode drops every GPS frame until it has seen a home frame, and
+    Betaflight writes none until it sets home (at arming, with a fix of
+    enough satellites), so a weak-fix flight comes out with no GPS at all.
+    Betaflight logs each coordinate as fix - home, and home is zero until it
+    is set, so a zero home decodes those frames as the absolute fix; a real
+    home frame later in the log replaces it.  The decoder only takes the
+    home frame once it is out of the ASCII header (a byte 'H' there is read as
+    another header line), so a sync-beep event at time 0 goes first: the
+    main-stream CSV comes out unchanged.  Returns whether anything was added."""
+    with open(src, "rb") as f:
+        data = f.read()
+    marker = b"H Product:"
+    starts = []
+    i = data.find(marker)
+    while i >= 0:
+        starts.append(i)
+        i = data.find(marker, i + 1)
+    out, prev, added = bytearray(), 0, False
+    for s in starts:
+        i, has_gps = s, False
+        while data.startswith(b"H ", i):
+            nl = data.find(b"\n", i)
+            if nl < 0:
+                break
+            has_gps |= data.startswith(b"H Field G name:", i)
+            i = nl + 1
+        if has_gps:
+            # E, SYNC_BEEP (0), time 0; H, home lat, lon, alt, epoch all 0
+            out += data[prev:i] + b"E\x00\x00" + b"H\x00\x00\x00\x00"
+            prev, added = i, True
+    out += data[prev:]
+    with open(dst, "wb") as f:
+        f.write(out)
+    return added
+
+
 def decode_bbl(path):
     """[(main_rows, gps_rows)] per log in the file; rows are dicts."""
     exe = find_decoder()
@@ -89,12 +139,15 @@ def decode_bbl(path):
         print("blackbox_decode not found; skipping the blackbox", file=sys.stderr)
         return []
     work = tempfile.mkdtemp(prefix="bbl2mcap_")
+    stem = os.path.splitext(os.path.basename(path))[0]
+    homed = os.path.join(work, os.path.basename(path))
+    if with_gps_home(path, homed):
+        path = homed
     # rotation stays raw: Betaflight logs gyro/setpoint in deg/s already, and
     # the SITL's gyro_scale header would rescale them to nonsense
     subprocess.run([exe, "--unit-frame-time", "us",
                     "--unit-vbat", "V", "--unit-amperage", "A", "--output-dir", work,
                     path], capture_output=True, text=True)
-    stem = os.path.splitext(os.path.basename(path))[0]
     logs = []
     for main in sorted(glob.glob(os.path.join(work, f"{stem}.[0-9][0-9].csv"))):
         gps = main[:-4] + ".gps.csv"
@@ -277,10 +330,43 @@ def nearest_rotation(A):
     return U @ np.diag([1, 1, np.linalg.det(U @ Vt)]) @ Vt
 
 
+def gps_track(gps):
+    """GPS rows with a fix -> (time us, enu m from the first fix, speed m/s,
+    ground course deg), or None."""
+    rows = [r for r in gps
+            if num(r.get("GPS_coord[0]", 0)) and num(r.get("GPS_coord[1]", 0))]
+    if len(rows) < 2:
+        return None
+    col = lambda k: np.array([float(r[k]) for r in rows])
+    lat, lon = col("GPS_coord[0]"), col("GPS_coord[1]")
+    R_E = 6371000.0
+    north = np.radians(lat - lat[0]) * R_E
+    east = np.radians(lon - lon[0]) * R_E * np.cos(np.radians(lat[0]))
+    up = (col("GPS_altitude") - col("GPS_altitude")[0]) * 0.1    # 0.1 m units
+    return dict(t=col("time"), enu=np.stack([east, north, up], 1),
+                speed=col("GPS_speed"), course=col("GPS_ground_course"),
+                origin=(float(lat[0]), float(lon[0]), 0.1 * float(col("GPS_altitude")[0])))
+
+
+def yaw_to_track(t_us, q, trk, min_speed=5.0):
+    """Yaw (rad) that turns the FC's earth frame onto ENU, from its heading
+    against the GPS ground course while moving; and how well they agree
+    (1 = the same offset throughout).  Wind crab is left in the offset."""
+    k = trk["speed"] >= min_speed
+    if k.sum() < 10:
+        return None, 0.0
+    R = quat_to_rot(q[np.clip(np.searchsorted(t_us, trk["t"][k]), 0, len(t_us) - 1)])
+    yaw_fc = np.arctan2(R[:, 1, 0], R[:, 0, 0])
+    track = np.radians(90.0 - trk["course"][k])          # ENU, from east, CCW
+    d = track - yaw_fc
+    s, c = np.sin(d).mean(), np.cos(d).mean()
+    return float(np.arctan2(s, c)), float(np.hypot(s, c))
+
+
 def write_mcap(out, frames, gps, truth_meta, truth):
     import foxglove
     from foxglove import messages as M
-    from foxglove.channels import FrameTransformsChannel, SceneUpdateChannel
+    from foxglove.channels import FrameTransformsChannel, LocationFixChannel, SceneUpdateChannel
 
     ctx = foxglove.Context()
     writer = foxglove.open_mcap(out, allow_overwrite=True, context=ctx)
@@ -304,12 +390,34 @@ def write_mcap(out, frames, gps, truth_meta, truth):
             ns = ns_of_us(m["time"])
             first_ns = ns if first_ns is None else min(first_ns, ns)
             ch.log(m, log_time=ns)
+    trk = gps_track(gps) if gps else None
     if gps:
         msgs = [group_frame(r) for r in gps]
+        for m in msgs:
+            m["alt_m"] = 0.1 * m.get("GPS_altitude", 0.0)
+            m["enu"] = [0.0, 0.0, 0.0]
+        if trk is not None:
+            at = {t: p for t, p in zip(trk["t"], trk["enu"].tolist())}
+            for m in msgs:
+                m["enu"] = at.get(float(m["time"]), m["enu"])
         ch = foxglove.Channel("/fc/gps", schema=json_schema("betaflight.BlackboxGps", msgs[0]),
                               message_encoding="json", context=ctx)
         for m in msgs:
             ch.log(m, log_time=ns_of_us(m["time"]))
+        # the same fixes as foxglove.LocationFix, for the Map panel
+        loc_ch = LocationFixChannel("/fc/location", context=ctx)
+        for m in msgs:
+            lat, lon = m.get("GPS_coord", [0.0, 0.0])[:2]
+            if not (lat and lon):
+                continue
+            ns = ns_of_us(m["time"])
+            vn, ve, vd = (0.01 * v for v in m.get("GPS_velned", [0.0, 0.0, 0.0]))
+            loc_ch.log(M.LocationFix(
+                timestamp=stamp(ns), frame_id="body_fc",
+                latitude=lat, longitude=lon, altitude=m["alt_m"],
+                position_covariance_type=M.LocationFixPositionCovarianceType.Unknown,
+                heading=float(np.radians(m.get("GPS_ground_course", 0.0))),
+                velocity=M.Vector3(x=ve, y=vn, z=-vd)), log_time=ns)
 
     if truth is not None:
         d = derive_truth(truth)
@@ -378,21 +486,56 @@ def write_mcap(out, frames, gps, truth_meta, truth):
             ents.append(scene_for("body_fc", (0.4, 1.0, 0.4, 0.35), M))
         scene_ch.log(M.SceneUpdate(entities=ents), log_time=first_ns)
     elif frames and "imuQuaternion[0]" in frames[0]:
-        # a real-wing log: the FC's attitude is all there is, at the origin
-        last = None
-        for r in frames:
-            m = group_frame(r)
-            ns = ns_of_us(m["time"])
-            if last is not None and ns - last < 10**9 // TF_HZ:
-                continue
-            last = ns
-            w, x, y, z = m["imuQuaternion"]
+        # a real-wing log: the FC's attitude, at the GPS position if there is one
+        ft = np.array([float(r["time"]) for r in frames])
+        fq = np.array([group_frame(r)["imuQuaternion"] for r in frames])
+        keep, last = [], None
+        for i, us in enumerate(ft):
+            ns = ns_of_us(us)
+            if last is None or ns - last >= 10**9 // TF_HZ:
+                keep.append(i)
+                last = ns
+        ft, fq = ft[keep], fq[keep]
+        pos = np.zeros((len(ft), 3))
+        ents = [scene_for("body_fc", (0.95, 0.95, 0.95, 1.0), M)]
+        if trk is not None:
+            # held at the first / last fix outside the track
+            pos = np.stack([np.interp(ft, trk["t"], trk["enu"][:, i]) for i in range(3)], 1)
+            yaw, agree = yaw_to_track(ft, fq, trk)
+            if yaw is not None:
+                c, s = np.cos(yaw), np.sin(yaw)
+                fq = rot_to_quat(np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]) @ quat_to_rot(fq))
+                print(f"  FC heading turned {np.degrees(yaw):+.1f} deg onto the GPS track "
+                      f"(agreement {agree:.2f})")
+            else:
+                print("  too little GPS motion to align the FC heading; left as logged")
+            # world's origin on the globe, for the 3D panel's map layers:
+            # repeated so it is there wherever playback starts
+            lat0, lon0, alt0 = trk["origin"]
+            origin_ch = LocationFixChannel("/world/origin", context=ctx)
+            for us in np.arange(ft[0], ft[-1] + 1, 1e6):
+                ns = ns_of_us(us)
+                origin_ch.log(M.LocationFix(
+                    timestamp=stamp(ns), frame_id="world",
+                    latitude=lat0, longitude=lon0, altitude=alt0,
+                    position_covariance_type=M.LocationFixPositionCovarianceType.Unknown),
+                    log_time=ns)
+            path = trk["enu"][:: max(1, len(trk["t"]) // 4000)]
+            ents.append(M.SceneEntity(
+                frame_id="world", id="path",
+                lines=[M.LinePrimitive(
+                    type=M.LinePrimitiveLineType.LineStrip, thickness=2.0, scale_invariant=True,
+                    pose=M.Pose(position=M.Vector3(), orientation=M.Quaternion(w=1.0)),
+                    points=[M.Point3(x=x, y=y, z=z) for x, y, z in path],
+                    color=M.Color(r=0.2, g=0.6, b=1.0, a=0.8))]))
+        for us, p, (w, x, y, z) in zip(ft, pos, fq):
+            ns = ns_of_us(us)
             tf_ch.log(M.FrameTransforms(transforms=[M.FrameTransform(
                 timestamp=stamp(ns), parent_frame_id="world", child_frame_id="body_fc",
-                translation=M.Vector3(), rotation=M.Quaternion(w=w, x=x, y=y, z=z))]),
+                translation=M.Vector3(x=p[0], y=p[1], z=p[2]),
+                rotation=M.Quaternion(w=w, x=x, y=y, z=z))]),
                 log_time=ns)
-        scene_ch.log(M.SceneUpdate(entities=[scene_for("body_fc", (0.95, 0.95, 0.95, 1.0), M)]),
-                     log_time=first_ns)
+        scene_ch.log(M.SceneUpdate(entities=ents), log_time=first_ns)
     writer.close()
 
 
