@@ -160,13 +160,15 @@ Features, after the Onshape "Flying Wing" part studio:
                    (NACELLE_SETTINGS): the prop's loads go in there
   wire channels    narrow slots in the belly the wires stack in on edge,
                    shallow along the belly and chamfered up into the bays at
-                   their inboard ends: the servo leads, from the battery bay's lead channel
-                   (SERVO_LEAD_JOIN aft of the cell's forward end) to each
-                   servo, at that channel's height until it is out through
-                   the bay's wall; its long leg, across the pod's flank, cut
-                   square to the skin with a lip on each wall, as the motor
-                   leads' are (servo_wires models the ribbon in it for
-                   sim.wire_views)
+                   their inboard ends: the servo leads, each in its own
+                   channel in the bay's roof beside the cell, down a notch in
+                   the bay's wall (SERVO_LEAD_JOIN aft of the cell's forward
+                   end at most), along the belly to the servo; its long leg,
+                   across the pod's flank, cut square to the skin with a lip
+                   on each wall, as the motor leads' are; one ribbon deeper
+                   where the flat ribbon is folded at each turn
+                   (servo_folds; servo_wires models it for sim.wire_views).
+                   The battery lead takes no channel (BATTERY_SIDE_CHANNEL)
 Not reproduced: chamfers and fillets.
 """
 
@@ -366,6 +368,14 @@ SERVO_SLOT = (2.5, 0.7)   # the servo's flat lead, lying flat: the bundle measur
                           # 0.7 (2026-12-06), the slot that wide inside, its own lips
                           # (SERVO_LIP) and the lead wholly behind them
 SERVO_LEAD_RUNOUT = 5.0   # straight out of the servo's end face before it turns
+# A flat ribbon can't bend within its own plane: where its slot turns in plan it
+# is folded flat, on a crease at half the turn to it, and lies double (two
+# SERVO_SLOT[1]) for sw / (2 tan(turn/2)) either side of the corner.  There the
+# slot is one ribbon deeper, its lips kept (servo_folds); so is the corner where
+# it leaves the bay's side channel for the notch in the wall (body_cuts_and_adds).
+SERVO_FOLD_MARGIN = 0.5   # the deeper slot this much past where it lies double, no
+                          # more: a single ribbon in a slot that deep can turn and
+                          # slip out past a lip (sim.wire_views)
 SLOT_SKIN = 1.2           # skin left over a lead slot
 SLOT_LE_WALL = 2.0        # and between the motor slot and the leading edge, which it
                           # runs nearly along
@@ -373,6 +383,10 @@ SLOT_NACELLE_WALL = 1.5   # wall left between the slot's exit and the nacelle
 SLOT_RAMP = 12.0          # the chamfer up from the shallow slot into the FC bay
 SLOT_STEP = 1.0           # how often the slot's roof is sampled along it
 LEAD_CHANNEL_W = 4.0      # battery lead channel along the bay's side
+BATTERY_SIDE_CHANNEL = False  # the battery lead takes no channel (2026-12-17: it isn't
+                          # routed through any); True cuts LEAD_CHANNEL_W down the side
+                          # to the board, as pod_abs_v4's first build had, shared there
+                          # with the servo's lead
 SERVO_LEAD_JOIN = 41.7    # the furthest forward the servo's lead joins it, aft of the
                           # cell's forward end (where it left aft of the battery clip,
                           # now gone); as far aft as there is room (_servo_lead_join)
@@ -1457,7 +1471,7 @@ def _slot_roof(lo, up, depth, hold=SLOT_HOLD, lip=SLOT_LIP):
 
 def _wire(bd, d, pts, zb, width, depth, start_top, exits=False, boxes=None, mouth=0.0, up=None,
           hold=0.0, ramp_len=SLOT_RAMP, end_top=None, end_hold=0.0, lip_h=SLOT_LIP,
-          deeper=SLOT_HOLD, one_sided=False, query_max_x=None):
+          deeper=SLOT_HOLD, one_sided=False, query_max_x=None, dips=()):
     """A lead channel along the plan polyline pts, inboard end first, ``width``
     wide and open to the belly, for a wire ``depth`` deep.  Its roof is
     _slot_roof's over the lower surface under each of its edges, so it
@@ -1476,7 +1490,8 @@ def _wire(bd, d, pts, zb, width, depth, start_top, exits=False, boxes=None, mout
     its roof.  ``one_sided``: the mouth's narrowing all on one wall (the
     motor leads' channels).  ``query_max_x``: the last leg runs forward out
     through a face at about that x, and its skin is taken from just short of
-    it beyond there."""
+    it beyond there.  ``dips``: where the wire lies deeper by that much
+    (_dip: a servo ribbon's folds, servo_folds)."""
     pts = [np.asarray(q, float) for q in pts]
     pts = [q for k, q in enumerate(pts) if k == 0 or np.linalg.norm(q - pts[k - 1]) > 0.1]
     out, gone = [], 0.0
@@ -1504,11 +1519,12 @@ def _wire(bd, d, pts, zb, width, depth, start_top, exits=False, boxes=None, mout
         along = np.gradient(mid, ss) if len(ss) > 2 else np.zeros_like(mid)
         k_ = np.sqrt(1.0 + ((edges[1][0] - edges[0][0]) / width) ** 2 + along ** 2)
         tops = []
+        dep = depth + _dip(xy, dips)
         for lo, upper in edges:
             if exits and k == len(pts) - 2:
-                top = lo + (depth + deeper) * k_
+                top = lo + (dep + deeper) * k_
             else:
-                top = _slot_roof(lo, upper, depth * k_, deeper * k_, lip_h * k_)
+                top = _slot_roof(lo, upper, dep * k_, deeper * k_, lip_h * k_)
             top = np.maximum(top, top * ramp + start_top * (1.0 - ramp))
             if end_top is not None:
                 top = np.where(total - (gone + ss) <= end_hold, np.maximum(top, end_top), top)
@@ -2290,17 +2306,17 @@ def body_cuts_and_adds(d, L, T, boxes=None):
     x_in = x_end - lead_l if fwd else x_end + lead_l
     end_pocket = bd.Pos(0.5 * (x_end + x_in), 0.0, top_b) * bd.Box(
         lead_l + CLEAR, 2 * bw, lead_h, align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN))
-    # ...and on along the side to the board, SLOT_HOLD deeper than the lead,
-    # its mouth over the cell SLOT_MOUTH["battery"] narrower.  The servos'
-    # leads share it, in a servo channel's own slot (SERVO_SLOT, its mouth
-    # and lips), from where they join it (_servo_lead_join, as far aft as
-    # that fits) to the board
+    # ...and (BATTERY_SIDE_CHANNEL) on along the side to the board,
+    # SLOT_HOLD deeper than the lead, its mouth over the cell
+    # SLOT_MOUTH["battery"] narrower.  The servos' leads run along the side in
+    # a slot of their own (SERVO_SLOT, its mouth and lips), from where they
+    # join it (_servo_lead_join, as far aft as that fits) to the board
     x_servo = _servo_lead_join(d, L) - 0.5 * SERVO_SLOT[0]  # past it: the two overlap
     up_at = print_up(d, L)
-    runs = ((min(x_in, fc["x"]), max(x_in, fc["x"]), LEAD_CHANNEL_W, lead_h + SLOT_HOLD,
-             SLOT_MOUTH["battery"], SLOT_LIP),
+    runs = (((min(x_in, fc["x"]), max(x_in, fc["x"]), LEAD_CHANNEL_W, lead_h + SLOT_HOLD,
+              SLOT_MOUTH["battery"], SLOT_LIP),) if BATTERY_SIDE_CHANNEL else ()) + (
             (min(x_servo, fc["x"]), max(x_servo, fc["x"]), SERVO_SLOT[0], SERVO_SLOT[1] + SERVO_LIP,
-             SLOT_MOUTH["servo"], SERVO_LIP))
+             SLOT_MOUTH["servo"], SERVO_LIP),)
     ch_h = lead_h + SLOT_HOLD
     for sgn_ in (1.0, -1.0):
         for x0, x1, cw, chh, mouth, lip_h in runs:
@@ -2340,6 +2356,11 @@ def body_cuts_and_adds(d, L, T, boxes=None):
         lip_in = SLOT_MOUTH["servo"] + 0.1
         notch = notch + bd.Pos(xj, sgn_ * (bw - 0.5 * lip_in), top_b - 0.01) * bd.Box(
             sw, lip_in + 0.02, z1 - top_b + 0.01, align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN))
+        # ...and over the corner, where the ribbon is folded from along the
+        # side channel to out across it and down the notch, lying double: one
+        # ribbon deeper, from over the lips to the notch's back
+        notch = notch + bd.Pos(xj, sgn_ * (bw + 0.5 * (sd - sw)), top_b + SERVO_LIP) * bd.Box(
+            sw, sw + sd, sd + SERVO_SLOT[1] - SERVO_LIP, align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN))
         bay = bay + notch
     bay = bay + end_pocket
     boxes.append(_pitched_box((0.5 * (x_end + x_in), 0.0, top_b + 0.5 * lead_h),
@@ -2434,6 +2455,23 @@ def servo_lead_plan(d, L, sgn, bw=None, Ts=None):
     return [a, side, out_, b]
 
 
+def servo_folds(d, L, sgn, bw=None, Ts=None):
+    """Where the servo's ribbon is folded flat in its slot, at each corner of
+    servo_lead_plan: [(corner, half reach, extra depth)] for _dip.  A crease
+    at half the turn to the ribbon, the turn theta, leaves it double for
+    SERVO_SLOT[0] / (2 tan(theta / 2)) along either leg; the slot there is one
+    ribbon (SERVO_SLOT[1]) deeper, over that and SERVO_FOLD_MARGIN more."""
+    p = [np.asarray(q, float) for q in servo_lead_plan(d, L, sgn, bw, Ts)]
+    out = []
+    for a, b, c in zip(p[:-2], p[1:-1], p[2:]):
+        u, v = (b - a) / np.linalg.norm(b - a), (c - b) / np.linalg.norm(c - b)
+        turn = float(np.arccos(np.clip(u @ v, -1.0, 1.0)))
+        # (one per corner; a corner it runs straight on through, none)
+        half = 0.5 * SERVO_SLOT[0] / np.tan(0.5 * max(turn, np.radians(5.0))) + SERVO_FOLD_MARGIN
+        out.append((b, float(half), SERVO_SLOT[1] if turn >= np.radians(5.0) else 0.0))
+    return out
+
+
 def motor_dips(d, L, sgn, path, bw=None, Ts=None):
     """Where a motor lead's channel (plan polyline ``path``) crosses the
     servo lead's slot (servo_lead_plan): [(point, half length, extra depth)].
@@ -2517,10 +2555,14 @@ def lead_channels(bd, d, L, T, sgn, deep, fc_top, lead_top, bw, Ts, boxes=None):
     # skin, as the motor leads' are (cut straight up, its lips there were
     # ledges the ribbon slid past: sim.wire_views); the short leg out of the
     # bay's wall and the run-out up to the servo's end face, upright
-    kw = dict(boxes=boxes, mouth=SLOT_MOUTH["servo"], up=up, lip_h=SERVO_LIP, deeper=SERVO_LIP)
+    # where it turns, it is folded: one ribbon deeper there (servo_folds)
+    folds = servo_folds(d, L, sgn, bw, Ts)
+    kw = dict(boxes=boxes, mouth=SLOT_MOUTH["servo"], up=up, lip_h=SERVO_LIP, deeper=SERVO_LIP,
+              dips=folds)
     return (out + _wire(bd, d, [a, side], deep, *SERVO_SLOT, -1e6, **kw)
             + [_skin_channel(bd, d, [side, out_], SERVO_SLOT[0], SERVO_SLOT[1] + SERVO_LIP,
-                             SLOT_MOUTH["servo"], SERVO_LIP, up=up, boxes=boxes, split=True)]
+                             SLOT_MOUTH["servo"], SERVO_LIP, up=up, boxes=boxes, split=True,
+                             dips=folds)]
             + _wire(bd, d, [out_, b], deep, *SERVO_SLOT, -1e6, end_top=end_top,
                     end_hold=SERVO_LEAD_RUNOUT + 0.5 * SERVO_SLOT[0], **kw))
 
@@ -2534,12 +2576,13 @@ def _cell_roof(L):
 def _servo_lead_join(d, L):
     """x (in the cell's own frame, mm) where the servo's lead joins the bay's
     side channel: as far aft as the servo's slot over the cell (SERVO_SLOT,
-    SERVO_LIP deeper) keeps SLOT_SKIN under the upper surface, across the
+    SERVO_LIP deeper, and one ribbon deeper again where it is folded into
+    the notch) keeps SLOT_SKIN under the upper surface, across the
     slot's width, the cell's aft end rising into the thinning pod; at most
     SERVO_LEAD_JOIN aft of the cell's forward end."""
     b = L["battery"]
     P = _pitch(_pivots(L)["battery"], b["pitchDeg"])
-    roof = _cell_roof(L) + SERVO_SLOT[1] + SERVO_LIP + SLOT_SKIN
+    roof = _cell_roof(L) + 2.0 * SERVO_SLOT[1] + SERVO_LIP + SLOT_SKIN   # the fold, double
     bw = 0.5 * BAY_W
     x_fwd = b["xFwd"] - SERVO_LEAD_JOIN
     x_aft = b["xAft"] - BAY_AFT + 0.5 * SERVO_SLOT[0]
@@ -2874,11 +2917,15 @@ def servo_wires(d, L, sgn):
     where the two share it: body_cuts_and_adds), aft to where it joins
     (_servo_lead_join), out into the notch in the bay's side wall, flat
     against its back, down it to the belly, then flat against the roof of
-    its slot (lead_channels: the slot's own depth over the skin, at least
-    the servo exit's height over the run-out) to the corner of the servo's
-    end face, and into it.  Returns ([(N, 3) array] the strands, the
+    its slot (lead_channels: the slot's own depth over the skin) to the
+    corner of the servo's end face, straight up the run-out to the exit at
+    the servo's mid-depth, and into it.  Returns ([(N, 3) array] the strands, the
     centreline (N, 3), its arc length at each landmark {"join", "foot",
-    "side", "out", "exit"})."""
+    "side", "out", "exit"}, with "into": (N, 3) the unit normal at each
+    centreline point into the part (toward the roof it lies against), and
+    "folds": [(arc length, half its double length)] where it lies folded:
+    over the corner into the notch and at the slot's corners (servo_folds),
+    the second layer one ribbon (SERVO_SLOT[1]) into the part from it)."""
     import airfoil.airfoil_model as am
     from sim import components as comp
     b, fc = L["battery"], L["fc"]
@@ -2897,14 +2944,15 @@ def servo_wires(d, L, sgn):
     x_end = b["xFwd"] if fwd else b["xAft"]
     x_in = x_end - lead_l if fwd else x_end + lead_l
     bat_lo, bat_hi = min(x_in, fc["x"]), max(x_in, fc["x"])
-    bat_h = am.BATTERY_LEAD_HEIGHT * 1e3 + SLOT_HOLD
-    centre, across = [], []
+    bat_h = am.BATTERY_LEAD_HEIGHT * 1e3 + SLOT_HOLD if BATTERY_SIDE_CHANNEL else 0.0
+    centre, across, into = [], [], []
     # the side channel, from the board's end back to the join
     ay = bw - 0.5 * sw
     for x in np.linspace(fc["x"], xj, max(2, int(abs(fc["x"] - xj) / 0.5) + 1)):
         roof = top_b + (max(sd, bat_h) if bat_lo <= x <= bat_hi else sd)
         centre.append(to_wing((x, wing_y(ay), roof - half)))
         across.append(P[:3, :3] @ [0.0, 1.0, 0.0])
+        into.append(P[:3, :3] @ [0.0, 0.0, 1.0])
     s_join = len(centre) - 1
     # into the notch, flat against its back, and down it to the belly
     yn = bw + sd - half
@@ -2916,6 +2964,7 @@ def servo_wires(d, L, sgn):
         p = to_wing((xj, wing_y(yn), 0.0))
         centre.append(np.array([p[0], p[1], z]))
         across.append(np.array([1.0, 0.0, 0.0]))
+        into.append(np.array([0.0, -sgn, 0.0]))
     s_foot = len(centre) - 1
     # along the slot, flat against its roof
     Ts = np.diag([1.0, sgn, 1.0, 1.0]) @ placements(d, L)["servo"]
@@ -2937,6 +2986,21 @@ def servo_wires(d, L, sgn):
             for P_, n_, a_, D_ in list(zip(Pk, nk, ak, Dk))[1:]:
                 centre.append(P_ + n_ * (D_ - half))
                 across.append(a_)
+                into.append(n_)
+            gone += run
+            marks.append(len(centre) - 1)
+            continue
+        if k == 2:
+            # the run-out: the slot reaches up to the lead's exit at the
+            # servo's mid-depth, and the ribbon runs straight up to it from
+            # where it was folded, level across (not against the roof, which
+            # on a steep flank leans across the slot)
+            p_ex = _servo_point(Ts, (ex, ey, 0.0))
+            c0 = centre[-1]
+            for f in np.linspace(0.0, 1.0, max(2, int(run / 0.5) + 1))[1:]:
+                centre.append(c0 + f * (p_ex - c0))
+                across.append(w)
+                into.append(np.array([0.0, 0.0, 1.0]))
             gone += run
             marks.append(len(centre) - 1)
             continue
@@ -2957,11 +3021,13 @@ def servo_wires(d, L, sgn):
             down = down if down[2] < 0 else -down
             centre.append(np.array([q[0], q[1], 0.5 * (z0 + z1)]) + half * down / np.linalg.norm(down))
             across.append(lean)
+            into.append(-down / np.linalg.norm(down))
         gone += run
         marks.append(len(centre) - 1)
     # ...and into the servo
     centre.append(_servo_point(Ts, (ex, ey + 2.0, 0.0)))
     across.append(across[-1])
+    into.append(into[-1])
     C = np.array(centre)
     W = np.array(across)
     W /= np.linalg.norm(W, axis=1)[:, None]
@@ -2969,7 +3035,13 @@ def servo_wires(d, L, sgn):
     strands = [C + (k - 0.5 * (SERVO_STRANDS - 1)) * pitch * W for k in range(SERVO_STRANDS)]
     s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
     at = {"join": s[s_join], "foot": s[s_foot], "side": s[marks[0]], "out": s[marks[1]],
-          "exit": s[marks[2]]}
+          "exit": s[marks[2]], "into": np.array(into)}
+    # folded: from along the side channel to across it, 90 deg, then down the
+    # notch; and at the slot's corners, as servo_folds deepens them
+    folds = [(s[s_join], 0.5 * sw)]
+    for (c, reach, _), k in zip(servo_folds(d, L, sgn, bw, Ts), (marks[0], marks[1])):
+        folds.append((s[k], reach - SERVO_FOLD_MARGIN))
+    at["folds"] = folds
     return strands, C, at
 
 

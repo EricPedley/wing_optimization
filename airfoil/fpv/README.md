@@ -327,11 +327,17 @@ cell, which neither the model nor the CAD offers.
   the servo's slot, so there are no dips.
   - `sim.wire_views` cuts square to the leads: each lead is held (0.60-0.62 mm mouth) from the
     keel to the bay wall. Past it they lie loose in the bay, under the cover.
-  - `sim.harness` still finds a way for every lead with no crossings (servos 57.6 / 56.8 mm,
-    room +0.00). The servo and motor leads come within 0.03 mm only on the board, at their pads.
-  - The servo ribbon is held in the notch and the belly slot (1.88-1.92 mm way out against its
-    2.5 mm width; 2.10 at the run-out). It isn't held in the 4 mm side channel it shares with the
-    battery lead.
+  - `sim.harness` still finds a way for every lead with no crossings (servos 55.8 / 55.2 mm,
+    room +0.14; the battery lead, now in no channel, 23.6 mm, +0.13). The servo and motor leads
+    come within 0.03 mm only on the board, at their pads.
+- **Servo ribbon (as pod_abs_v4's: `sim/builds/pod_abs_v4.md`).** The battery lead takes no
+  channel (`wing_cad.BATTERY_SIDE_CHANNEL = False`). A flat ribbon turning in plan is folded and
+  lies double, so each fold has a pocket one ribbon deeper, lips kept. v5's turns are 90 deg
+  into the notch, then 52 and 90 deg in the belly; the 52 deg fold lies double over all but
+  0.4 mm of the 3 mm leg out of the notch. The ribbon is held from the notch to the servo, run-out
+  included (1.90 mm way out against its 2.5 mm width), and both layers fit at every fold. From
+  the notch to the board, v5's ribbon runs through the board's own pocket over the cell, in no
+  channel.
 - Not printed or flown. The sim config is written; its eeprom name is the default `wing.bin`.
 
 ### The strip model's sweep law favours sweep

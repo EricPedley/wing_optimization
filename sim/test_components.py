@@ -152,3 +152,27 @@ def test_motor_leads_take_the_short_way(wing):
     # and the plan path is mirrored side to side
     r, l_ = np.asarray(wc.motor_lead_path(d, L, 1.0)), np.asarray(wc.motor_lead_path(d, L, -1.0))
     assert r[:, 0] == pytest.approx(l_[:, 0]) and r[:, 1] == pytest.approx(-l_[:, 1])
+
+
+@pytest.mark.parametrize("wing", ["pod_abs_v4", "fpv_lipo680_abs_v5"])
+def test_the_servo_ribbon_has_room_where_it_is_folded(wing):
+    """A flat ribbon turning in plan is folded flat and lies double either
+    side of the corner: the slot is one ribbon deeper over all of that."""
+    from sim import wing_cad as wc
+    with open(os.path.join(ROOT, "sim", "wings", f"{wing}.json")) as f:
+        d = json.load(f)
+    am.PROP_DIAMETER = d.get("propDiameter", am.PROP_DIAMETER)
+    wc.use_components(d)
+    L = wc.layout(d)
+    plan = [np.asarray(q) for q in wc.servo_lead_plan(d, L, 1.0)]
+    folds = wc.servo_folds(d, L, 1.0)
+    assert len(folds) == len(plan) - 2
+    sw, st = wc.SERVO_SLOT
+    for (c, half, extra), a, b, e in zip(folds, plan[:-2], plan[1:-1], plan[2:]):
+        u, v = (b - a) / np.linalg.norm(b - a), (e - b) / np.linalg.norm(e - b)
+        turn = np.arccos(np.clip(u @ v, -1.0, 1.0))
+        assert np.allclose(c, b) and extra == pytest.approx(st)
+        # the double layer reaches sw / (2 tan(turn / 2)) along each leg;
+        # the pocket a little past it and no further (a single ribbon in a
+        # slot that deep could turn and slip out)
+        assert half == pytest.approx(0.5 * sw / np.tan(0.5 * turn) + wc.SERVO_FOLD_MARGIN)

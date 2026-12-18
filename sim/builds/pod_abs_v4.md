@@ -36,36 +36,52 @@ Each channel is cut square to the skin it runs in (`_skin_channel`), not straigh
 straight up, the lips on the pod's steep flank came out as slanted ledges that a lead slides
 past.
 
-The servo's lead, a flat 2.5 x 0.7 mm ribbon, runs from the board along a channel in the
-bay's roof beside the cell, down a notch in the bay's side wall, and along a slot in the belly
-to the corner of the servo's end face. Its slot's long leg crosses the pod's flank. That leg
-was cut straight up, like the motor channels in v3, and the ribbon there lay in a slanted
-slot with nothing in front of it: a way out 3.7 mm wide against its 2.5. That leg is now cut
-square to the skin too, with a 0.3 mm lip on each wall (`_skin_channel(split=True)`).
+The servo's lead, a flat 2.5 x 0.7 mm ribbon, runs from the board along its own channel in the
+bay's roof beside the cell, down a notch in the bay's side wall, and along a slot in the belly to
+the corner of the servo's end face. From there a 5 mm run-out climbs to the lead's exit at the
+servo's mid-depth. Every channel is the ribbon's own size: 2.5 mm wide, 0.7 mm behind 0.3 mm
+lips that narrow the mouth to 1.9 mm.
+
+- The battery lead takes no channel (`wing_cad.BATTERY_SIDE_CHANNEL = False`). The first v4
+  shared a 4 mm channel down the side with the servo's lead, too wide to hold the ribbon.
+  Only the pocket over the cell's end, for its tab, is left.
+- A flat ribbon can't bend within its own plane, so wherever its route turns in plan it is
+  folded flat and lies double. It folds three times: from along the bay's roof into the notch
+  (90 deg), and at the belly slot's two corners (66 and 82 deg). At each fold the channel is
+  one ribbon deeper over the doubled length plus 0.5 mm, with the lips kept
+  (`servo_folds`, `SERVO_FOLD_MARGIN`). The pockets go no further than that: a single ribbon
+  in a slot that deep can turn and slip out past a lip, as an earlier, longer pocket showed.
+- The slot's long leg crosses the pod's flank. That leg was cut straight up, like the motor
+  channels in v3, and the ribbon there lay in a slanted slot with nothing in front of it: a
+  way out 3.7 mm wide against its 2.5. That leg is now cut square to the skin too, with a lip
+  on each wall (`_skin_channel(split=True)`).
+- To keep skin over the fold into the notch, the notch is 2.5 mm further forward.
 
 `sim.wire_views` models the three motor leads as 0.85 mm tubes along their channels and the
-servo's ribbon as three 0.7 mm strands side by side against its slot's roof
-(`wing_cad.servo_wires`). It writes `sim/cad_out/pod_abs_v4/wires/`:
+servo's ribbon as three 0.7 mm strands side by side (`wing_cad.servo_wires`), with each fold's
+second layer one ribbon further in. It writes `sim/cad_out/pod_abs_v4/wires/`:
 
 - `sections.png`: cuts square to the motor leads at eight stations.
-- `servo_sections.png`: cuts square to the servo's ribbon at nine, the cell and the servo
-  outlined.
+- `servo_sections.png`: cuts square to the servo's ribbon at thirteen, three of them through
+  folds (second layer hatched), the cell and the servo outlined.
 - `oblique.png`: off-axis renders of the nacelle, the turn, the run and the FC end, and of the
   servo's lead at the servo, at the bay's wall and along the bay's side.
 - `report.json`: the narrowest way out each lead has at each cut, and the closest the servo's
   lead comes to the motor's (1.6 mm).
 
+A round motor lead is held where its way out is narrower than it is. The ribbon is held where
+every way it could be pushed out, turned only as far as the slot lets it turn, passes a gap
+narrower than its width.
+
 Every motor lead is held at every station from the nacelle to the pocket wall: each one's way
 out is 0.60 to 0.62 mm against its 0.85 mm. Inside the pocket they are under the bay cover.
-The servo's ribbon is held from the bay's roof to the run-out: its way out is 1.88 to 1.96 mm
-against its 2.5 mm width. It is loose in two places, both closed in some other way:
 
-- over the last 5 mm to the servo's end face, where the slot rises to the lead's exit at the
-  servo's mid-depth (the servo itself anchors it);
-- in the FC pocket, under the bay cover.
-
-    uv run --with build123d --with trimesh --with pyvista --with matplotlib --with shapely \
-        --with rtree --with networkx python -m sim.wire_views sim/wings/pod_abs_v4.json
+The servo's ribbon is held from the bay's roof to the servo: its way out is 1.89 to 1.92 mm
+against its 2.5 mm width, including over both belly folds and up the run-out. Both layers of
+every fold fit with no overlap. It is loose only inside the FC pocket, where it reaches the
+board. Two of the cuts, the fold into the notch and the fold at the second corner, run along
+the next channel (the notch, the run-out), which reads as open in a flat cut. The stations a
+millimetre or two either side hold it.
 
 ## Print these first
 

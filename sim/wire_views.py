@@ -113,34 +113,87 @@ def _mouth(mat, c, wire_d, reach=2.5):
     return best
 
 
-def _ribbon_mouth(mat, c, across, reach=3.0):
-    """The way out for a flat ribbon centred at c lying along ``across`` (in
-    the section): of the two ways square to its face, those a ray from c
-    gets out along (no material within ``reach``), the narrowest free width
-    along ``across`` it passes on the way, the widest of them; 0 if it is
-    shut in.  Held if that is narrower than the ribbon is wide (it cannot
-    turn edge-on in a slot shallower than it is wide)."""
-    from shapely.geometry import Point
+def _ribbon_mouth(mat, c, across, ribbon=2.5, thick=0.7, reach=15.0, fan=45.0, slide=60.0):
+    """The way out for a flat ribbon ``ribbon`` wide and ``thick`` thick,
+    centred at c, lying along ``across`` (in the section): the widest gap
+    it can be pushed out through, 0 if it is shut in.  Held if that is
+    narrower than the ribbon.
+
+    It turns only as far as it can where it lies (full size, in 2.5 deg
+    steps either way, to at most ``fan``, until it would cut 0.01 mm deeper
+    into the part than its model already does): in a slot as wide as it is,
+    not at all.  Turned so, it slides, keeping that turn, any way up to ``slide``
+    deg off square to its face.  Each step along the way, the gap is the
+    free run along its width of a band its thickness through it; material on
+    the way itself shuts it.  The way's gap is the narrowest it passes
+    before it is out: clear of everything by more than half its width and a
+    quarter millimetre, or with room along its width that much wider than
+    it, or ``reach`` gone.  So lips at the mouth of a deep slot (the run-out
+    up to the servo's exit) count, as do slots that lean across it."""
+    from shapely.geometry import Point, Polygon
     from shapely.prepared import prep
-    pm = prep(mat)
     w = np.asarray(across, float)
     w /= np.linalg.norm(w)
+    c = np.asarray(c, float)
+    cap = ribbon + 0.5
+
+    def rect(u, v):
+        return Polygon([tuple(c + v * sv * 0.5 * ribbon + u * su * 0.5 * thick)
+                        for sv, su in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+
+    # how far a ribbon's outline cuts into the part, either way: its corners
+    # into the material, the material's corners into it (a lip's corner
+    # clipping one of its corners is a tiny area but a real stop)
+    near = Point(*c).buffer(0.5 * ribbon + 0.5)
+    pts = np.vstack([np.asarray(r.coords) for g in getattr(mat, "geoms", [mat]) if g.geom_type == "Polygon"
+                     for r in [g.exterior, *g.interiors]])
+    pts = pts[np.linalg.norm(pts - c, axis=1) <= 0.5 * ribbon + 0.5]
+    edge = mat.intersection(near).boundary
+
+    def cut_in(r):
+        d_ = [edge.distance(Point(*q)) for q in np.asarray(r.exterior.coords)[:-1] if mat.contains(Point(*q))]
+        d_ += [r.exterior.distance(Point(*q)) for q in pts if r.contains(Point(*q))]
+        return max(d_, default=0.0)
+
+    nrm0 = np.array([-w[1], w[0]])
+    base = cut_in(rect(nrm0, w))
+    turns = []
+    for sg in (1.0, -1.0):
+        for a_ in np.arange(0.0 if sg > 0 else 2.5, fan + 1e-9, 2.5):
+            r_ = np.radians(sg * a_)
+            v = np.cos(r_) * w + np.sin(r_) * nrm0
+            u = np.array([-v[1], v[0]])
+            if cut_in(rect(u, v)) > base + 0.01:
+                break
+            if a_ % 5.0 < 1e-9:
+                turns.append((u, v))
     best = 0.0
-    for u in (np.array([-w[1], w[0]]), np.array([w[1], -w[0]])):
-        ts = np.arange(0.0, reach, 0.05)
-        if any(pm.contains(Point(*(c + u * t_))) for t_ in ts):
-            continue
-        widths = []
-        for t_ in ts:
-            p = c + u * t_
-            span = 0.0
-            for sg in (-1.0, 1.0):
-                w_ = 0.0
-                while w_ < 2.0 and not pm.contains(Point(*(p + sg * w * (w_ + 0.02)))):
-                    w_ += 0.02
-                span += w_
-            widths.append(span)
-        best = max(best, min(widths))
+    for u0, v in turns:
+        for face in (u0, -u0):
+            for s_ in np.radians(np.arange(-slide, slide + 1e-9, 10.0)):
+                d_ = np.cos(s_) * face + np.sin(s_) * v
+                narrow, shut = np.inf, False
+                for t_ in np.arange(0.0, reach, 0.05):
+                    p = c + d_ * t_
+                    if t_ > 0.0 and mat.distance(Point(*p)) >= 0.5 * cap:
+                        break                 # clear of everything: out
+                    band = [Polygon([tuple(p + v * sv * cap * f + u0 * su * 0.45 * thick)
+                                     for sv, su in ((0, -1), (1, -1), (1, 1), (0, 1))]) for f in (-1.0, 1.0)]
+                    ends = []
+                    for half_ in band:
+                        hit = half_.intersection(mat)
+                        e = [np.asarray(g.exterior.coords) - p for g in getattr(hit, "geoms", [hit])
+                             if not g.is_empty and g.geom_type == "Polygon" and g.area > 1e-6]
+                        ends.append(min(np.min(np.abs(q @ v)) for q in e) if e else cap)
+                    gap = ends[0] + ends[1]
+                    if gap < 0.05:
+                        shut = True
+                        break
+                    narrow = min(narrow, gap)
+                    if gap >= cap - 1e-6:
+                        break                 # room along its width: out
+                if not shut and np.isfinite(narrow):
+                    best = max(best, narrow)
     return best
 
 
@@ -170,13 +223,18 @@ def _even_odd(polys, o_box):
 
 def sections(parts, wires, mid, stations, out_png, wire_d, colors=WIRE_COLORS, ribbon=None,
              title="cuts square to the motor leads (looking along them toward the motor; mm, "
-                   "up = away from the belly)", ghosts=()):
+                   "up = away from the belly)", ghosts=(), second=None):
     """Cuts square to the middle lead (mid, (N, 3)) through the printed parts
     (trimesh meshes) at the arc lengths in
     stations; each lead drawn as a circle.  ``ribbon``: the leads are the
     strands of a flat ribbon that wide, held if the middle strand's way out
     is narrower than it.  ``ghosts``: meshes outlined, not counted as
-    material (what fills the cavity: the cell).  Returns the report."""
+    material (what fills the cavity: the cell).  ``second``: strands of a
+    second layer, drawn (hatched) at the stations given as (label, s, True):
+    where a ribbon lies folded double; (label, s, True, True): a fold where
+    the two legs' slots meet, the cut running along one of them, so not
+    judged held or not (the stations either side are).  Returns the
+    report."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -192,7 +250,9 @@ def sections(parts, wires, mid, stations, out_png, wire_d, colors=WIRE_COLORS, r
     fig, axs = plt.subplots(rows, cols, figsize=(4.2 * cols, 3.6 * rows))
     axs = np.atleast_1d(axs).ravel()
     report = []
-    for ax, (label, st) in zip(axs, stations):
+    for ax, (label, st, *flags) in zip(axs, stations):
+        fold = bool(flags and flags[0]) and second is not None
+        junction = len(flags) > 1 and bool(flags[1])
         k = int(np.clip(np.searchsorted(s, st) - 1, 0, len(mid) - 2))
         f = (st - s[k]) / max(seg[k], 1e-9)
         o = mid[k] + f * (mid[k + 1] - mid[k])
@@ -249,10 +309,40 @@ def sections(parts, wires, mid, stations, out_png, wire_d, colors=WIRE_COLORS, r
                     entry["held"] = bool(entry["mouth"] < wire_d - 0.05)
             row["wires"].append(entry)
         cs = [np.array(w_["centre"]) for w_ in row["wires"]]
+        layer2 = None
+        if fold:
+            # the fold's other layer, one ribbon further in
+            row["fold"] = []
+            c2 = []
+            for j, w in enumerate(second):
+                p = _plane_point(w, o, t)
+                if p is None or np.linalg.norm(p - o) > 3 * WINDOW:
+                    continue
+                c = np.array([(p - o) @ across, (p - o) @ up])
+                c2.append(c)
+                ax.add_patch(Circle(c, 0.5 * wire_d, facecolor=colors[j % len(colors)], edgecolor="k",
+                                    lw=0.5, alpha=0.6, hatch="////"))
+                e_ = {"wire": j, "centre": [round(float(v), 2) for v in c]}
+                if mat is not None and not mat.is_empty:
+                    e_["overlap_mm2"] = round(float(Point(*c).buffer(0.5 * wire_d, 32)
+                                                    .intersection(mat).area), 3)
+                row["fold"].append(e_)
+            if len(c2) >= 2:
+                from shapely.geometry import LineString
+                layer2 = LineString([tuple(c2[0]), tuple(c2[-1])]).buffer(0.5 * wire_d, cap_style=2)
         if ribbon is not None and len(cs) == len(wires) and mat is not None and not mat.is_empty:
             mid_ = row["wires"][len(wires) // 2]
-            mid_["mouth"] = round(_ribbon_mouth(mat, cs[len(cs) // 2], cs[-1] - cs[0]), 2)
+            # (folded, the other layer is as solid as the part to this one:
+            # it fills the slot's extra depth, so this one can't turn in it)
+            m_ = mat if layer2 is None else mat.union(layer2)
+            mid_["mouth"] = round(_ribbon_mouth(m_, cs[len(cs) // 2], cs[-1] - cs[0], ribbon,
+                                                thick=wire_d), 2)
             mid_["held"] = bool(mid_["mouth"] < ribbon - 0.05)
+            if junction:
+                # the cut runs along the other leg's slot, which reads as
+                # open: what holds it here is the slots either side
+                mid_["held"] = None
+                row["junction"] = True
         report.append(row)
         ax.plot([0], [0], "k+", ms=4)
         ax.set_xlim(-WINDOW, WINDOW)
@@ -383,19 +473,31 @@ def main():
     rep = sections(_meshes(cad, STRUCTURE), wires, mid, stations, os.path.join(out, "sections.png"), wc.MOTOR_WIRE)
     # the servo's lead
     strands, Cs, at = wc.servo_wires(d, L, sgn)
+    # (where it is folded, the second layer drawn too: s, True)
+    (s_j, h_j), (s_1, h_1), (s_2, h_2) = at["folds"]
     s_stations = [("side channel, leaving the FC pocket", 8.0), ("side channel, mid", 0.5 * at["join"]),
-                  ("side channel, at the notch", at["join"] - 2.0),
+                  ("side channel, short of the notch", s_j - h_j - 1.0),
+                  ("folded into the notch", s_j - 0.5 * h_j, True, True),
                   ("notch, down the bay's wall", 0.5 * (at["join"] + at["foot"])),
-                  ("slot, leaving the wall", at["foot"] + 1.5),
+                  # (where the first fold's double length reaches back this far,
+                  # FPV v5's 52 deg, the leg is all bend out of the notch and
+                  # fold: judged for fit only)
+                  ("slot, leaving the wall", at["foot"] + 0.8, *([True, True] if at["foot"] + 0.8 >= s_1 - h_1
+                                                                 else [])),
+                  ("folded at the first corner", s_1 + 0.5 * h_1, True),
                   ("slot, a third along", at["side"] + (at["out"] - at["side"]) / 3.0),
                   ("slot, two thirds along", at["side"] + 2.0 * (at["out"] - at["side"]) / 3.0),
-                  ("slot, before the run-out", at["out"] - 2.0), ("run-out", 0.5 * (at["out"] + at["exit"]))]
+                  ("slot, short of the second corner", s_2 - h_2 - 1.0),
+                  ("folded at the second corner", s_2 - 0.5 * h_2, True, True),
+                  ("run-out, leaving the corner", at["out"] + 2.0),
+                  ("run-out", 0.5 * (at["out"] + at["exit"]))]
     cell = _meshes(cad, ["reference/battery", f"reference/servo_{'right' if sgn > 0 else 'left'}"])
     srep = sections(_meshes(cad, STRUCTURE + ("bay_cover", f"servo_cover_{'right' if sgn > 0 else 'left'}")),
                     strands, Cs, s_stations, os.path.join(out, "servo_sections.png"), wc.SERVO_SLOT[1],
                     colors=SERVO_COLORS, ribbon=wc.SERVO_SLOT[0], ghosts=cell,
+                    second=[w + wc.SERVO_SLOT[1] * at["into"] for w in strands],
                     title="cuts square to the servo's lead, a flat ribbon (looking along it toward the "
-                          "servo; mm; the cell and the servo dashed)")
+                          "servo; mm; the cell and the servo dashed; hatched: the fold's second layer)")
     oblique(cad, wires, L, sgn, os.path.join(out, "oblique.png"), servo=(strands, Cs, at))
     # the closest the two leads come, surface to surface
     gap = min(float(np.min(np.linalg.norm(a_[:, None, :] - b_[None, :, :], axis=2)))
@@ -409,11 +511,14 @@ def main():
         print(title)
         for r in rows:
             print(f"  {r['at']:34s} " + "  ".join(
-                (f"w{w['wire']}: mouth {w['mouth']:.2f}{' held' if w['held'] else ' FREE'}"
+                (f"w{w['wire']}: " + ("shut in" if w["mouth"] == 0.0 else f"mouth {w['mouth']:.2f}")
+                 + f"{' (junction)' if w['held'] is None else ' held' if w['held'] else ' FREE'}"
                  f" overlap {w['overlap_mm2']:.2f}" if "mouth" in w else
                  f"w{w['wire']}: overlap {w['overlap_mm2']:.2f}" if "overlap_mm2" in w else
                  f"w{w['wire']}: open (no part within {WINDOW:.0f} mm)")
-                for w in r["wires"]))
+                for w in r["wires"]) + ("  | fold's 2nd layer overlap " + " ".join(
+                    f"{w['overlap_mm2']:.2f}" for w in r["fold"] if "overlap_mm2" in w)
+                    if r.get("fold") else ""))
     print(f"motor lead routed {total:.0f} mm; servo lead to motor leads {gap:.2f} mm at the closest")
     print(f"wrote {out}/ (oblique.png, sections.png, servo_sections.png, report.json)")
 
