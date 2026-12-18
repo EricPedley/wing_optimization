@@ -165,7 +165,8 @@ What it found on v4, and what changed:
   - A straight servo lead can't avoid the comb, so the motor channels now dip one servo slot
     deeper where they cross (`wing_cad.motor_dips`). The servo's ribbon lies flat over the
     motor leads and holds them in.
-  - pod_abs_v4 has no such crossing.
+  - pod_abs_v4 has no such crossing, and since `motor_route` (v5, below) neither has the FPV wing:
+    its leads now pass ahead of the servo.
 - Every other lead routes with room. The only tight spots are in the channels meant to grip:
   the GPS lead's groove, the battery lead's end pocket and side channel, and the servo slots.
 - The prop disks clear the inboard leading edge by 0.72 mm. That is inside the model's 1 mm
@@ -173,8 +174,8 @@ What it found on v4, and what changed:
   flexes, so check it on the first spin-up.
 
 The motors are turned 90 deg on their spigots and their leads lie one per lipped channel, as on
-pod_abs_v4 (`sim/builds/pod_abs_v4.md`): 125.5 mm routed. Test prints of the comb are in
-`test_prints/motor_channels/`.
+pod_abs_v4 (`sim/builds/pod_abs_v4.md`): 163 mm routed, board to motor, on v5's route. Test prints
+of the comb are in `test_prints/motor_channels/`.
 
 ## Why the search keeps coming back swept (2026-12-17)
 
@@ -308,7 +309,8 @@ cell, which neither the model nor the CAD offers.
   +1.5 / +1.0 mm (the cover's 1 mm under it), GPS on the centreline at x -122.9 mm. Every
   STL is closed.
 - Motors: bell 11.6 mm off the wing; the prop disk clears the leading edge by 0.70 mm (inside
-  the model's 1 mm PROP_DISK_MARGIN, as v4's 0.72); motor leads 132 mm.
+  the model's 1 mm PROP_DISK_MARGIN, as v4's 0.72); motor leads 138.6 mm of channel (rerouted,
+  below).
 - `sim.harness` routes every lead: camera 72.8 mm, VTX 10.5, receiver coax 41.7, GPS 14.9,
   battery 23.5, servos 56.6 / 57.0.
   - At first each servo lead touched the nearest motor lead by 0.3 mm. That was where it
@@ -317,6 +319,19 @@ cell, which neither the model nor the CAD offers.
   - The motor channel now also dips wherever it runs within the dip's reach of the servo's
     slot (pod_abs_v4's channels are unchanged). One touch is left, 0.05 mm, under the
     router's 0.35 mm voxel.
+- **Rerouted (`wing_cad.motor_route`).** The keel-merge route above, like the straight short
+  route, ran through the elevon's inboard end. `motor_keepout` (the servo, its horn swept
+  through the elevon's whole throw, and the elevon's footprint, each with 2 mm of wall) now
+  rules that out. With no straight way past, the leads go one waypoint round the front of the
+  servo: 6 mm of keel, a 130 deg turn, 138.6 mm of channel to the board. They no longer cross
+  the servo's slot, so there are no dips.
+  - `sim.wire_views` cuts square to the leads: each lead is held (0.60-0.62 mm mouth) from the
+    keel to the bay wall. Past it they lie loose in the bay, under the cover.
+  - `sim.harness` still finds a way for every lead with no crossings (servos 57.6 / 56.8 mm,
+    room +0.00). The servo and motor leads come within 0.03 mm only on the board, at their pads.
+  - The servo ribbon is held in the notch and the belly slot (1.88-1.92 mm way out against its
+    2.5 mm width; 2.10 at the run-out). It isn't held in the 4 mm side channel it shares with the
+    battery lead.
 - Not printed or flown. The sim config is written; its eeprom name is the default `wing.bin`.
 
 ### The strip model's sweep law favours sweep

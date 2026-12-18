@@ -142,9 +142,10 @@ Features, after the Onshape "Flying Wing" part studio:
                    through a notch at the bottom of its cup, over the flush
                    bottom radial screw, and each goes into its own channel
                    (MOTOR_WIRES of them, MOTOR_CHANNEL wide on its pitch):
-                   along the nacelle's keel to where it merges into the
-                   belly, round a MOTOR_TURN_R turn inboard, and straight to
-                   the FC pocket, up a notch in its wall.  Each is cut
+                   a little way along the nacelle's keel, round a
+                   MOTOR_TURN_R turn inboard across its flank, and the
+                   short way, straight, to the FC pocket, up a notch in its
+                   wall (motor_route).  Each is cut
                    square to the skin (_skin_channel: a ruled loft of its
                    section along the path), MOTOR_WIRE + MOTOR_HOLD deep,
                    a MOTOR_LIP lip on its upper wall narrowing the mouth by
@@ -162,7 +163,10 @@ Features, after the Onshape "Flying Wing" part studio:
                    their inboard ends: the servo leads, from the battery bay's lead channel
                    (SERVO_LEAD_JOIN aft of the cell's forward end) to each
                    servo, at that channel's height until it is out through
-                   the bay's wall
+                   the bay's wall; its long leg, across the pod's flank, cut
+                   square to the skin with a lip on each wall, as the motor
+                   leads' are (servo_wires models the ribbon in it for
+                   sim.wire_views)
 Not reproduced: chamfers and fillets.
 """
 
@@ -292,7 +296,8 @@ PADS = ((2.7, 6.3), (-2.25, 2.25))   # the leads' pads, motor y, z: mid-edge on 
 # the pads and the leads' notch: everything about the shaft) turned about the
 # shaft this far from where the drawing has them, outboard toward up
 # (pod_abs_v4): the pads from inboard to straight down, so the leads leave
-# the cup under the nacelle and run aft along its keel (motor_lead_path).
+# the cup under the nacelle and run aft along its keel (motor_lead_path)
+# before they turn inboard.
 # Inboard, at the leading edge's height, they met the leading edge head on
 # and had to wrap round its nose to the belly.  One radial screw is then
 # straight down, under the leads: its head is flush, the leads lie over it.
@@ -337,10 +342,26 @@ MOTOR_MOUTH = 0.45        # the mouth this much narrower than the channel: 0.55 
 MOTOR_LIP = 0.6           # the lip's height up from the skin (SLOT_LIP)
 MOTOR_HOLD = 0.4          # the channel this much deeper than the wire (SLOT_HOLD):
                           # the wire's far side presses on the lip
-MOTOR_TURN_R = 6.0        # the middle channel's radius where it turns off the keel
-MOTOR_TURN_LEGS = 3       # ...in this many straight legs
-MOTOR_KEEL_MERGE = 0.3    # the keel run ends where the nacelle's keel is within
-                          # this of the belly (motor_keel_turn)
+MOTOR_TURN_R = 8.0        # the middle channel's radius where it turns off the keel
+MOTOR_TURN_STEP = 10.0    # ...in straight legs turning this many deg each
+MOTOR_KEEL_MERGE = 0.3    # the keel run ends at the latest where the nacelle's keel
+                          # is within this of the belly (motor_keel_turn)
+# The leads take the short way (motor_route): off the keel as soon as the
+# turn can leave it, straight at the board.  pod_abs_v4 first ran them back
+# along the keel until it had merged into the belly and turned there, then
+# forward again to the board: 117 mm of channel where ~95 do.  The turn may
+# cross the nacelle's flank, cut square to it like the rest.
+MOTOR_KEEL_MIN = 2.0      # the keel leg at least this long: the channel runs straight
+                          # out through the nacelle's front
+MOTOR_FLANK = 0.8         # a channel on the nacelle no further off its keel than this
+                          # of its radius (53 deg up its side) ...
+MOTOR_LE_SETBACK = 4.0    # ...or this far behind the leading edge (the wing 5 mm deep
+                          # there on pod_abs, the channel ~2.1 with its skin)
+MOTOR_SERVO_WALL = 2.0    # and this clear of the servo, its horn's swept path and the
+                          # elevon (motor_keepout): FPV v5's straight run went through
+                          # the direct-drive horn's notch, and its first route, turning
+                          # where the keel merges, across the elevon's inboard end
+MOTOR_VIA_STEP = 2.0      # mm, the grid a waypoint round the keep-out is sought on
 SERVO_SLOT = (2.5, 0.7)   # the servo's flat lead, lying flat: the bundle measured 2.5 x
                           # 0.7 (2026-12-06), the slot that wide inside, its own lips
                           # (SERVO_LIP) and the lead wholly behind them
@@ -1554,16 +1575,18 @@ def _resample(xy, step):
     return np.array(out)
 
 
-def _skin_frames(d, xy, step=SKIN_STEP, max_x=None):
+def _skin_frames(d, xy, step=SKIN_STEP, max_x=None, near=None):
     """Points on the lower skin along the plan polyline ``xy`` (resampled
     every ``step``), and at each a frame square to the skin: (P (N, 3), t
     the way along it, n into the part, a = n x t across it).  ``max_x``: the
     skin is taken no further forward than that (where the channel runs out
-    through a face)."""
+    through a face), within ``near`` = (y, half width) of that face only, if
+    given (a route may pass forward of a nacelle's front elsewhere)."""
     q = _resample(xy, step)
     qq = q.copy()
+    face = np.ones(len(q), bool) if near is None else np.abs(q[:, 1] - near[0]) <= near[1]
     if max_x is not None:
-        qq[:, 0] = np.minimum(qq[:, 0], max_x)
+        qq[:, 0] = np.where(face, np.minimum(qq[:, 0], max_x), qq[:, 0])
     h = 0.4
     lo = _surfaces(d, qq[:, 0], qq[:, 1])[0]
     lx = (_surfaces(d, qq[:, 0] + h, qq[:, 1])[0] - _surfaces(d, qq[:, 0] - h, qq[:, 1])[0]) / (2 * h)
@@ -1571,7 +1594,7 @@ def _skin_frames(d, xy, step=SKIN_STEP, max_x=None):
     if max_x is not None:
         # past the face: the frame of the last section short of it, carried
         # straight on (a frame turning through the face fails the booleans)
-        past = q[:, 0] > max_x - 0.5
+        past = (q[:, 0] > max_x - 0.5) & face
         if past.any() and (~past).any():
             j = np.nonzero(~past)[0][-1]
             lo[past], lx[past], ly[past] = lo[j], lx[j], ly[j]
@@ -1605,7 +1628,7 @@ def _through(d, P, n):
 
 
 def _skin_channel(bd, d, xy, width, depth, mouth, lip_h, up=None, max_x=None, boxes=None,
-                  skip=0.0, dips=()):
+                  skip=0.0, dips=(), split=False, near=None):
     """A channel cut square to the lower skin along the plan polyline xy
     (pod_abs_v4's motor leads): its cross-section, in the plane square to
     the way it runs, ``width`` across, ``depth`` into the part from the
@@ -1616,9 +1639,11 @@ def _skin_channel(bd, d, xy, width, depth, mouth, lip_h, up=None, max_x=None, bo
     layers under it where it runs level.  One ruled loft through sections
     SKIN_STEP apart, so there are no overlapping legs whose slivers fail the
     booleans.  ``skip``: it starts that far along xy.  ``dips``: where it
-    goes that much deeper (motor_dips).  ``boxes`` gets it as oriented boxes
-    ~8 mm long.  Returns the solid."""
-    P, t, n, a = _skin_frames(d, xy, max_x=max_x)
+    goes that much deeper (motor_dips).  ``split``: the narrowing shared
+    between the walls as _lip_sides shares it for the channel as it prints
+    (the servo's flat lead, held by both its edges), not all on one.
+    ``boxes`` gets it as oriented boxes ~8 mm long.  Returns the solid."""
+    P, t, n, a = _skin_frames(d, xy, max_x=max_x, near=near)
     s_ = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(P[:, :2], axis=0), axis=1))]
     keep = s_ >= skip - 1e-9
     P, t, n, a, s_ = P[keep], t[keep], n[keep], a[keep], s_[keep]
@@ -1629,9 +1654,23 @@ def _skin_channel(bd, d, xy, width, depth, mouth, lip_h, up=None, max_x=None, bo
         lean = sum(float(np.dot(a_, up(tuple(p_[:2])))) for a_, p_ in zip(a, P))
         side = -1.0 if lean > 0 else 1.0          # the lip on the wall lower as it prints
     w, m, O = 0.5 * width, mouth, SKIN_OUT
+    n_lo, n_hi = 0.0, m
+    if split and up is not None:
+        # one choice for the whole channel (the sections' outlines must match
+        # for the loft): by its mean across direction, the way it prints
+        a_mean = np.mean(a, axis=0) * side
+        n_lo, n_hi = _lip_sides(m, a_mean / np.linalg.norm(a_mean), up(tuple(np.mean(P[:, :2], axis=0))))
+    elif split:
+        n_lo = n_hi = 0.5 * m
     wires = []
     for P_, n_, a_, D_ in zip(P, n, a, D):
-        prof = [(-w, -O), (w - m, -O), (w - m, lip_h), (w, lip_h), (w, D_), (-w, D_)]
+        if n_lo > 0.0 and n_hi > 0.0:
+            prof = [(-w + n_lo, -O), (w - n_hi, -O), (w - n_hi, lip_h), (w, lip_h), (w, D_), (-w, D_),
+                    (-w, lip_h), (-w + n_lo, lip_h)]
+        elif n_lo > 0.0:
+            prof = [(-w + n_lo, -O), (w, -O), (w, D_), (-w, D_), (-w, lip_h), (-w + n_lo, lip_h)]
+        else:
+            prof = [(-w, -O), (w - n_hi, -O), (w - n_hi, lip_h), (w, lip_h), (w, D_), (-w, D_)]
         pts = [P_ + side * u * a_ + v * n_ for u, v in prof]
         wires.append(bd.Wire.make_polygon([tuple(map(float, q)) for q in pts], close=True))
     cut = bd.Solid.make_loft(wires, ruled=True)
@@ -1687,6 +1726,12 @@ def with_nacelles(d, L, wing, r=None):
         return out
     print("nacelle fillet: none fit, left sharp")
     return body
+
+
+def nacelle_face(L, sgn):
+    """(y, half width) of one nacelle's front face (sgn = 1: y < 0), for
+    _skin_frames' ``near``."""
+    return (-sgn * abs(L["motor"]["y"]), nacelle_max_radius() + 1.0)
 
 
 def nacelle_front(L):
@@ -2457,7 +2502,7 @@ def lead_channels(bd, d, L, T, sgn, deep, fc_top, lead_top, bw, Ts, boxes=None):
         # ...and along it, square to it
         out.append(_skin_channel(bd, d, path, MOTOR_CHANNEL[0], MOTOR_WIRE + MOTOR_HOLD,
                                  MOTOR_MOUTH, MOTOR_LIP, up=up, max_x=nacelle_front(L) - 0.2,
-                                 boxes=boxes, skip=hold - 0.5 * MOTOR_CHANNEL[0],
+                                 near=nacelle_face(L, sgn), boxes=boxes, skip=hold - 0.5 * MOTOR_CHANNEL[0],
                                  dips=motor_dips(d, L, sgn, path, bw, Ts)))
     # from the foot of the notch the lead comes down the bay's wall in
     # (body_cuts_and_adds), square out from the wall, then for the servo, at
@@ -2468,10 +2513,16 @@ def lead_channels(bd, d, L, T, sgn, deep, fc_top, lead_top, bw, Ts, boxes=None):
     # where it leaves the servo it is at the body's mid-depth: the slot reaches
     # up to it along the run-out from the end face
     end_top = _servo_point(Ts, (ex, ey, 0.0))[2] + 0.5 * SERVO_SLOT[1] + SERVO_LIP
-    return out + _wire(bd, d, [a, side, out_, b], deep, *SERVO_SLOT, -1e6, boxes=boxes,
-                       mouth=SLOT_MOUTH["servo"], up=up, end_top=end_top,
-                       end_hold=SERVO_LEAD_RUNOUT + 0.5 * SERVO_SLOT[0],
-                       lip_h=SERVO_LIP, deeper=SERVO_LIP)
+    # the leg out to the run-out crosses the pod's flank: cut square to the
+    # skin, as the motor leads' are (cut straight up, its lips there were
+    # ledges the ribbon slid past: sim.wire_views); the short leg out of the
+    # bay's wall and the run-out up to the servo's end face, upright
+    kw = dict(boxes=boxes, mouth=SLOT_MOUTH["servo"], up=up, lip_h=SERVO_LIP, deeper=SERVO_LIP)
+    return (out + _wire(bd, d, [a, side], deep, *SERVO_SLOT, -1e6, **kw)
+            + [_skin_channel(bd, d, [side, out_], SERVO_SLOT[0], SERVO_SLOT[1] + SERVO_LIP,
+                             SLOT_MOUTH["servo"], SERVO_LIP, up=up, boxes=boxes, split=True)]
+            + _wire(bd, d, [out_, b], deep, *SERVO_SLOT, -1e6, end_top=end_top,
+                    end_hold=SERVO_LEAD_RUNOUT + 0.5 * SERVO_SLOT[0], **kw))
 
 
 def _cell_roof(L):
@@ -2545,26 +2596,206 @@ def motor_keel_turn(d, L):
     return float(xs[merged[0]] if len(merged) else xs[-1])
 
 
+def _fillet(a, w, b, r, step_deg):
+    """The corner a-w-b of a plan polyline rounded to radius r (legs
+    permitting): the points that replace w."""
+    u0, u1 = (w - a) / np.linalg.norm(w - a), (b - w) / np.linalg.norm(b - w)
+    turn = np.arccos(np.clip(u0 @ u1, -1.0, 1.0))
+    if turn < 1e-3:
+        return [w]
+    t = min(r * np.tan(0.5 * turn), 0.45 * np.linalg.norm(w - a), 0.45 * np.linalg.norm(b - w))
+    rr = t / np.tan(0.5 * turn)
+    p0, p1 = w - u0 * t, w + u1 * t
+    left = u0[0] * u1[1] - u0[1] * u1[0] > 0
+    n0 = np.array([-u0[1], u0[0]]) * (1.0 if left else -1.0)
+    c = p0 + n0 * rr
+    a0, a1 = np.arctan2(*(p0 - c)[::-1]), np.arctan2(*(p1 - c)[::-1])
+    da = (a1 - a0 + np.pi) % (2.0 * np.pi) - np.pi
+    n = max(2, int(np.ceil(np.degrees(abs(da)) / step_deg)) + 1)
+    return [c + rr * np.array([np.cos(a0 + da * f), np.sin(a0 + da * f)]) for f in np.linspace(0.0, 1.0, n)]
+
+
+def _motor_route(d, L, k, via=None):
+    """The route with a keel leg ``k`` long: (plan points, |y| positive,
+    inboard end first; the arc's centre; the angle it turns through, rad).
+    From the pad, straight (by way of ``via``, the corner there rounded to
+    MOTOR_TURN_R, if given) to where it meets the turn tangentially, round
+    MOTOR_TURN_R on to the keel, along it to just past the nacelle's
+    front."""
+    import airfoil.airfoil_model as am
+    fc, m = L["fc"], L["motor"]
+    ps = float(fc.get("plugSide", 1))
+    pad = np.array([fc["x"] - ps * am.FC_MOTOR_PAD[1] * 1e3, am.FC_MOTOR_PAD[0] * 1e3])
+    xf, ym, R = nacelle_front(L), abs(m["y"]), MOTOR_TURN_R
+    C = np.array([xf - k, ym - R])
+    aim = pad if via is None else np.asarray(via, float)
+    v = aim - C
+    D = float(np.linalg.norm(v))
+    # leaving the keel aft, it turns anticlockwise (x, |y|) about C, inboard,
+    # until it heads straight at the pad (or the waypoint)
+    th = np.arctan2(v[1], v[0]) - np.arccos(min(R / max(D, 1e-9), 1.0))
+    while th < 0.5 * np.pi:
+        th += 2.0 * np.pi
+    turn = th - 0.5 * np.pi
+    qs = np.linspace(0.5 * np.pi, th, max(2, int(np.ceil(np.degrees(turn) / MOTOR_TURN_STEP)) + 1))
+    arc = [C + R * np.array([np.cos(q), np.sin(q)]) for q in qs]
+    mid = [] if via is None else _fillet(pad, aim, arc[-1], R, MOTOR_TURN_STEP)
+    pts = [pad] + mid + arc[::-1] + [np.array([xf + 1.0, ym])]
+    return pts, C, turn
+
+
+def motor_keepout(d, L):
+    """Where the motor leads' channels may not go, in plan, |y| positive (a
+    shapely polygon): the servo and its horn, the horn swept through the
+    elevon's throw about the hinge, and the elevon (from its inboard end's
+    gap, aft of the hinge's knuckle), MOTOR_SERVO_WALL round them all."""
+    from shapely.geometry import MultiPoint, Polygon
+    from shapely.ops import unary_union
+    from sim import components as comp
+    T = placements(d, L)
+    hp, ha, aft, e0, e1 = hinge_frame(d, 1)
+    ha = ha / np.linalg.norm(ha)
+    pts = []
+    for name in ("servo", "servo_horn"):
+        v = comp.transform(comp.read_stl(os.path.join(comp.DIR, f"{name}.stl")), T[name]).reshape(-1, 3)
+        if name == "servo":
+            pts.append(v)
+            continue
+        for deg in np.linspace(-d.get("elevonMaxDeg", 30.0), d.get("elevonMaxDeg", 30.0), 7):
+            q = np.radians(deg)
+            r = v - hp
+            # Rodrigues about the hinge axis
+            pts.append(hp + r * np.cos(q) + np.cross(ha, r) * np.sin(q)
+                       + np.outer(r @ ha, ha) * (1.0 - np.cos(q)))
+    v = np.vstack(pts)
+    servo = MultiPoint([(float(x), float(-y)) for x, y in v[:, :2]]).convex_hull
+    fwd = knuckle_radius(d) + HINGE_GAP
+    a2 = np.array([ha[0], ha[1]])
+    a2 /= np.linalg.norm(a2)
+    af2 = np.array([aft[0], aft[1]])
+    af2 /= np.linalg.norm(af2)
+    p2 = np.array([hp[0], hp[1]])
+    corners = [p2 + a2 * s + af2 * t for s, t in ((e0 - SPAN_GAP, -fwd), (e1 + SPAN_GAP, -fwd),
+                                                    (e1 + SPAN_GAP, 400.0), (e0 - SPAN_GAP, 400.0))]
+    elevon = Polygon([(float(x), float(-y)) for x, y in corners])
+    return unary_union([servo, elevon]).buffer(MOTOR_SERVO_WALL)
+
+
+def _le_line(d, L):
+    """The leading edge, x at |y| (mm), as an interpolating function."""
+    ys = np.arange(0.0, abs(L["motor"]["y"]) + 60.0, 1.0)
+    xs = np.array([-surface_le(d, y) for y in ys])
+    return lambda y: np.interp(np.abs(y), ys, xs)
+
+
+def _motor_route_ok(d, L, pts, keepout=None, le=None):
+    """Whether each of the motor leads' channels along the route (|y|
+    positive) lies on the nacelle's underside (within MOTOR_FLANK of its
+    radius of the keel) or MOTOR_LE_SETBACK behind the leading edge, and
+    clear of ``keepout`` (motor_keepout)."""
+    from shapely.geometry import LineString
+    m = L["motor"]
+    xf, ym = nacelle_front(L), abs(m["y"])
+    le = _le_line(d, L) if le is None else le
+    x_le = float(le(ym))
+    q = _resample(np.asarray(pts, float), 0.5)
+    t = np.gradient(q, axis=0)
+    t /= np.linalg.norm(t, axis=1)[:, None]
+    nrm = np.c_[-t[:, 1], t[:, 0]]
+    for off in (np.arange(MOTOR_WIRES) - 0.5 * (MOTOR_WIRES - 1)) * MOTOR_CHANNEL[1]:
+        c = q + off * nrm
+        x, s = c[:, 0], c[:, 1]
+        r = nacelle_radius(x, xf, x_le)
+        ok = (((x > xf - 0.5) & (np.abs(s - ym) <= nacelle_max_radius()))
+              | (np.abs(s - ym) + 0.5 * MOTOR_CHANNEL[0] <= MOTOR_FLANK * r)
+              | (x <= le(s) - MOTOR_LE_SETBACK))
+        if not ok.all():
+            return False
+        if keepout is not None and LineString(c).distance(keepout) < 0.5 * MOTOR_CHANNEL[0]:
+            return False
+    return True
+
+
+_ROUTES = {}
+
+
+def motor_route(d, L):
+    """The motor leads' route, |y| positive: (plan points, inboard end first;
+    the turn's centre; the keel leg's length; the angle it turns through):
+    the shortest whose channels all lie on the nacelle's underside or far
+    enough behind the leading edge, clear of the servo, its horn and the
+    elevon (_motor_route_ok).  A straight run from the board with the
+    shortest keel leg that does (from MOTOR_KEEL_MIN, 0.5 mm steps, up to
+    twice the way to where the keel merges into the belly, motor_keel_turn);
+    else by way of one waypoint (a MOTOR_VIA_STEP grid round the keep-out);
+    else turning where the keel merges, as pod_abs_v4 first did, and saying
+    so."""
+    key = (id(d), json.dumps(L["motor"], sort_keys=True, default=float),
+           json.dumps(L["fc"], sort_keys=True, default=float))
+    if key in _ROUTES:
+        return _ROUTES[key]
+    xf = nacelle_front(L)
+    k_merge = max(MOTOR_KEEL_MIN, xf - motor_keel_turn(d, L))
+    keep = motor_keepout(d, L)
+    le = _le_line(d, L)
+    ks = np.arange(MOTOR_KEEL_MIN, 2.0 * k_merge + 1e-9, 0.5)
+    out = None
+    for k in ks:
+        pts, C, turn = _motor_route(d, L, k)
+        if _motor_route_ok(d, L, pts, keep, le):
+            out = (pts, C, float(k), turn)
+            break
+    if out is None:
+        from shapely.geometry import Point
+        length = lambda p: float(np.sum(np.linalg.norm(np.diff(np.asarray(p), axis=0), axis=1)))
+        pad = _motor_route(d, L, MOTOR_KEEL_MIN)[0][0]
+        ym = abs(L["motor"]["y"])
+        # waypoints between the board and the nacelle, ahead of the keep-out
+        # or behind it, the shortest way round first
+        front = np.array([xf, ym])
+        best = None
+        cands = []
+        for vx in np.arange(min(pad[0], xf) - 40.0, max(pad[0], xf) + 40.0, MOTOR_VIA_STEP):
+            for vs in np.arange(pad[1] + 10.0, ym - MOTOR_TURN_R, MOTOR_VIA_STEP):
+                if vx > le(vs) - MOTOR_LE_SETBACK or keep.contains(Point(vx, vs)):
+                    continue
+                w = np.array([vx, vs])
+                cands.append((float(np.linalg.norm(w - pad) + np.linalg.norm(front - w)), w))
+        cands.sort(key=lambda c: c[0])
+        for bound, w in cands:
+            if best is not None and bound >= best[0]:
+                break
+            for k in np.arange(MOTOR_KEEL_MIN, k_merge + 1e-9, 2.0):
+                pts, C, turn = _motor_route(d, L, k, via=w)
+                ln = length(pts)
+                if best is not None and ln >= best[0]:
+                    continue
+                if _motor_route_ok(d, L, pts, keep, le):
+                    best = (ln, (pts, C, float(k), turn))
+                    break
+        if best is not None:
+            out = best[1]
+    if out is None:
+        print("motor_route: no route clear of the servo and elevon; turning where the keel merges")
+        pts, C, turn = _motor_route(d, L, k_merge)
+        out = (pts, C, float(k_merge), turn)
+    _ROUTES[key] = out
+    return out
+
+
 def motor_lead_path(d, L, sgn):
     """The motor leads' path in plan (sgn = 1: y < 0), CAD mm, the middle
     wire's channel (MOTOR_CHANNEL): from the pad on the motor's side of the
     board's motor arm, inboard end first, out through the FC pocket's wall
-    and straight across the belly to where it turns (MOTOR_TURN_R) on to
-    the nacelle's keel (motor_keel_turn), then along the keel to just past
-    the nacelle's front, where the leads come down out of the motor mount's
-    cup (MOTOR_CLOCK_DEG: the pads face down).  (airfoil_model.
-    motor_lead_route still goes by the leading edge.)"""
-    import airfoil.airfoil_model as am
-    fc, m = L["fc"], L["motor"]
-    wing_y = lambda ay: -sgn * ay
-    ps = float(fc.get("plugSide", 1))
-    pad = (fc["x"] - ps * am.FC_MOTOR_PAD[1] * 1e3, wing_y(am.FC_MOTOR_PAD[0] * 1e3))
-    ym, R = abs(m["y"]), MOTOR_TURN_R
-    xt = motor_keel_turn(d, L)
-    # the turn: aft along the keel, then inboard
-    arc = [(xt - R * np.sin(q), wing_y(ym - R * (1.0 - np.cos(q))))
-           for q in np.radians(np.linspace(0.0, 90.0, MOTOR_TURN_LEGS + 1))]
-    return [pad] + arc[::-1] + [(nacelle_front(L) + 1.0, wing_y(ym))]
+    and straight across the belly, the shortest way to the turn
+    (MOTOR_TURN_R, tangent to it) on to the nacelle's keel, then along the
+    keel to just past the nacelle's front, where the leads come down out of
+    the motor mount's cup (MOTOR_CLOCK_DEG: the pads face down).  The turn
+    is as far forward as leaves the channels on the nacelle's underside or
+    behind the leading edge (motor_route).  (airfoil_model.motor_lead_route
+    still goes by the leading edge.)"""
+    pts = motor_route(d, L)[0]
+    return [(float(x), float(-sgn * s)) for x, s in pts]
 
 
 def motor_comb_width():
@@ -2614,7 +2845,7 @@ def motor_wires(d, L, sgn):
     x_front = nacelle_front(L)
     out = [None] * len(paths)
     for k, j in enumerate(order):
-        P, t, n, a = _skin_frames(d, paths[j], max_x=x_front - 0.2)
+        P, t, n, a = _skin_frames(d, paths[j], max_x=x_front - 0.2, near=nacelle_face(L, sgn))
         dips = motor_dips(d, L, sgn, paths[j])
         D = np.clip(_through(d, P, n) - SLOT_SKIN_MIN, MOTOR_LIP + 0.2,
                     MOTOR_WIRE + MOTOR_HOLD + _dip(P, dips))
@@ -2630,6 +2861,116 @@ def motor_wires(d, L, sgn):
                           [x_pad, py, pz]])
         out[j] = np.vstack([top, chan, under])
     return out
+
+
+SERVO_STRANDS = 3         # the servo's lead: a flat ribbon of three, SERVO_SLOT across
+
+
+def servo_wires(d, L, sgn):
+    """The servo's lead as it lies (for the wire views: sim.wire_views), its
+    MOTOR_WIRES strands side by side, SERVO_SLOT[0] across them and
+    SERVO_SLOT[1] thick: from the board's end of the bay's side channel,
+    pressed flat against the channel's roof (the battery lead's channel's,
+    where the two share it: body_cuts_and_adds), aft to where it joins
+    (_servo_lead_join), out into the notch in the bay's side wall, flat
+    against its back, down it to the belly, then flat against the roof of
+    its slot (lead_channels: the slot's own depth over the skin, at least
+    the servo exit's height over the run-out) to the corner of the servo's
+    end face, and into it.  Returns ([(N, 3) array] the strands, the
+    centreline (N, 3), its arc length at each landmark {"join", "foot",
+    "side", "out", "exit"})."""
+    import airfoil.airfoil_model as am
+    from sim import components as comp
+    b, fc = L["battery"], L["fc"]
+    P = _pitch(_pivots(L)["battery"], b["pitchDeg"])
+    to_wing = lambda q: (P @ [q[0], q[1], q[2], 1.0])[:3]
+    wing_y = lambda ay: -sgn * ay
+    bw = 0.5 * BAY_W
+    sw, st = SERVO_SLOT
+    sd = st + SERVO_LIP
+    top_b = _cell_roof(L)
+    half = 0.5 * st
+    xj = _servo_lead_join(d, L)
+    # the battery lead's run along the side, which the servo's shares
+    lead_l = am.BATTERY_LEAD_LENGTH * 1e3
+    fwd = abs(fc["x"] - b["xFwd"]) < abs(fc["x"] - b["xAft"])
+    x_end = b["xFwd"] if fwd else b["xAft"]
+    x_in = x_end - lead_l if fwd else x_end + lead_l
+    bat_lo, bat_hi = min(x_in, fc["x"]), max(x_in, fc["x"])
+    bat_h = am.BATTERY_LEAD_HEIGHT * 1e3 + SLOT_HOLD
+    centre, across = [], []
+    # the side channel, from the board's end back to the join
+    ay = bw - 0.5 * sw
+    for x in np.linspace(fc["x"], xj, max(2, int(abs(fc["x"] - xj) / 0.5) + 1)):
+        roof = top_b + (max(sd, bat_h) if bat_lo <= x <= bat_hi else sd)
+        centre.append(to_wing((x, wing_y(ay), roof - half)))
+        across.append(P[:3, :3] @ [0.0, 1.0, 0.0])
+    s_join = len(centre) - 1
+    # into the notch, flat against its back, and down it to the belly
+    yn = bw + sd - half
+    z_top = top_b + sd - half
+    a, side, out_, bexit = [np.asarray(q, float) for q in servo_lead_plan(d, L, sgn)]
+    lo_a = float(_surfaces(d, [a[0]], [a[1]])[0][0])
+    foot_z = lo_a + sd - half
+    for z in np.linspace(z_top, foot_z, 8):
+        p = to_wing((xj, wing_y(yn), 0.0))
+        centre.append(np.array([p[0], p[1], z]))
+        across.append(np.array([1.0, 0.0, 0.0]))
+    s_foot = len(centre) - 1
+    # along the slot, flat against its roof
+    Ts = np.diag([1.0, sgn, 1.0, 1.0]) @ placements(d, L)["servo"]
+    ex, ey = comp.SERVO_WIRE_EXIT
+    end_top = _servo_point(Ts, (ex, ey, 0.0))[2] + 0.5 * st + SERVO_LIP
+    end_hold = SERVO_LEAD_RUNOUT + 0.5 * sw
+    legs = [a, side, out_, bexit]
+    total = sum(float(np.linalg.norm(q - p)) for p, q in zip(legs[:-1], legs[1:]))
+    gone, marks = 0.0, []
+    for k, (p0, p1) in enumerate(zip(legs[:-1], legs[1:])):
+        run = float(np.linalg.norm(p1 - p0))
+        u = (p1 - p0) / max(run, 1e-9)
+        w = np.array([-u[1], u[0], 0.0])
+        if k == 1:
+            # square to the skin (lead_channels' _skin_channel): against the
+            # roof, the channel's own depth or what the part leaves
+            Pk, tk, nk, ak = _skin_frames(d, [p0, p1])
+            Dk = np.clip(_through(d, Pk, nk) - SLOT_SKIN_MIN, SERVO_LIP + 0.2, sd)
+            for P_, n_, a_, D_ in list(zip(Pk, nk, ak, Dk))[1:]:
+                centre.append(P_ + n_ * (D_ - half))
+                across.append(a_)
+            gone += run
+            marks.append(len(centre) - 1)
+            continue
+        ss = np.linspace(0.0, run, max(2, int(run / 0.5) + 1))[(1 if k == 0 else 1):]
+        xy = p0 + np.outer(ss, u)
+        # the roof at either edge (lead_channels follows the skin across the
+        # slot): the ribbon lies flat against it, leaning with it
+        roofs = []
+        for f in (-0.5, 0.5):
+            q_ = xy + f * sw * w[:2]
+            lo, upz = _surfaces(d, q_[:, 0], q_[:, 1])
+            r_ = _slot_roof(lo, upz, st, SERVO_LIP, SERVO_LIP)
+            roofs.append(np.where(total - (gone + ss) <= end_hold, np.maximum(r_, end_top), r_))
+        for q, z0, z1 in zip(xy, *roofs):
+            lean = np.array([sw * w[0], sw * w[1], z1 - z0])
+            lean /= np.linalg.norm(lean)
+            down = np.cross(lean, np.array([u[0], u[1], 0.0]))
+            down = down if down[2] < 0 else -down
+            centre.append(np.array([q[0], q[1], 0.5 * (z0 + z1)]) + half * down / np.linalg.norm(down))
+            across.append(lean)
+        gone += run
+        marks.append(len(centre) - 1)
+    # ...and into the servo
+    centre.append(_servo_point(Ts, (ex, ey + 2.0, 0.0)))
+    across.append(across[-1])
+    C = np.array(centre)
+    W = np.array(across)
+    W /= np.linalg.norm(W, axis=1)[:, None]
+    pitch = (sw - st) / max(SERVO_STRANDS - 1, 1)
+    strands = [C + (k - 0.5 * (SERVO_STRANDS - 1)) * pitch * W for k in range(SERVO_STRANDS)]
+    s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
+    at = {"join": s[s_join], "foot": s[s_foot], "side": s[marks[0]], "out": s[marks[1]],
+          "exit": s[marks[2]]}
+    return strands, C, at
 
 
 def lead_report(d, L):
@@ -4131,7 +4472,7 @@ def motor_channel_tests(d, L, pieces):
     bd = _bd()
     m = L["motor"]
     y_m = -abs(m["y"])
-    x_turn = motor_keel_turn(d, L)
+    x_turn = float(motor_route(d, L)[1][0])          # where the turn leaves the keel
     x_le = -surface_le(d, abs(m["y"]))
     big = 200.0
     box = lambda x0, x1, y0, y1: bd.Pos(0.5 * (x0 + x1), 0.5 * (y0 + y1), 0.0) * bd.Box(x1 - x0, y1 - y0, big)
@@ -4148,10 +4489,15 @@ def motor_channel_tests(d, L, pieces):
         return max(got, key=lambda c_: c_.volume) if got else None
     out = {"nacelle": cut(box(x_turn - MOTOR_TURN_R - TEST_MARGIN, nacelle_front(L) + 0.01,
                               y_m - r, y_m + MOTOR_TURN_R + r))}
+    # 15 mm of the longest straight leg, as near the nacelle as it allows
     path = np.asarray(motor_lead_path(d, L, 1.0))
-    ya = y_m + MOTOR_TURN_R + r + 10.0
-    xa = float(np.interp(ya, path[1::-1, 1], path[1::-1, 0]))
-    out["run"] = cut(box(xa - 8.0, x_le + 0.01, ya, ya + 15.0))
+    j = int(np.argmax(np.linalg.norm(np.diff(path, axis=0), axis=1)))
+    (xa0, ya0), (xa1, ya1) = path[j], path[j + 1]
+    lo_y, hi_y = min(ya0, ya1), max(ya0, ya1)
+    ya = float(np.clip(y_m + MOTOR_TURN_R + r + 10.0, lo_y, max(lo_y, hi_y - 15.0)))
+    xa = float(np.interp(ya, [ya0, ya1] if ya0 < ya1 else [ya1, ya0], [xa0, xa1] if ya0 < ya1 else [xa1, xa0]))
+    x1 = max(-surface_le(d, abs(ya)), -surface_le(d, abs(ya + 15.0)), xa + 8.0)
+    out["run"] = cut(box(xa - 8.0, x1 + 0.01, ya, ya + 15.0))
     return out
 
 

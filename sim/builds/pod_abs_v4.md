@@ -22,24 +22,47 @@ reinforcement), `sim/wing_cad.py`, `sim/orca_project.py`, `sim/wire_views.py`.
 The motor is turned 90 deg on its spigot (`wing_cad.MOTOR_CLOCK_DEG`), so its pads face down.
 The leads leave the mount's cup through a notch at its bottom, run over the bottom radial
 screw (counterbored flush) under the sleeve, and each goes into its own channel. The channels
-run along the nacelle's keel to where it merges into the belly, turn inboard on a 6 mm
-radius, and run straight to the FC pocket. There they come up a notch in the pocket's wall.
-The routed lead is 141 mm from pad to the top of the notch; v3's was 105 mm, so the leads need
-splicing longer.
+run 2 mm along the nacelle's keel, turn inboard on an 8 mm radius across the nacelle's flank,
+and run straight to the FC pocket, tangent to the turn (`wing_cad.motor_route`). There they
+come up a notch in the pocket's wall. The routed lead is 128 mm from pad to the top of the
+notch (103 mm of channel); v3's was 105 mm.
+
+The first v4 ran the channels 15.5 mm aft along the keel to where it merged into the belly,
+turned there and came forward again to the board: 141 mm. The turn is now as far forward as
+keeps every channel on the nacelle's underside (within 0.8 of its radius of the keel) or 4 mm
+behind the leading edge (`MOTOR_FLANK`, `MOTOR_LE_SETBACK`), where the wing is 5 mm deep.
 
 Each channel is cut square to the skin it runs in (`_skin_channel`), not straight up. Cut
 straight up, the lips on the pod's steep flank came out as slanted ledges that a lead slides
 past.
 
-`sim.wire_views` models the three leads as 0.85 mm tubes along their channels. It writes
-`sim/cad_out/pod_abs_v4/wires/`:
+The servo's lead, a flat 2.5 x 0.7 mm ribbon, runs from the board along a channel in the
+bay's roof beside the cell, down a notch in the bay's side wall, and along a slot in the belly
+to the corner of the servo's end face. Its slot's long leg crosses the pod's flank. That leg
+was cut straight up, like the motor channels in v3, and the ribbon there lay in a slanted
+slot with nothing in front of it: a way out 3.7 mm wide against its 2.5. That leg is now cut
+square to the skin too, with a 0.3 mm lip on each wall (`_skin_channel(split=True)`).
 
-- `sections.png`: cuts square to the leads at eight stations.
-- `oblique.png`: off-axis renders of the nacelle, the turn, the run and the FC end.
-- `report.json`: the narrowest way out each lead has at each cut.
+`sim.wire_views` models the three motor leads as 0.85 mm tubes along their channels and the
+servo's ribbon as three 0.7 mm strands side by side against its slot's roof
+(`wing_cad.servo_wires`). It writes `sim/cad_out/pod_abs_v4/wires/`:
 
-Every lead is held at every station from the nacelle to the pocket wall: each one's way
+- `sections.png`: cuts square to the motor leads at eight stations.
+- `servo_sections.png`: cuts square to the servo's ribbon at nine, the cell and the servo
+  outlined.
+- `oblique.png`: off-axis renders of the nacelle, the turn, the run and the FC end, and of the
+  servo's lead at the servo, at the bay's wall and along the bay's side.
+- `report.json`: the narrowest way out each lead has at each cut, and the closest the servo's
+  lead comes to the motor's (1.6 mm).
+
+Every motor lead is held at every station from the nacelle to the pocket wall: each one's way
 out is 0.60 to 0.62 mm against its 0.85 mm. Inside the pocket they are under the bay cover.
+The servo's ribbon is held from the bay's roof to the run-out: its way out is 1.88 to 1.96 mm
+against its 2.5 mm width. It is loose in two places, both closed in some other way:
+
+- over the last 5 mm to the servo's end face, where the slot rises to the lead's exit at the
+  servo's mid-depth (the servo itself anchors it);
+- in the FC pocket, under the bay cover.
 
     uv run --with build123d --with trimesh --with pyvista --with matplotlib --with shapely \
         --with rtree --with networkx python -m sim.wire_views sim/wings/pod_abs_v4.json

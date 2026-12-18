@@ -121,3 +121,34 @@ def test_the_servo_horn_constants_match_its_mesh():
     # its faces along the output are the measured HORN_PLATE's, not the mesh's
     assert v[:, 1].max() == pytest.approx(comp.HORN_PLATE[1], abs=0.2)
     assert 0.5 * (v[:, 0].min() + v[:, 0].max()) == pytest.approx(comp.HORN_AXIS[0], abs=0.05)
+
+
+@pytest.mark.parametrize("wing", ["pod_abs_v4",
+                                  pytest.param("fpv_lipo680_abs_v5", marks=pytest.mark.slow)])
+def test_motor_leads_take_the_short_way(wing):
+    """The motor leads' channel turns off the nacelle's keel as soon as it can
+    (the channels on the nacelle's underside or behind the leading edge, clear
+    of the servo, its horn and the elevon) and
+    runs straight at the board, tangent to the turn: shorter than turning
+    where the keel merges into the belly, as pod_abs_v4 first did."""
+    from sim import wing_cad as wc
+    with open(os.path.join(ROOT, "sim", "wings", f"{wing}.json")) as f:
+        d = json.load(f)
+    am.PROP_DIAMETER = d.get("propDiameter", am.PROP_DIAMETER)
+    wc.use_components(d)
+    L = wc.layout(d)
+    pts, C, k, turn = wc.motor_route(d, L)
+    keep = wc.motor_keepout(d, L)
+    assert wc._motor_route_ok(d, L, pts, keep)
+    length = lambda p: float(np.sum(np.linalg.norm(np.diff(np.asarray(p), axis=0), axis=1)))
+    merged = wc._motor_route(d, L, wc.nacelle_front(L) - wc.motor_keel_turn(d, L))[0]
+    # shorter than turning where the keel merges, where that route is clear
+    # at all (FPV v5's crosses its elevon's inboard end)
+    assert length(pts) < length(merged) - 5.0 or not wc._motor_route_ok(d, L, merged, keep)
+    # no leg turns more than one step of the arc: the run meets it tangentially
+    t = np.diff(np.asarray(pts), axis=0)
+    ang = np.degrees(np.abs(np.arctan2(t[:-1, 0] * t[1:, 1] - t[:-1, 1] * t[1:, 0], np.einsum("ij,ij->i", t[:-1], t[1:]))))
+    assert ang.max() <= wc.MOTOR_TURN_STEP + 0.5
+    # and the plan path is mirrored side to side
+    r, l_ = np.asarray(wc.motor_lead_path(d, L, 1.0)), np.asarray(wc.motor_lead_path(d, L, -1.0))
+    assert r[:, 0] == pytest.approx(l_[:, 0]) and r[:, 1] == pytest.approx(-l_[:, 1])
