@@ -1,0 +1,192 @@
+ M extern/betaflight
+# private sysid SimITL (Eros ~/code/flap_simulation-wt/_shared/sysid_1216/simitl) against SimITL 961d211 tailsitter: the airframe's sideways (cross-flow) drag -- bodySideCdA at (bodySideX fwd, 0, bodySideZ below) the CG, -0.5 rho |v_y| v_y CdA on the span-wise velocity there; the strips' spanwise flow gets only skin friction, so sliding along the span was nearly free. 0 (the default) changes nothing (sim/wing_jax.py body_side_forces) (the _simitl_rnn worktree)
+--- a/src/network/packets.h
++++ b/src/network/packets.h
+@@ -227,6 +227,16 @@
+   float servoRateDps = 600.0f;      // slew rate limit, deg/s
+   float servoMinUs = 500.0f;        // output clamps
+   float servoMaxUs = 2500.0f;
++  float elevonOffsetDeg[2] = {0.0f, 0.0f}; // {left, right}: deflection at the
++                                    // servo centre (linkage), added after the lag
++  // coefficient corrections fitted to flight (sim/sysid/fit.py), on q S (forces), q S b
++  // (roll, yaw), q S cbar (pitch); rates as p b/2V, q cbar/2V, r b/2V; angles rad;
++  // da = (left - right)/2 deflection, rad.  Order: dCL0 dCLa dCY_b dCm0 dCm_a dCm_q
++  // dCl_b dCl_p dCl_r dCn_b dCn_p dCn_r dCn_da.  All 0: none.
++  float aeroCorr[15] = {0};
++  float corrRefS = 0.0f, corrRefB = 0.0f, corrRefC = 0.0f;
++  float servoDelaySec = 0.0f;       // pure transport delay ahead of the lag
++                                    // (PWM frame, servo deadtime); 0 = none
+ 
+   // flight controller board alignment (degrees about aircraft z axis, matches
+   // align_board_yaw in the Betaflight config)
+--- a/tools/simitl-wing/wingcfg.h
++++ b/tools/simitl-wing/wingcfg.h
+@@ -192,6 +192,20 @@
+     ts.servoRateDps   = (float)sv.get("rateDps").asNumber(ts.servoRateDps);
+     ts.servoMinUs     = (float)sv.get("minUs").asNumber(ts.servoMinUs);
+     ts.servoMaxUs     = (float)sv.get("maxUs").asNumber(ts.servoMaxUs);
++    ts.servoDelaySec  = (float)sv.get("delaySec").asNumber(ts.servoDelaySec);
++    ts.elevonOffsetDeg[0] = (float)sv.get("offsetDegL").asNumber(ts.elevonOffsetDeg[0]);
++    ts.elevonOffsetDeg[1] = (float)sv.get("offsetDegR").asNumber(ts.elevonOffsetDeg[1]);
++  }
++
++  if (j.has("aeroCorrection")) {
++    auto c = j.get("aeroCorrection");
++    static const char* names[15] = {"dCL0", "dCLa", "dCY_b", "dCm0", "dCm_a", "dCm_q",
++                                    "dCl_b", "dCl_p", "dCl_r", "dCn_b", "dCn_p", "dCn_r", "dCn_da",
++                                    "dCm_de", "dCl_da"};
++    for (int i = 0; i < 15; i++) ts.aeroCorr[i] = (float)c.get(names[i]).asNumber(0.0);
++    ts.corrRefS = (float)c.get("S").asNumber(0.0);
++    ts.corrRefB = (float)c.get("b").asNumber(0.0);
++    ts.corrRefC = (float)c.get("cbar").asNumber(0.0);
+   }
+ 
+   if (j.has("motorIndex")) {
+--- a/src/sim/tailsitter.cpp
++++ b/src/sim/tailsitter.cpp
+@@ -1,6 +1,8 @@
+ #include "tailsitter.h"
+ #include <fmt/format.h>
+ #include <cassert>
++#include <algorithm>
++#include <cmath>
+ 
+ namespace SimITL{
+   #ifndef M_PI
+@@ -86,6 +88,8 @@
+ 
+     mServoDeg[0] = 0.0f;
+     mServoDeg[1] = 0.0f;
++    std::fill(&mServoHist[0][0], &mServoHist[0][0] + 2 * kServoHist, 0.0f);
++    mServoHead = 0;
+ 
+     buildStrips();
+   }
+@@ -969,6 +973,26 @@
+       M = M + cross(r, f);
+     }
+ 
++    // coefficient corrections fitted to flight (TailsitterInit::aeroCorr; sim/sysid/fit.py)
++    if (ts.corrRefS > 0.0f) {
++      const float V = length(vA);
++      if (V > 1.0f) {
++        const float* k = ts.aeroCorr;
++        const float qS = 0.5f * TS_RHO * V * V * ts.corrRefS;
++        const float al = atan2f(vA[2], vA[0]);
++        const float be = asinf(clamp(vA[1] / V, -1.0f, 1.0f));
++        const float ph = wA[0] * ts.corrRefB / (2.0f * V);
++        const float qh = wA[1] * ts.corrRefC / (2.0f * V);
++        const float rh = wA[2] * ts.corrRefB / (2.0f * V);
++        const float da = 0.5f * (elevonDegL - elevonDegR) * float(M_PI) / 180.0f;
++        const float ds = 0.5f * (elevonDegL + elevonDegR) * float(M_PI) / 180.0f;
++        const float dL = qS * (k[0] + k[1] * al);
++        F = F + vec3{dL * sinf(al), qS * k[2] * be, -dL * cosf(al)};
++        M = M + vec3{qS * ts.corrRefB * (k[6] * be + k[7] * ph + k[8] * rh + k[14] * da),
++                     qS * ts.corrRefC * (k[3] + k[4] * al + k[5] * qh + k[13] * ds),
++                     qS * ts.corrRefB * (k[9] * be + k[10] * ph + k[11] * rh + k[12] * da)};
++      }
++    }
+     outForceAero = F;
+     outMomentAero = M;
+   }
+@@ -985,6 +1009,14 @@
+                 * ts.servoDegPerUs;
+       cmd = clamp(cmd, -ts.elevonMaxDeg, ts.elevonMaxDeg);
+ 
++      // pure transport delay (PWM frame, servo deadtime) ahead of the lag
++      if (ts.servoDelaySec > 0.0f) {
++        const int nd = std::min(kServoHist - 1,
++            (int)std::lround(ts.servoDelaySec / std::max(dt, 1e-6)));
++        mServoHist[side][mServoHead] = cmd;
++        cmd = mServoHist[side][(mServoHead - nd + kServoHist) % kServoHist];
++      }
++
+       // first-order lag combined with a slew-rate limit
+       const float tau = std::max(ts.servoTauSec, 1e-4f);
+       float rate = (cmd - mServoDeg[side]) / tau;
+@@ -993,9 +1025,12 @@
+       mServoDeg[side] += rate * static_cast<float>(dt);
+       mServoDeg[side] = clamp(mServoDeg[side], -ts.elevonMaxDeg, ts.elevonMaxDeg);
+ 
+-      mSimState->elevonDeg[side] = mServoDeg[side];
+-      mSimState->stateOutput.elevonDeg[side] = mServoDeg[side];
++      const float defl = clamp(mServoDeg[side] + ts.elevonOffsetDeg[side],
++                               -ts.elevonMaxDeg, ts.elevonMaxDeg);
++      mSimState->elevonDeg[side] = defl;
++      mSimState->stateOutput.elevonDeg[side] = defl;
+     }
++    mServoHead = (mServoHead + 1) % kServoHist;
+   }
+ 
+   // --- motor model, same equations as Physics (quad) ---------------------------
+@@ -1262,8 +1297,8 @@
+     const float thrust[2] = {tMean + tSplit, tMean - tSplit};
+ 
+     vec3 fAero, mAero;
+-    computeForces(vAir, wW, basis, mServoDeg[0], mServoDeg[1], thrust,
+-                  fAero, mAero);
++    const float elL = mSimState->elevonDeg[0], elR = mSimState->elevonDeg[1];
++    computeForces(vAir, wW, basis, elL, elR, thrust, fAero, mAero);
+     const vec3 fStripSum = fAero, mStripSum = mAero;
+ 
+     // thrust force along +x_a plus its moment arms
+--- a/tools/simitl-wing/main.cpp
++++ b/tools/simitl-wing/main.cpp
+@@ -138,6 +138,8 @@
+ static float gAux2 = 0.0f;         // --aux2: AUX2 (ch6), e.g. 1 = ANGLE mode
+ static vec3  gKick{0.0f, 0.0f, 0.0f};   // --kick: world rate (rad/s) at release
+ static bool  gArm = true;
++static float gPilot[3] = {0.0f, 0.0f, 0.0f};  // --pilot kp,kd,delay_ms: attitude hold on
++                                              // roll+pitch added to the file's sticks
+ static bool  gLevel = false;       // --level: start in level flight, nose +x
+ static float gVel = 0.0f;          // --vel: airspeed (m/s) along the nose at release
+ // --start r00,r01,...,r22,vx,vy,vz,wx,wy,wz,height: replay from a logged
+@@ -359,6 +361,12 @@
+   bool wasArmed = false;
+   const float dur = rows.back()[0] + 6.0f;
+   long step = 0;
++  // pilot: integrates the FC gyro from release into a roll/pitch attitude error
++  // and feeds it back through a reaction delay, like a human holding attitude
++  constexpr int kPH = 4096;
++  static float pAtt[2][kPH], pRate[2][kPH];
++  float att[2] = {0.0f, 0.0f}, lastGyro[2] = {0.0f, 0.0f};
++  int pHead = 0;
+   while (running && t < dur) {
+     for (int i = 0; i < 8; i++) in.rcData[i] = 0.0f;
+     in.rcData[2] = -1.0f;
+@@ -384,9 +392,24 @@
+       in.angularVelocity = {0.0f, 0.0f, 0.0f};
+       in.linearVelocity = {0.0f, 0.0f, 0.0f};
+     }
++    if (gPilot[0] > 0.0f || gPilot[1] > 0.0f) {
++      const float relT = std::max(5.5f, gHoldUntil);
++      const int nd = std::min(kPH - 1, (int)std::lround(gPilot[2] / 1000.0f / dt));
++      for (int ax = 0; ax < 2; ax++) {
++        if (t >= relT) att[ax] += lastGyro[ax] * dt;
++        pAtt[ax][pHead] = att[ax]; pRate[ax][pHead] = lastGyro[ax];
++        const int k = (pHead - nd + kPH) % kPH;
++        if (t >= relT + gPilot[2] / 1000.0f) {
++          const float c = -gPilot[0] * pAtt[ax][k] - gPilot[1] * pRate[ax][k];
++          in.rcData[ax] = std::min(1.0f, std::max(-1.0f, in.rcData[ax] + c));
++        }
++      }
++      pHead = (pHead + 1) % kPH;
++    }
+     simitl_update(in);
+     const StateOutput& o = simitl_get_state();
+     if (o.armed) wasArmed = true;
++    lastGyro[0] = o.fcGyro[0]; lastGyro[1] = o.fcGyro[1];
+ 
+     const quat q{o.orientation.x, o.orientation.y,
+                  o.orientation.z, o.orientation.w};
+@@ -774,6 +797,10 @@
+       std::string s = val("kick");
+       sscanf(s.c_str(), "%f,%f,%f", &gKick[0], &gKick[1], &gKick[2]);
+     }
++    else if (a == "--pilot") {
++      std::string s = val("pilot");
++      sscanf(s.c_str(), "%f,%f,%f", &gPilot[0], &gPilot[1], &gPilot[2]);
++    }
+     else if (a == "--probe") gProbe = true;
+     else if (a == "--plan") gPlanPath = val("plan");
+     else if (a == "--w20") gW20 = std::stof(val("w20"));
