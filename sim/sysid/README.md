@@ -8,14 +8,11 @@ at about 2.4 Hz, ±30-60 deg/s.
 
 ## Result
 
-**The 2.4 Hz oscillation is an INDI limit cycle.** Two things drive it:
-
-1. The firmware's pitch effectiveness (`INDI_G_MODEL`) is 2-5× the airframe's in forward flight.
-2. The airframe's in-band pitch rate term is destabilising.
-
-The mismatch is worst at high throttle. There the modelled G grows with Betaflight's TPA airspeed
-estimate and the prop thrust, while the real effectiveness barely changes. That throttle
-dependence is why the cycle comes and goes.
+**What is measured (robust).** In forward flight the airframe's pitch effectiveness is about 0.3×
+the design model's. The firmware's INDI pitch G (`INDI_G_MODEL`) is 2-5× the real one, and the gap
+is largest at high throttle and speed. There the modelled G grows with Betaflight's TPA airspeed
+estimate and the prop thrust, while the real effectiveness barely changes. The cycle shows up at
+high throttle.
 
 | | flight | design model / firmware |
 |---|---|---|
@@ -23,6 +20,7 @@ dependence is why the cycle comes and goes.
 | the same in firmware units (deg/s² per PID-sum) | 4.2 .. 5.9 | firmware G (reconstructed): 8 (low throttle) .. 27 (high) |
 | roll control power ratio, flight / wing_jax | 1.6-2.0 | the firmware's own hover calibration: 1.9 |
 | pitch rate term, 1-8 Hz (rad/s² per rad/s) | +3 .. +7 (destabilising) | wing_jax -6 .. -10; firmware damping compensation assumes ≈ -15 |
+| pitch stiffness, 1-8 Hz (rad/s² per deg alpha) | -1.5 (Cm_α ≈ -0.015, near neutral) | wing_jax +0.57; CFD Cm_α ≈ -0.02 |
 | servo | 20-25 ms lag + 15-18 ms delay | SITL 60 ms lag; INDI's actuator model 60 ms, no delay |
 | pitch rate / elevon in the limit cycle, 2-3 Hz | \|H\| 5.0 (deg/s)/deg, phase +36° | an integrator (+90°) behind ≈50° of lag |
 | elevon in the cycle | ±8-32° symmetric, up to the ±45° travel | |
@@ -32,38 +30,47 @@ How robust these numbers are:
 - **Pitch control power.** Three methods agree: ordinary least squares, instrumental variables
   using the pilot's setpoints, and the limit cycle's frequency response. The value doesn't depend
   on amplitude, so it isn't free play.
-- **Rate terms.** The rate terms (damping) are less certain than the control powers. With the
-  servo delay misjudged, the self-test returned 1.4× the true pitch damping. The sign holds in
-  every rpm bin.
+- **Rate and stiffness terms.** These are less certain than the control powers. With the servo
+  delay misjudged, the self-test returned 1.4× the true pitch damping.
 
-**Reproduction.** `indi_axis.py` runs the firmware's INDI law exactly as `flight/indi.c` does: 3.2 kHz,
-synchronised 40 Hz filters, the 60 ms actuator model, the damping compensation and the PID-sum
-clamp. It drives a one-axis pitch plant that has the flight's numbers.
-- **High throttle** (firmware G 27, true G 4-6, rate term +5..+7 /s, the real servo): a 7-27 deg/s
-  cycle at 2.0-2.7 Hz.
-- **Low throttle** (firmware G 8-10): damped.
+**Mechanism (plausible, not proven).** `indi_axis.py` runs the firmware's INDI law exactly as
+`flight/indi.c` does: 3.2 kHz, synchronised 40 Hz filters, the 60 ms actuator model, the damping
+compensation and the PID-sum clamp. It drives a pitch plant (rate and alpha) that has the
+flight's numbers. The stiffness is Ma = -60 /s², between the flight's and CFD's estimates.
+- **Low throttle** (firmware G 10): damped across the measured plant range.
+- **High throttle** (firmware G 27): on the stability boundary. There's a small 2.0-2.3 Hz cycle
+  at true G 4. A large cycle appears at the top of the rate-term range (+9 /s) or with 15 ms more
+  servo delay.
 
-That matches the flight. The cycle region is narrow and borders divergence, which fits a
-flight that sat on the edge.
+This is the flight's throttle dependence, and a flight sitting on the boundary fits a cycle that
+comes and goes. But the model has no soft amplitude limit: past the boundary it goes straight to
+saturated, hundreds-of-deg/s cycles. The flight's ±30-60 deg/s cycle is moderate. Without the
+stiffness, the one-axis model cycles more readily, at 7-27 deg/s and 2.0-2.7 Hz.
 
-What does *not* produce it:
-- The servo timing alone.
-- The G mismatch alone, without the positive rate term.
+What does *not* produce it on its own:
+- The servo timing.
+- The G mismatch without the positive rate term.
 
-## Fix candidates (one-axis model only: not checked in the full SITL or in flight)
+## Settings to try (one-axis model with stiffness; not checked in the full SITL or in flight)
 
-| change | high throttle | low throttle |
+| pitch | measured servo (20+15 ms) | servo 15 ms slower (20+30 ms) |
 |---|---|---|
-| as flown | cycle 2.0-2.7 Hz | damped |
-| pitch G ≈ 8-10 fixed, keep the 60 ms actuator model | damped across Gt 4-7, rate term +3..+9 | damped |
-| pitch G × 0.3 (CAL_PITCH 0.85 → 0.25) | damped | 9-10 Hz over-gain |
+| as flown: MODEL G (27 at high throttle), `indi_k` 600 | boundary: small 2 Hz cycle, large at the high rate term | 2 Hz saturated cycle |
+| pitch G 10, `indi_k` 600 | damped | 3-4 Hz saturated cycle |
+| pitch G 10, `indi_k` 250 | damped | damped (a 3 deg/s trace at rate term +9) |
+| pitch G × 0.3 (CAL_PITCH 0.85 → 0.25) | damped at high throttle | 9-10 Hz over-gain at low throttle (G 3) |
 | actuator model 20 ms + 15 ms delay (matching the servo) | much worse | much worse |
-| `indi_k` 600 → 300 | worse | |
 
-Roll is different. MODEL mode works for roll, and a fixed roll G of 8-10 over-gains at high
-throttle. So the candidate fix is to cap pitch G at about 8 in `indiModelG` (the config already
-carries `indi_g_fast_pitch = 800`) and leave roll alone. SCHEDULED mode can't do this, because
-below 16.8 m/s TPA speed it stays at the hover value for both axes.
+Roll is different. MODEL mode works for roll (its 1.9 calibration agrees with the flight), and a
+fixed roll G of 8-10 over-gains into 10 Hz at high throttle. So the candidate is pitch-only: cap
+pitch G near 10 in `indiModelG` and lower the pitch rate gain. That means firmware, because
+`indi_k` is shared by roll and pitch. SCHEDULED mode can't do it, because below 16.8 m/s TPA speed
+it stays at the hover value for both axes. In the full SITL with the combined plant, a pitch-G cap
+of 8 left high-throttle INDI calm. That's no proof: the as-flown G was calm there too.
+
+Next flight: log `debug_mode = INDI`. Its channels are G, u and alpha_hat per axis, so the
+firmware's G and the loop's increments are recorded and don't have to be reconstructed. A few
+pitch chirps or doublets at two throttles would pin down the rate and stiffness terms.
 
 ## Plant model
 
@@ -88,13 +95,19 @@ worktree. The patch adds:
 To fly the SITL like the real FC, also give it `indi_g_scale = 100`. The real config has 100; the
 SITL eeprom used so far had 50.
 
-**Not yet reproduced in the full SITL.** In cruise with a pilot holding attitude, the full SITL
-with this plant doesn't show the bounded 2.4 Hz cycle at high throttle while staying calm at low
-throttle. The INDI loop goes from calm to departure over a small change in dCm_q, and at low
-throttle it winds the elevon into saturation. The SITL's firmware G at low throttle (14-17) is
-also higher than the flight's reconstruction (8-12). The window replays of the real sticks aren't
-a usable check yet: every window starts with the I-term at zero and the elevon away from trim, so
-even the design model departs in 7-9 of 21-23 windows.
+**Not reproduced in the full SITL.** I ran a cruise test with a pilot holding attitude. INDI was
+switched on 6 s after release, from a trimmed PID state, as in the flight (Eros
+`sysid_1216/cruise.py` with `INDI_AT`). With the firmware G matched to the flight's reconstruction
+(pitch 27 at +0.11 throttle in both), this plant is calm in pitch at both throttles, the same side
+of the boundary as the one-axis model with the measured numbers. Its neighbours (pitch scale
+0.2-0.22, dCm_q 0.8) are calm too. Raising dCm_q further takes the SITL straight to departure.
+
+Two artifacts to avoid when testing:
+- **INDI at release.** Engaging INDI at the release transient winds its pitch command to the clamp,
+  and the airframe settles into a second trim with the elevons at -40/-45° and zero rates. The
+  incremental law has no reason to unwind from there.
+- **Window replays.** Each replay window starts with the I-term at zero and the elevon away from
+  trim, so even the design model departs in 7-9 of 21-23 windows.
 
 ## Other findings
 

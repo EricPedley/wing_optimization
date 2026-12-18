@@ -41,10 +41,12 @@ class LP2:
 
 
 def run(Gt, Gfw, Mq=0.0, U=12.0, tau_s=0.020, delay_s=0.015, dur=6.0, kick=50.0, aero=True,
-        tau_m=TAU_MODEL, delay_m=0.0, k=K, damping=D_PITCH):
+        tau_m=TAU_MODEL, delay_m=0.0, k=K, damping=D_PITCH, Ma=0.0, Za=8.5):
     """Returns time, pitch rate (deg/s), command (PID-sum).  tau_m, delay_m: the firmware's
     actuator model (indi_tau_ms, indi_delay_ms); k: indi_k / 10; damping: the firmware's
-    indiModelDamping on this axis (D_ROLL for roll)."""
+    indiModelDamping on this axis (D_ROLL for roll).  Ma (1/s^2): the moment per degree of
+    alpha (pitch stiffness; 0 = the one-state plant); Za (1/s): alpha's lift decay,
+    alpha_dot = q - Za alpha."""
     dt = 1 / FS
     n = int(dur * FS)
     nd = max(int(round(delay_s * FS)), 0)
@@ -56,7 +58,7 @@ def run(Gt, Gfw, Mq=0.0, U=12.0, tau_s=0.020, delay_s=0.015, dur=6.0, kick=50.0,
     bufm = [0.0] * (ndm + 1)
     bm = 0
     Ha, Hu, Hq = LP2(F_ALPHA), LP2(F_ALPHA), LP2(F_ALPHA)
-    q, d, actX, qprev = kick, 0.0, 0.0, kick
+    q, d, actX, qprev, al_ = kick, 0.0, 0.0, kick, 0.0
     Q = np.zeros(n); Ucmd = np.zeros(n)
     for i in range(n):
         al = Ha((q - qprev) * FS)
@@ -72,7 +74,7 @@ def run(Gt, Gfw, Mq=0.0, U=12.0, tau_s=0.020, delay_s=0.015, dur=6.0, kick=50.0,
         buf[bi] = u
         bi = (bi + 1) % (nd + 1)
         d += a_s * (min(max(buf[bi], -SERVO_MAX), SERVO_MAX) - d)
-        q += (Gt * d + Mq * q) * dt
+        q, al_ = q + (Gt * d + Mq * q + Ma * al_) * dt, al_ + (q - Za * al_) * dt
         Q[i], Ucmd[i] = q, u
     return np.arange(n) * dt, Q, Ucmd
 
