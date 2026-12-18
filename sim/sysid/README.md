@@ -109,21 +109,18 @@ Two artifacts to avoid when testing:
 - **Window replays.** Each replay window starts with the I-term at zero and the elevon away from
   trim, so even the design model departs in 7-9 of 21-23 windows.
 
-## CFD check of the elevon's pitch power (inconclusive)
+## CFD check of the elevon powers: CFD disagrees with the flight on pitch
 
-`sim/cfd`: coarse RANS, props off, 11 m/s, both elevons +10° (TE down). The neutral cases are
-interpolated between the neighbouring alpha runs.
+`sim/cfd`: coarse RANS, props off, 11 m/s, with every neutral baseline its own run. (An earlier
+version of this section interpolated the 2° neutral case. Neutral Cm is too nonlinear in alpha for
+that, and the 0.06× it gave was wrong.)
 
-| alpha | ΔCL CFD / wing_jax | ΔCm CFD / wing_jax | pitch power ratio |
+Symmetric elevons, pitch power per degree:
+
+| alpha | +10° (TE down) CFD / wing_jax | -10° (TE up) CFD / wing_jax | ±10° slope ratio |
 |---|---|---|---|
-| 2° | +0.144 / +0.108 | -0.0006 / -0.0106 | 0.06 |
-| 6° | +0.085 / +0.075 | -0.0209 / -0.0104 | 2.0 |
-
-CFD's elevon pitch power swings from about zero to twice wing_jax's over 4° of alpha. Neutral Cm
-also jumps between -4° and 0°. Together these look like a flow-regime change (separation) that a
-coarse, fully turbulent RANS at Re ≈ 75k doesn't resolve reliably (`sim/cfd/README.md`). The
-flight's trim alpha isn't known well enough to choose between them: the INS wind is poor. So the
-CFD neither confirms nor rules out the flight's 0.3× yet.
+| 2° | 1.47 | 0.51 | 0.98 |
+| 6° | 1.57 | 2.86 | 2.2 |
 
 Differential elevons (left +10°, right -10°):
 
@@ -132,18 +129,39 @@ Differential elevons (left +10°, right -10°):
 | 2° | 0.0334 / 0.0215 | 1.55 | -0.0042 / -0.0025 |
 | 6° | 0.0223 / 0.0220 | 1.01 | -0.0053 / -0.0015 |
 
-At 2° the CFD's roll power is close to the flight's 1.6-2.0×; at 6° it equals wing_jax's. That's
-the same alpha dependence as pitch, and at 2° both axes point the same way as the flight: weak
-pitch, strong roll. CFD's adverse yaw from the elevons is 1.7-3.5× wing_jax's.
+- **Roll:** CFD's 1.0-1.55× is near the flight's 1.6-2.0×.
+- **Pitch:** CFD gives the elevon 1-2× wing_jax's pitch power, not the flight's 0.3×. It's
+  nonlinear: the elevon moves separation on the concave inboard lower surface
+  (`sim/cfd/README.md`), so TE-up and TE-down differ by up to 3× at the same alpha.
+- **Mesh:** the medium mesh (2.8 M cells) matches the coarse one at alpha 0 (CL 0.272 vs 0.266, Cm
+  identical). At alpha 8 it doesn't (CL 0.533 vs 0.482, Cm +0.043 vs +0.029): the separated
+  regime is mesh-dependent, so the alpha-6 elevon numbers carry that uncertainty too.
+
+So props-off aerodynamics doesn't explain the weak pitch response, and the flight's 0.3× is
+measured as angular acceleration per commanded degree. The flight methods agree with each other,
+so the gap is most likely in what links command to moment outside the aero model. Cheap bench
+checks, in order:
+1. **Elevon deflection under load:** the actual deflection against the commanded one, with the
+   wing held in airflow or a hand-applied load at the trailing edge (linkage, horn and servo
+   compliance). The cycle commands up to ±45°.
+2. **Pitch inertia and CG:** a bifilar or swing test for Iyy, and the CG on the built airframe.
+   The flight measures moment over inertia, so Iyy 3× the model's would also give 0.3×. Roll
+   being strong argues against a single scale error that affects both axes.
+3. **Prop wash:** the props are off in the CFD. Wash over the elevons would usually add pitch
+   power, not remove it.
 
 ## Other findings
 
 - **INS wind:** the flashed INS's wind estimate is poor in forward flight. It shows a steady
   2.3 m/s "downdraft", and with it alpha comes out -13° (median) and beta ±41°. The RNN policy is
   fed this wind.
-- **Static aero:** CFD lift is 20-25% below wing_jax. CFD Cm sits near +0.03 from alpha 0 to 12°
-  (wing_jax +0.004..+0.013), but jumps from -0.004 at -4°. That looks like a flow-regime change
-  worth a closer look (`sim/cfd/README.md`).
+- **Static aero (CFD):** lift is 10-25% below wing_jax. Cm is -0.004 at -4°, then +0.032, +0.046,
+  +0.030, +0.026, +0.029, +0.023, +0.024, +0.025 from 0° to 14° in 2° steps (wing_jax
+  +0.004..+0.013): unstable between -4° and 2°, neutral to slightly stable above. That shape
+  comes from lower-surface separation on the inboard panels (`sim/cfd/README.md`). At 6° the
+  nose-up level of +0.026 trims with about 15° TE-down elevon; the flight flew 9-15°.
+- **Sideslip (CFD, alpha 4, beta ±5°):** the roll moment from sideslip is small, and of the
+  opposite sign to wing_jax's (Cl -0.0001/deg vs +0.0003/deg).
 - **Full fit (`fit.py`):** the nonlinear equation-error fit of everything at once isn't
   identifiable on this flight. Runs with different priors land far apart: elevon neutral -4° vs
   -22°, pitch inertia scale 2.3 vs 8, IMU offset up to 60 mm. The in-band linear methods
