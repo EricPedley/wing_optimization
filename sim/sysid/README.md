@@ -123,8 +123,18 @@ CFD's elevon pitch power swings from about zero to twice wing_jax's over 4° of 
 also jumps between -4° and 0°. Together these look like a flow-regime change (separation) that a
 coarse, fully turbulent RANS at Re ≈ 75k doesn't resolve reliably (`sim/cfd/README.md`). The
 flight's trim alpha isn't known well enough to choose between them: the INS wind is poor. So the
-CFD neither confirms nor rules out the flight's 0.3× yet. The roll (differential) cases hadn't run
-at the time of writing.
+CFD neither confirms nor rules out the flight's 0.3× yet.
+
+Differential elevons (left +10°, right -10°):
+
+| alpha | Cl CFD / wing_jax | roll power ratio | Cn (adverse yaw) CFD / wing_jax |
+|---|---|---|---|
+| 2° | 0.0334 / 0.0215 | 1.55 | -0.0042 / -0.0025 |
+| 6° | 0.0223 / 0.0220 | 1.01 | -0.0053 / -0.0015 |
+
+At 2° the CFD's roll power is close to the flight's 1.6-2.0×; at 6° it equals wing_jax's. That's
+the same alpha dependence as pitch, and at 2° both axes point the same way as the flight: weak
+pitch, strong roll. CFD's adverse yaw from the elevons is 1.7-3.5× wing_jax's.
 
 ## Other findings
 
