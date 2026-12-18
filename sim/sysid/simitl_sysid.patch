@@ -1,8 +1,7 @@
- M extern/betaflight
-# private sysid SimITL (Eros ~/code/flap_simulation-wt/_shared/sysid_1216/simitl) against SimITL 961d211 tailsitter: the airframe's sideways (cross-flow) drag -- bodySideCdA at (bodySideX fwd, 0, bodySideZ below) the CG, -0.5 rho |v_y| v_y CdA on the span-wise velocity there; the strips' spanwise flow gets only skin friction, so sliding along the span was nearly free. 0 (the default) changes nothing (sim/wing_jax.py body_side_forces) (the _simitl_rnn worktree)
+# private sysid SimITL (Eros ~/code/flap_simulation-wt/_shared/sysid_1216/simitl) against SimITL 961d211 (the _simitl_rnn worktree; its extern/betaflight = the flashed 12-16 source for flight/indi.c)
 --- a/src/network/packets.h
 +++ b/src/network/packets.h
-@@ -227,6 +227,16 @@
+@@ -227,6 +227,19 @@
    float servoRateDps = 600.0f;      // slew rate limit, deg/s
    float servoMinUs = 500.0f;        // output clamps
    float servoMaxUs = 2500.0f;
@@ -13,6 +12,9 @@
 +  // da = (left - right)/2 deflection, rad.  Order: dCL0 dCLa dCY_b dCm0 dCm_a dCm_q
 +  // dCl_b dCl_p dCl_r dCn_b dCn_p dCn_r dCn_da.  All 0: none.
 +  float aeroCorr[15] = {0};
++  // scales of the elevons' moment (roll, pitch, yaw: the moment less the same flow's with both
++  // elevons neutral), free stream and prop wash alike; fitted to flight (sim/sysid)
++  float elevonMomentScale[3] = {1.0f, 1.0f, 1.0f};
 +  float corrRefS = 0.0f, corrRefB = 0.0f, corrRefC = 0.0f;
 +  float servoDelaySec = 0.0f;       // pure transport delay ahead of the lag
 +                                    // (PWM frame, servo deadtime); 0 = none
@@ -21,7 +23,7 @@
    // align_board_yaw in the Betaflight config)
 --- a/tools/simitl-wing/wingcfg.h
 +++ b/tools/simitl-wing/wingcfg.h
-@@ -192,6 +192,20 @@
+@@ -192,6 +192,26 @@
      ts.servoRateDps   = (float)sv.get("rateDps").asNumber(ts.servoRateDps);
      ts.servoMinUs     = (float)sv.get("minUs").asNumber(ts.servoMinUs);
      ts.servoMaxUs     = (float)sv.get("maxUs").asNumber(ts.servoMaxUs);
@@ -30,6 +32,12 @@
 +    ts.elevonOffsetDeg[1] = (float)sv.get("offsetDegR").asNumber(ts.elevonOffsetDeg[1]);
 +  }
 +
++  if (j.has("elevonMomentScale")) {
++    auto e = j.get("elevonMomentScale");
++    ts.elevonMomentScale[0] = (float)e.get("roll").asNumber(1.0);
++    ts.elevonMomentScale[1] = (float)e.get("pitch").asNumber(1.0);
++    ts.elevonMomentScale[2] = (float)e.get("yaw").asNumber(1.0);
++  }
 +  if (j.has("aeroCorrection")) {
 +    auto c = j.get("aeroCorrection");
 +    static const char* names[15] = {"dCL0", "dCLa", "dCY_b", "dCm0", "dCm_a", "dCm_q",
@@ -119,7 +127,7 @@
    }
  
    // --- motor model, same equations as Physics (quad) ---------------------------
-@@ -1262,8 +1297,8 @@
+@@ -1262,8 +1297,19 @@
      const float thrust[2] = {tMean + tSplit, tMean - tSplit};
  
      vec3 fAero, mAero;
@@ -127,6 +135,17 @@
 -                  fAero, mAero);
 +    const float elL = mSimState->elevonDeg[0], elR = mSimState->elevonDeg[1];
 +    computeForces(vAir, wW, basis, elL, elR, thrust, fAero, mAero);
++    {
++      const float* ks = ts.elevonMomentScale;
++      if (ks[0] != 1.0f || ks[1] != 1.0f || ks[2] != 1.0f) {
++        const int32_t stalled[2] = {mStalled[0], mStalled[1]};
++        vec3 fB, mB;
++        computeForces(vAir, wW, basis, 0.0f, 0.0f, thrust, fB, mB);
++        mStalled[0] = stalled[0];
++        mStalled[1] = stalled[1];
++        for (int k = 0; k < 3; k++) mAero[k] = mB[k] + ks[k] * (mAero[k] - mB[k]);
++      }
++    }
      const vec3 fStripSum = fAero, mStripSum = mAero;
  
      // thrust force along +x_a plus its moment arms
@@ -190,3 +209,28 @@
      else if (a == "--probe") gProbe = true;
      else if (a == "--plan") gPlanPath = val("plan");
      else if (a == "--w20") gW20 = std::stof(val("w20"));
+--- a/extern/CMakeLists.txt
++++ b/extern/CMakeLists.txt
+@@ -286,7 +286,7 @@
+ # rnnPolicyEnable (simitl-wing --rnn, or RNN_POLICY=1) in TAILSITTER ANGLE
+ target_compile_definitions(sitl PUBLIC "USE_RNN_POLICY")
+ 
+-target_compile_definitions(sitl PUBLIC SIMULATOR_BUILD=1)
++target_compile_definitions(sitl PUBLIC SIMULATOR_BUILD=1 INDI_SITL_REAL_CAL=1)
+ # Betaflight 2026 gates its simulator paths (virtual sensor scales, the injected attitude, ...) on ENABLE_SIMULATOR
+ target_compile_definitions(sitl PUBLIC ENABLE_SIMULATOR=1)
+ target_compile_definitions(sitl PUBLIC "HSE_VALUE=8000000")
+--- a/extern/betaflight/src/main/flight/indi.c
++++ b/extern/betaflight/src/main/flight/indi.c
+@@ -438,9 +438,9 @@
+     }
+     const float U = pidRuntime.tpaSpeed.speed;
+     const float g = INDI_MODEL_C_DT * indiModelThrust(U) + INDI_MODEL_C_DVC * U * U;
+-#ifdef SIMULATOR_BUILD
++#if defined(SIMULATOR_BUILD) && !defined(INDI_SITL_REAL_CAL)
+     const float cal = 1.0f;     // the SITL flies the model's airframe
+-#else
++#else   // the real FC's (and, with INDI_SITL_REAL_CAL, the sysid SITL's: it flies the real airframe)
+     const float cal = (axis == FD_ROLL) ? INDI_MODEL_CAL_ROLL : INDI_MODEL_CAL_PITCH;
+ #endif
+     return (axis == FD_ROLL ? INDI_MODEL_E_ROLL : INDI_MODEL_E_PITCH) * cal * g * indiConfig()->g_scale * 0.01f;

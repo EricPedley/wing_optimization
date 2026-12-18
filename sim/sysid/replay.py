@@ -52,7 +52,10 @@ def wind_at(z, fitpath):
     return wk[k] * (1 - fr) + wk[np.minimum(k + 1, len(wk) - 1)] * fr
 
 
-def make(flight, out, fitpath=None, windows=(37, 106, 3), length=5.0, height=100.0, avg=0.02):
+def make(flight, out, fitpath=None, windows=(37, 106, 3), length=5.0, height=100.0, avg=0.02,
+         alpha=None):
+    """alpha (deg): start with the air velocity at this angle of attack and no sideslip (its
+    magnitude still the fit's airspeed) -- the fitted wind's flow angles are unreliable"""
     z = dict(np.load(flight))
     wind = wind_at(z, fitpath)
     t = z["t"]
@@ -64,6 +67,9 @@ def make(flight, out, fitpath=None, windows=(37, 106, 3), length=5.0, height=100
         Ra = quat_to_R(z["q"][k])
         Rsim = Ra @ AERO_FROM_SIM
         v = (z["vel"][sl] - wind[sl]).mean(0)
+        if alpha is not None:
+            a = np.radians(alpha)
+            v = Ra @ (np.linalg.norm(v) * np.array([np.cos(a), 0.0, np.sin(a)]))
         om = Ra @ z["gyro"][sl].mean(0)
         start = list(Rsim.ravel()) + list(v) + list(om) + [height]
         name = f"W{int(round(t0))}"
@@ -151,12 +157,13 @@ if __name__ == "__main__":
     a1.add_argument("--fit")
     a1.add_argument("--windows", default="43:106:3")
     a1.add_argument("--len", type=float, default=5.0)
+    a1.add_argument("--alpha", type=float, help="start at this alpha (deg) and no sideslip")
     a2 = sub.add_parser("score")
     a2.add_argument("flight")
     a2.add_argument("rundir")
     a2.add_argument("--pattern", default="*")
     a = ap.parse_args()
     if a.cmd == "make":
-        make(a.flight, a.out, a.fit, tuple(float(x) for x in a.windows.split(":")), a.len)
+        make(a.flight, a.out, a.fit, tuple(float(x) for x in a.windows.split(":")), a.len, alpha=a.alpha)
     else:
         score(a.flight, a.rundir, pattern=a.pattern)
