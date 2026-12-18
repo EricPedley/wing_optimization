@@ -109,6 +109,21 @@ Two artifacts to avoid when testing:
 - **Window replays.** Each replay window starts with the I-term at zero and the elevon away from
   trim, so even the design model departs in 7-9 of 21-23 windows.
 
+## CFD check of the elevon's pitch power
+
+This is independent of the flight data: `sim/cfd`, coarse RANS, props off, 11 m/s, alpha 2°,
+both elevons +10° (TE down). The neutral case at 2° is interpolated from the 0° and 4° runs.
+
+| | ΔCL | ΔCm |
+|---|---|---|
+| CFD | +0.144 | -0.0006 (the moment's noise is about 0.0003) |
+| wing_jax | +0.108 | -0.0106 |
+
+CFD gives the elevon about 6% of wing_jax's pitch power, while its lift increment is larger than
+wing_jax's. The elevon's added lift acts close to the CG. That supports the flight's 0.3×, from the
+design side. In flight the prop wash over the elevons adds pitch power that this props-off case
+doesn't have.
+
 ## Other findings
 
 - **INS wind:** the flashed INS's wind estimate is poor in forward flight. It shows a steady
