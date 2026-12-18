@@ -109,20 +109,22 @@ Two artifacts to avoid when testing:
 - **Window replays.** Each replay window starts with the I-term at zero and the elevon away from
   trim, so even the design model departs in 7-9 of 21-23 windows.
 
-## CFD check of the elevon's pitch power
+## CFD check of the elevon's pitch power (inconclusive)
 
-This is independent of the flight data: `sim/cfd`, coarse RANS, props off, 11 m/s, alpha 2°,
-both elevons +10° (TE down). The neutral case at 2° is interpolated from the 0° and 4° runs.
+`sim/cfd`: coarse RANS, props off, 11 m/s, both elevons +10° (TE down). The neutral cases are
+interpolated between the neighbouring alpha runs.
 
-| | ΔCL | ΔCm |
-|---|---|---|
-| CFD | +0.144 | -0.0006 (the moment's noise is about 0.0003) |
-| wing_jax | +0.108 | -0.0106 |
+| alpha | ΔCL CFD / wing_jax | ΔCm CFD / wing_jax | pitch power ratio |
+|---|---|---|---|
+| 2° | +0.144 / +0.108 | -0.0006 / -0.0106 | 0.06 |
+| 6° | +0.085 / +0.075 | -0.0209 / -0.0104 | 2.0 |
 
-CFD gives the elevon about 6% of wing_jax's pitch power, while its lift increment is larger than
-wing_jax's. The elevon's added lift acts close to the CG. That supports the flight's 0.3×, from the
-design side. In flight the prop wash over the elevons adds pitch power that this props-off case
-doesn't have.
+CFD's elevon pitch power swings from about zero to twice wing_jax's over 4° of alpha. Neutral Cm
+also jumps between -4° and 0°. Together these look like a flow-regime change (separation) that a
+coarse, fully turbulent RANS at Re ≈ 75k doesn't resolve reliably (`sim/cfd/README.md`). The
+flight's trim alpha isn't known well enough to choose between them: the INS wind is poor. So the
+CFD neither confirms nor rules out the flight's 0.3× yet. The roll (differential) cases hadn't run
+at the time of writing.
 
 ## Other findings
 
