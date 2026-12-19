@@ -1966,6 +1966,106 @@ gates with 10x its (still small) crash rate.  Not tried: a wider joint network (
 mode switches into racing mid-flight (racing episodes start fresh), anything on the flight controller (the
 manual modes read the INS's air velocity, so acro and angle would depend on GPS lock).
 
+### 5m-2. Closing the gaps to the PID, and flying the manual modes without GPS
+
+Where 5m's policies were behind Betaflight's PID -- acro yaw, hover spin, departures in the angle modes --
+and whether the manual modes need GPS at all.  Everything here at 125 Hz (`-DMAN_HOLD=2`; better than 250 Hz
+for acro: 161 / 40 vs 166 / 47 deg/s), evaluated as in 5m (full lattice, 1 kHz, mean actions, the joint's
+randomization; full / half stick).  "Stress": randomization x1.5, wind to 8 m/s.  New knobs (env vars):
+`MAN_W_YAW`, `MAN_K_LIN_B`, `MAN_K_CAP` / `MAN_RATE_CAP`, `MAN_NOGPS`, `MAN_P_ACRO`; build flag
+`MAN_DEBUG_CRASH` prints the state at every crash (PufferLib5 d5e57d5d).  PID tables: `ts_logs/man_pid_h2b.txt`,
+`ts_logs/man_stress_h2.txt`.
+
+**What fixed what.**
+
+- **Acro yaw:** the reward's yaw term was weak next to roll / pitch.  `MAN_W_YAW` 3 brought yaw to
+  14.8 / 6.1 deg/s (PID 10.6-17 / 4.2-9.1) at some cost to roll / pitch; 1.5 is the balance (18 / 8).
+- **Hover spin:** a stronger exp-term barely helped (89 -> 84 deg/s); the error was simply too large for the
+  exp term's gradient.  A linear term on it (`MAN_K_LIN_B` 0.2, also on forward sideslip) took it to
+  44 / 6.6 deg/s, below the PID's 45-53 / 9-13.
+- **Departures.**  A manual-mode crash is a body rate > 30 rad/s.  The forward-angle ones (`MAN_DEBUG_CRASH`)
+  were two thirds flat spins about body z driven by a full motor difference (~12 500 rpm apart), the rest
+  pitch tumbles; the PID never spins because it damps yaw.  A dense penalty on any body rate above 10 rad/s
+  (beyond every mode's commands; `MAN_K_CAP` 0.3) cut forward-angle crashes 10x (0.11 -> 0.011 / min, stress
+  1.13 -> 0.063) with no loss of tracking.  Tumble starts helped alone (stress 0.23 -> 0.09) but training at
+  the stress randomization made forward angle worse twice (0.21-0.38 / min); it helped hover once (0.023) but
+  not on top of the cap (0.069).
+
+**Best single-mode policies** (125 Hz):
+
+| | acro deg/s (yaw) | crashes / min | stress: error, crashes / min |
+|---|---|---|---|
+| PID PROFILE3 / retuned | 195 / 68 (17 / 9), 184 / 52 (11 / 4) | 0.21 / 0.02, 0.36 / 0.01 | 210, 0.26; 199, 0.35 |
+| acroC (yaw 1.5, rate cap) | 164 / 50 (22 / 9) | 0.15 / 0.05 | 179, 0.24 |
+
+| | hover tilt deg | spin deg/s | crashes / min | stress: tilt, crashes / min |
+|---|---|---|---|---|
+| PID PROFILE3 / retuned | 13.4 / 4.7, 12.2 / 3.8 | 53 / 13, 45 / 9 | 0 | 15.5, 0.069 (retuned) |
+| hangCL (spin linear, rate cap) | 9.5 / 3.7 | 45 / 7 | 0 | 12.2, 0.074 |
+
+| | forward attitude deg | sideslip deg | crashes / min | stress: attitude, crashes / min |
+|---|---|---|---|---|
+| PID PROFILE3 / retuned | 14.6 / 7.7, 12.8 / 7.6 | 17.5 / 11.2, 16.3 / 9.4 | 0 | 21.2, 0.023 (retuned) |
+| fangC (sideslip linear, rate cap) | 7.0 / 4.6 | 5.0 / 4.3 | 0.011 / 0 | 13.1, 0.063 |
+
+**One network for the three manual modes.**  The same recipe with the mode one-hot and a mode switch every
+2-6 s (`MAN_MODES=7`), 4B steps:
+
+| manual joint | acro deg/s (yaw) | hover tilt deg (spin deg/s) | forward deg (sideslip) | crashes / min |
+|---|---|---|---|---|
+| mjA, 2 x 64 | 179 / 62 (26 / 11) | 8.8 / 3.2 (44 / 7) | 7.4 / 4.4 (4.8 / 4.2) | <= 0.15 |
+| **mjB, 2 x 128** (102k weights) | **159 / 50** (24 / 9) | **8.1 / 3.1** (39 / 6) | **6.6 / 4.0** (4.5 / 4.0) | <= 0.10 |
+| mjB, stress | 176, 0.10 / min | 10.5, 0.097 / min | 10.7, 0.057 / min | |
+
+mjB matches or beats every specialist and the PID everywhere but acro yaw at full stick (24 vs 11-17 deg/s)
+and the stress crash rates of the angle modes (0.06-0.10 vs 0.02-0.07 / min).  Width matters: the 64-wide
+net lags in acro.  Adding gate racing to it is what broke the earlier joints: joint5 / joint6 (64 wide, from
+SW21, with these fixes) lost accuracy in every manual mode and in racing, and more acro episodes
+(`MAN_P_ACRO` 0.5) didn't help.
+
+**All four tasks in one 2 x 128 network** (`jointW128`): trained from scratch (a 128 net cannot start from
+SW21), racing half the episodes at SW21's discount (`PUF_GAMMA2` 0.9975 / 0.976), the manual modes with this
+section's reward and rate cap, the PPO settings of SW21 / mjB (lr 1.3e-3, replay 3.05, clip 0.068), 8B steps,
+~2 h on the 5060 Ti:
+
+| jointW128 | full / half stick | crashes / min |
+|---|---|---|
+| acro deg/s (yaw) | **154 / 40** (44 / 16) | 0.02 / 0.01 |
+| hover tilt deg (spin deg/s) | 8.5 / 3.1 (37 / 5.5) | 0.02 / 0 |
+| forward deg (sideslip) | 6.6 / 4.3 (4.6 / 4.0) | 0 / 0 |
+| racing: good gates / gates per 10 s, crashes / 10 s, miss | 4.37 / 4.61, 0.009, 0.87 m (SW21: 4.50 / 4.71, 0.002, 0.76 m) | |
+
+The best acro of any policy, angle modes as good as mjB, and 97% of SW21's good gates (it had 3.72 already
+at 1.6B steps).  Behind the PID: acro yaw (44 vs 11-17 deg/s; the yaw weight 1.5 is not enough here) and
+elevon activity (2-3 deg per step vs the PID's 0.7-1.1).  Not yet stress-tested or trained without GPS.
+
+**Without GPS.**  What the flight controller has with no fix: the gyro, the accelerometer and Betaflight's
+attitude (imu.c: Mahony, Kp 0.25, no integral, the accelerometer used only within 0.9-1.1 g after a 10 Hz
+low-pass, residual gyro bias ~0.3 deg/s).  `MAN_NOGPS=1` models that filter on the plant's specific force
+and rates; the policy's attitude input and the PID's level loop both read it, and the accelerometer replaces
+the GPS-derived air velocity among the inputs.  The filter's tilt error is ~3-4 deg in this flying (the
+accelerometer is gated out through hard manoeuvres and turns).  The PID loses ~2 deg in both angle modes.
+
+| no GPS | RL | PID PROFILE3 / retuned |
+|---|---|---|
+| acro deg/s (yaw), crashes | acroCN 173 / 56 (25 / 10), 0.09 / 0.10 | unchanged: 195 / 68, 184 / 52 |
+| acro stress | 189, 0.22 / min | 210, 0.26; 199, 0.35 |
+| hover tilt deg (spin deg/s) | hangFN 12.6 / 5.9 (45 / 8) | 15.2 / 6.3 (56 / 14), 14.2 / 5.7 (47 / 9) |
+| hover stress | 14.4, 0.086 / min | 17.1, 0.109 (retuned) |
+| forward deg (sideslip) | fangFN 11.1 / 8.2 (10.7 / 10.1) | 16.5 / 10.1 (18.5 / 12.8), 14.9 / 9.9 (17.4 / 10.6) |
+| forward stress | 14.1, 0.15 / min | 22.6, 0.017 (retuned) |
+| **mjBN** (manual joint 2 x 128, no GPS): acro / hover / forward | 170 / 58 (22 / 11), crashes 0.53 / 0.09; 10.5 / 4.8 (38 / 6); 8.9 / 6.0 (9.7 / 9.5) | as above |
+| mjBN stress: acro / hover / forward | 186, 0.55; 12.7, **0.017**; 13.1, 0.097 / min | 199-210, 0.26-0.35; 17.1, 0.109; 22.6, 0.017 |
+
+So the manual modes fly without GPS, still ahead of the PID on tracking, from one network too (mjBN, which
+also departs least in hover).  Open: acro departures in mjBN (0.53 / min at full stick, the single-mode acroCN
+0.09) and forward-angle departures under stress (0.10-0.15 vs the PID's 0.02).
+Part of the no-GPS error is the attitude filter's own 3-4 deg, which no controller on it can remove -- a
+better estimate (the INS's force model without GPS) would help both.
+
+Not done: anything on the flight controller.  A 2 x 128 network is 3.5x the 2 x 64's weights and multiply-adds;
+whether it fits the G473's budget at 125 Hz, or distils to 64, is untested.
+
 ## 6. Comparison (same plant, same figure-eight, true state)
 
 Run with `python -m sim.flat_indi.compare --random 12`. The figure-eight is 2 laps
