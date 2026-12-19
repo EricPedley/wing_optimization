@@ -1883,6 +1883,89 @@ on the slow last legs before the finish (an overshoot and turnaround in wind, a 
 recovering.  C7 aimed at those turnarounds but crashed one SITL lap.  Open: the slow-flight sink, the
 SITL hover offset.
 
+### 5m. RL for the pilot's modes: acro, hover angle, forward angle, and one policy for all of them plus waypoints
+
+Can the recurrent policy replace Betaflight's rate PID (acro) and the two angle modes (TAILSITTER ANGLE in
+hover, ANGLE in forward flight)?  And can one 2x64 MinGRU fly all three plus the waypoint racer, told the mode
+by a one-hot input?  Code: PufferLib5 branch `eric/manual-modes` (998d9873) -- `ocean/tailsitter/ts_manual.cuh` (random
+pilot, commands, rewards, the PID baseline), `-DTS_MANUAL` kernels in `tailsitter.cu` (with `-DTS_GATE` the
+joint policy), scripts `ts_man_{train,eval,iter}.sh`, `ts_joint_{train,eval}.sh`; knobs are `MAN_*` env vars.
+
+**The task.** A random pilot: stick segments of 0.2-2.5 s (30% centred, 15% full deflection, steps or
+30-400 ms ramps), Betaflight's ACTUAL rates (centre 70, max 400 deg/s), angle limit 45 deg, throttle
+0.55-0.85 in hover angle (with a pilot's climb-rate correction), 0.2-1 otherwise.  Acro tracks the commanded
+body rates; hover angle tracks the up-vector of TAILSITTER ANGLE's roll/pitch and the stick's spin rate;
+forward angle tracks ANGLE's roll/pitch with no sideslip.  The policy outputs elevons (trim +- 45 deg) and a
+motor difference about the pilot's throttle (Betaflight's airmode shift); throttle stays the pilot's.  Inputs
+(26): body rates, the up vector in body axes, air velocity in body axes, rpm, the previous action, the
+commanded rates and up vector, throttle, the mode one-hot.  Reward: exp(-|error| / sigma) per axis minus a
+linear term and an action-change cost; crash -1.  Training in the fast env (`TS_FAKE_INS`, coarse lattice,
+1 substep), evaluation on the full lattice at 1 kHz, mean actions, 1024 envs x 10 s, full and half stick.
+
+**The baseline** is Betaflight's PID run inside the env at every substep on the true rates, the PROFILE3 gains
+of `sim/flat_indi/rate.py` and a retuned set (P/I/D/F x 3, 4, 2.5, 2.5), gyro and D-term lowpasses,
+CUSTOMAIRPLANE mixer, level loop (P 5 deg/s per deg, PT3 50 Hz) for the angle modes.
+
+**Results** (all under the joint policy's randomization, `ts_logs/man_jdr_table.txt`; full stick / half stick):
+
+| acro | mean rate error, deg/s | roll / pitch / yaw (full) | crashes / min | elevon change, deg/step |
+|---|---|---|---|---|
+| PID PROFILE3 | 197 / 68 | 110 / 127 / 17 | 0.21 / 0.02 | 0.74 |
+| PID retuned | 188 / 53 | 104 / 122 / 10 | 0.34 / 0.02 | 1.10 |
+| RL acroG (250 Hz) | 166 / 47 | 84 / 100 / 50 | 0.11 / 0.03 | 1.56 |
+| RL acroG_h2 (125 Hz) | **161 / 40** | 50 / 84 / 63 | 0.11 / 0 | 2.32 |
+| joint2 (125 Hz) | 196 / 70 | 97 / 128 / 40 | 0.38 / 0.01 | 0.90 |
+
+| hover angle | tilt error, deg | spin-rate error, deg/s | crashes / min |
+|---|---|---|---|
+| PID PROFILE3 | 14.0 / 4.7 | 55 / 14 | 0.01 / 0 |
+| PID retuned | 12.6 / 3.8 | 47 / 9 | 0.01 / 0 |
+| RL hangC | **8.6 / 3.7** | 99 / 9 | 0 / 0 |
+| joint2 | 9.8 / 4.2 | 90 / 11 | 0.01 / 0 |
+
+| forward angle | attitude error, deg | sideslip, deg | crashes / min |
+|---|---|---|---|
+| PID PROFILE3 | 15.5 / 7.9 | 18.0 / 11.6 | 0 / 0 |
+| PID retuned | 13.2 / 7.7 | 17.1 / 9.8 | 0 / 0 |
+| RL fangA | 12.3 / 7.7 | 11.4 / 10.2 | 0.12 / 0.09 |
+| joint2 | **9.2 / 5.3** | **7.3 / 5.5** | 0.06 / 0 |
+
+| waypoints (125 Hz, the joint env) | good gates / 10 s | gates / 10 s | crashes / 10 s | miss, m |
+|---|---|---|---|---|
+| gate_SW21 (zero-padded into the joint's inputs) | 4.50 | 4.71 | 0.002 | 0.76 |
+| joint1 (from scratch, 250 Hz, 6B) | 0.08 | 0.44 | 0.27 | 6.4 |
+| **joint2** (from SW21, 4B) | 3.95 | 4.54 | 0.021 | 1.21 |
+| joint3 (joint2 + 4B at lr 2.5e-4) | 3.64 | 4.37 | 0.028 | 1.38 |
+| joint4 (from SW21, 50% racing, racing reward x2) | 4.17 | 4.54 | 0.016 | 1.01 |
+
+(joint4 pays for it in every manual mode: acro 201 / 79 deg/s, hover angle 10.4 / 4.9 deg, forward angle
+13.5 / 6.3 deg -- the task weighting moves the joint along a trade-off; joint2 is the balanced point.)
+
+What mattered:
+
+- **The discount.** With the gate racer's gamma 0.9975 at 250 Hz acro RL was worse than PID (232 deg/s);
+  gamma 0.99 / lambda 0.95 (a 0.4 s horizon -- tracking is myopic) took it to 198, clipping actions instead
+  of tanh and a smaller motor-difference range (0.25, `MAN_DIFF`) to 163.  At 125 Hz the same horizon is
+  gamma 0.98 / lambda 0.9.  The joint uses a state-dependent discount: 0.9975 / 0.976 where the waypoint
+  one-hot is set (`PUF_GAMMA2`, `PUF_GAMMA2_COL` in `pufferl.cu` / `algo.cu`).
+- **Warm-starting the joint from the racer.** From scratch, 6B steps learned the three manual modes but not
+  racing.  SW21's weights with its input matrix zero-padded for the 26 manual inputs (and the joint run at its
+  125 Hz: every task holds the action two control steps, `-DGATE_HOLD=2`; racing actions always tanh)
+  reproduce SW21 exactly in the joint env; 4B steps of all four tasks from there (30% racing episodes,
+  lr 4e-4) learned the manual modes and kept most of the racing.  More training (joint3) let racing drift
+  further.
+- **Hover spin and acro yaw** are where RL is behind the PID (2-5x the error): a weak reward term next to the
+  big roll/pitch errors.  A per-axis reward (acroJ), more yaw authority and the 125 Hz rate didn't fix it.
+- **The cost is activity and departures.** RL moves the elevons 1.5-3x as much per step as the PID, and the
+  angle modes leave the envelope more often in stress tests (`ts_logs/man_stress.txt`: forward angle at
+  1.5x DR, 8 m/s wind: RL 0.05 crashes / min, PID 0).
+
+Status: the specialists beat Betaflight's PID on the angle modes and roll/pitch acro in sim; the joint policy
+flies all four tasks, matches the PID in acro, beats it in both angle modes, and races at ~88% of SW21's good
+gates with 10x its (still small) crash rate.  Not tried: a wider joint network (it cannot start from SW21),
+mode switches into racing mid-flight (racing episodes start fresh), anything on the flight controller (the
+manual modes read the INS's air velocity, so acro and angle would depend on GPS lock).
+
 ## 6. Comparison (same plant, same figure-eight, true state)
 
 Run with `python -m sim.flat_indi.compare --random 12`. The figure-eight is 2 laps
