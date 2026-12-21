@@ -2066,6 +2066,134 @@ better estimate (the INS's force model without GPS) would help both.
 Not done: anything on the flight controller.  A 2 x 128 network is 3.5x the 2 x 64's weights and multiply-adds;
 whether it fits the G473's budget at 125 Hz, or distils to 64, is untested.
 
+### 5m-3. Beating both PIDs on every metric
+
+The target: one learned policy per manual mode that beats **both** PID tunings (PROFILE3 and the retuned
+one) on every reported metric -- overall and per-axis tracking, spin / sideslip, crash rate and elevon
+activity -- at full stick, half stick and under stress.  Compute is the one thing allowed to be worse.
+`ts_dom_run.sh` trains a candidate and `ts_dom_cmp.py` counts the metrics on which it fails to beat the
+better PID; `ts_dom_verify.sh` rescores it on another evaluation seed (`TS_SEED`, 4096 envs).  A tie at
+zero crashes counts as a pass, any other tie as a fail.  Every winner below passes all its metrics on
+seed 0 (the standard evaluation), seed 1 and seed 20; seed 20 was not used to choose anything.
+
+**The baseline changed first.**  Until 5m-2 the PID read the plant's true body rates.  Now the policy and
+the PID read one simulated gyro (`MAN_GYRO=1`: truth + bias + noise per substep; the PID takes the raw
+samples through its own 250 + 500 Hz gyro and 75 + 150 Hz D-term low-passes, the policy the gyro-filtered
+rate), so the PID's D term sees real noise.  Its elevon activity rose to 1.1-1.3 deg per step (PROFILE3)
+and 2-3.3 (retuned); every PID number below is this gyro PID, re-measured
+(`ts_logs/dom/gpid{1,2}_{acro,hang,fang}.txt`).
+
+**What it took** (each a measured fix; the knobs are env vars read in `tailsitter.cu`, documented in
+`ts_manual.cuh`):
+
+- *Matched randomization.*  The fast training binaries lacked the evaluation's `-DTS_DR_*` flags (sideslip
+  model errors, a 4.0 V cell floor, mass / motor / battery spreads), so the policy never met the flat
+  low-voltage falls that crashed it in evaluation.  Building them in removed acro crashes the fast env
+  could not show.
+- *Crash weight.*  The trainer clamps every step's reward to [-1, 1] (`src/pufferl.cu`), so a crash
+  multiplier above 1 does nothing.  A smaller `--env.reward_scale` (0.005; forward 0.002) makes a crash
+  worth 200-500 steps of tracking instead.
+- *Yaw authority.*  The PID's yaw output reaches 0.47 PWM per motor (`BF_CYAW` x 500); the policy's
+  differential (`MAN_DIFF`) was capped at 0.25.  At 0.47 acro yaw passed the PID's.  In forward angle the
+  same cap caused the policy's flat spins at low throttle: in the traced crashes it held the largest motor
+  difference it had, one motor at the PWM floor, while the yaw rate grew from 3 to 14 rad/s.
+- *Half stick.*  A per-episode stick scale U[0.3, 1] (`MAN_STICK_LO`) so small commands are trained as
+  often as large ones; half-stick tracking had lagged the PID's.
+- *Wind at the spawn.*  Episodes start from race-course states regardless of the wind, so under stress a
+  hover attitude can meet 12 m/s of crosswind.  Training in wind up to `w20_max` 8 (hover, acro) or 12
+  (forward) brought the stress crash rates under the PIDs'.
+- *Speed in acro.*  RL acro flew above 12 m/s 24% of the time (PID ~10%) and its crashes were high-speed
+  pitch tumbles; an airspeed penalty (`MAN_K_SPD` 0.05 per m/s above `MAN_V_CAP` 12) brought acro crashes
+  below the PIDs'.
+- *Roll weight in acro.*  With roll and pitch weighted equally, acro roll tied the retuned PID (within 0.7%
+  across seeds).  `MAN_W_ROLL` 1.5 trades some of pitch's 6% margin for a 2-3% one on roll.
+- *No elevon low-pass in forward angle.*  The 40 Hz output low-pass that calms hover cost forward-angle
+  spawn survival.
+- *Width.*  2 x 128 everywhere (2 x 64 lagged in acro roll and in hover spin).
+
+Tried without gain: a share of training episodes at the stress randomization (`TS_P_STRESS`), a residual
+on the PID (inherits its shake), averaging checkpoints within a run or across fine-tunes, a 250 Hz
+forward-angle policy (worse), 3B forward steps (worse), training forward angle from scratch at dr 1.5
+(twice the spawn crashes).
+
+**Hover angle -- `hS13`** (2 x 128, `MAN_K_LIN` 0.25, `MAN_K_LIN_B` 0.45, `MAN_W_B` 1, `MAN_SIG_B` 1,
+`MAN_W_DU` 0.03, 40 Hz output low-pass, `MAN_K_CAP` 1, reward_scale 0.005, w20 8, dr 1.25).  Seed 0, in
+parentheses PROFILE3 / retuned:
+
+| hS13 | tilt deg | spin deg/s | crashes / min | elevon deg / step |
+|---|---|---|---|---|
+| full stick | **10.87** (13.39 / 12.14) | **41.6** (52.5 / 44.7) | 0 (0 / 0.014) | **0.99** (1.29 / 2.86) |
+| half stick | **3.55** (4.63 / 3.73) | **6.8** (13.3 / 8.8) | 0 (0 / 0) | **0.93** (1.36 / 3.31) |
+| stress | **14.18** (16.83 / 15.30) | **53.7** (67.8 / 60.0) | **0.020** (0.046 / 0.054) | **1.08** (1.28 / 2.63) |
+
+Seeds 1 and 20 agree to within 0.1 deg tilt; the thinnest margin anywhere is half-stick tilt (-4.5 to -4.8%).
+
+**Acro -- `aR2`** (`aG20`: 2 x 128, `MAN_DIFF` 0.47, `MAN_W_YAW` 5, `MAN_SIG_YAW` 0.5, `MAN_K_SPD` 0.05,
+`MAN_K_CAP` 1, 40 Hz low-pass, `MAN_W_DU` 0.02, `MAN_K_LIN` 0.2, reward_scale 0.005, w20 8, dr 1.25; then
+500M steps more at `MAN_W_ROLL` 1.5).  Seed 0:
+
+| aR2 deg/s | overall | roll | pitch | yaw | crashes / min | elevon deg / step |
+|---|---|---|---|---|---|---|
+| full stick | **175.9** (194.2 / 183.7) | **96.6** (106.6 / 99.5) | **113.2** (127.3 / 120.6) | **9.88** (16.7 / 10.27) | **0.080** (0.21 / 0.34) | **0.69** (1.14 / 2.08) |
+| half stick | **48.3** (66.7 / 52.1) | **26.1** (36.6 / 28.1) | **32.3** (43.3 / 34.5) | **2.79** (8.98 / 4.23) | **0.003** (0.011 / 0.009) | **0.63** (1.33 / 2.94) |
+| stress | **191.8** (209.3 / 199.6) | **104.6** (113.9 / 107.3) | **125.6** (139.3 / 133.1) | **10.73** (17.98 / 11.12) | **0.112** (0.24 / 0.38) | **0.76** (1.29 / 2.17) |
+
+Across seeds 0 / 1 / 20 the thinnest margins against the retuned PID are full-stick roll (-2.1 to -2.9%),
+yaw (-2.4 to -3.9%) and the half-stick crash rate (0.003-0.004 vs 0.006-0.017 / min: a few departures in
+4096 episodes).  Acro roll is where this airframe's authority runs out for both controllers.
+
+**Forward angle -- `fF6`** (`fS34`: 2 x 128, no output low-pass, `MAN_K_CAP` 6, `MAN_W_DU` 0.02,
+`MAN_K_LIN` / `MAN_K_LIN_B` 0.2, reward_scale 0.002, w20 12, wind_pow 0.5, 1000-step episodes, dr 1.25,
+gamma 0.98 / lambda 0.9, 1.5B steps; then 400M at `MAN_DIFF` 0.47, then 400M at dr 1.5).  Seed 0:
+
+| fF6 | attitude deg | sideslip deg | crashes / min | elevon deg / step |
+|---|---|---|---|---|
+| full stick | **7.46** (15.0 / 13.4) | **5.15** (17.7 / 16.7) | 0 (0 / 0) | **0.69** (1.33 / 3.27) |
+| half stick | **4.74** (8.07 / 7.75) | **4.51** (11.4 / 9.6) | 0 (0 / 0) | **0.56** (1.28 / 3.28) |
+| stress | **10.1** (25.2 / 21.9) | **7.41** (20.3 / 19.5) | **0.009** (0.014 / 0.017) | **0.77** (1.32 / 3.11) |
+
+Tracking error is half the PIDs', sideslip a third, elevon activity half or less.  The stress crash rate
+is lower on all three seeds (0.009 / 0.003 / 0.003 vs the better PID's 0.014 / 0.004 / 0.004), but those
+are a handful of events.  Counted properly, it is a tie (next paragraph).
+
+**Forward-angle stress crashes, counted.**  `ts_crash_count.sh` runs 8192 stress episodes per seed and
+records each crash with its episode's draws (`MAN_DEBUG_CRASH`).  `ts_trace_dump.sh` with `MAN_TRACE_ENV`
+/ `MAN_TRACE_T0` prints one episode per control step under the policy or either PID: same seed and env,
+so the same commands, wind and draws.  Seeds 10-11 and 0-6 were used to choose between runs; seeds 20-29
+were held out and run once for the finalist:
+
+| crashes, 8192 stress episodes x seeds | 10, 11, 0-6 (choosing) | 20-29 (held out) |
+|---|---|---|
+| PID PROFILE3 / retuned | 53 / 49 | 70 / 71 |
+| fS34 (`MAN_DIFF` 0.25) | 53 | |
+| **fF6** | **41** | **69** |
+| fine-tunes of fF6 (wider servo-lag randomization, elevon-rate penalty, rate cap 6 rad/s, 2-4x crash weight, a weight average of six) | 39-48 | |
+
+The choosing-seed lead (41 vs 49) did not survive the held-out seeds (69 vs 70 / 71).  On those seeds:
+
+| held-out crashes | at spawn, all three crash | at spawn, not all three | in flight |
+|---|---|---|---|
+| fF6 | 37 | 25 | 7 |
+| PID PROFILE3 | 37 | 29 | 4 |
+| PID retuned | 37 | 33 | 1 |
+
+- **Shared spawn crashes.**  Over half are within 4-25 control steps of a spawn into strong wind, where
+  no controller acts in time.
+- **Spawn crashes not all three share.**  The policy survives more of these than either PID.
+- **In flight it departs more often.**  The policy's in-flight departures are one mechanism.  At 20+ m/s
+  and near full throttle, with slow servos (1.7-1.8x nominal) and weak elevons (0.72-0.79x), it answers a
+  pitch error with full elevon and the pitch oscillation grows until it tumbles.  The PIDs, lower-gain,
+  ride the same episodes out.  It recurs in the same episodes in every fine-tune tried.
+- **The PIDs fail differently.**  They don't tumble, but they can sit in a stall for seconds: elevons
+  pegged, the nose 110 deg off the command, sinking.  The crash metric doesn't count that.  The tracking
+  error does, which is why their stress error is twice the policy's.
+
+So hover angle and acro are strictly better than both PIDs on every metric, on three evaluation seeds.
+Forward angle is strictly better on every metric of the standard evaluation and both verification seeds.
+On a held-out stress crash count it is tied (69 vs 70-71), and the reason is known.  Not done this round:
+a joint network (acro wants `MAN_DIFF` 0.47, hover was trained at 0.25, so it needs a per-mode
+differential), the no-GPS variants, and anything on the flight controller.
+
 ## 6. Comparison (same plant, same figure-eight, true state)
 
 Run with `python -m sim.flat_indi.compare --random 12`. The figure-eight is 2 laps
