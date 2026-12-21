@@ -74,6 +74,8 @@ struct InputMap {
 struct KeyboardRadio {
   float throttle = -1.0f;
   bool  sw5 = false;
+  int   sw6 = 0, sw7 = 0;   // 3-position: 0 low, 1 mid, 2 high
+  bool  sw8 = false;
 
   void fillRc(float rc[RC_CHANNELS], float dt) {
     for (int i = 0; i < RC_CHANNELS; i++) rc[i] = 0.0f;
@@ -89,5 +91,12 @@ struct KeyboardRadio {
     if (IsKeyDown(KEY_D)) rc[3] += 1.0f;
     if (IsKeyPressed(KEY_SPACE)) sw5 = !sw5;
     rc[4] = sw5 ? 1.0f : -1.0f;
+    // E, F: step the ch6 / ch7 three-position switches; G: ch8
+    if (IsKeyPressed(KEY_E)) sw6 = (sw6 + 1) % 3;
+    if (IsKeyPressed(KEY_F)) sw7 = (sw7 + 1) % 3;
+    if (IsKeyPressed(KEY_G)) sw8 = !sw8;
+    rc[5] = (float)(sw6 - 1);
+    rc[6] = (float)(sw7 - 1);
+    rc[7] = sw8 ? 1.0f : -1.0f;
   }
 };

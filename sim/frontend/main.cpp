@@ -181,6 +181,46 @@ static std::vector<WingChoice> findWings(const std::string& first, const std::st
   return w;
 }
 
+// -- RNN policy course ---------------------------------------------------------
+// The mission the RNN firmware's eeprom carries, as sim/rl/puffer/wingsim_rnn.py
+// writes it beside the eeprom: drawn as the gates in order, a line through
+// them, and the sphere around the start the policy engages in.
+
+struct RnnCourse {
+  std::vector<Vector3> wp;
+  float engageRadius = 8.0f;
+  bool load(const std::string& path) {
+    auto j = json::parseFile(path);
+    for (const auto& p : j.get("waypoints").elements)
+      if (p.elements.size() == 3)
+        wp.push_back({(float)p.elements[0].asNumber(), (float)p.elements[1].asNumber(),
+                      (float)p.elements[2].asNumber()});
+    engageRadius = (float)j.get("engageRadius").asNumber(8.0);
+    return !wp.empty();
+  }
+  // next: the gate the policy is flying to (-1: not engaged on the lap)
+  void draw(int next) const {
+    if (wp.empty()) return;
+    for (size_t i = 0; i + 1 < wp.size(); i++)
+      DrawLine3D(wp[i], wp[i + 1], Color{255, 220, 60, 200});
+    for (size_t i = 1; i < wp.size(); i++)
+      DrawSphere(wp[i], (int)i == next ? 0.6f : 0.3f,
+                 (int)i == next ? Color{255, 60, 40, 255} : Color{255, 200, 40, 255});
+    DrawSphere(wp[0], 0.5f, Color{60, 220, 255, 255});
+    DrawSphereWires(wp[0], engageRadius, 8, 16, Color{60, 220, 255, 90});
+  }
+};
+
+// Betaflight's DEBUG_RNN slot 4 (rnn_policy.c engagement): active + 10 settled
+// + 100 INS phase + 1000 task
+struct RnnState {
+  int active, settled, phase, task;
+  explicit RnnState(float d4) {
+    const int v = (int)lrintf(d4);
+    active = v % 10; settled = (v / 10) % 10; phase = (v / 100) % 10; task = (v / 1000) % 10;
+  }
+};
+
 // -- main --------------------------------------------------------------------
 
 int main(int argc, char** argv) {
@@ -207,6 +247,11 @@ int main(int argc, char** argv) {
   std::string shotPath;   // --screenshot FILE: save a frame after 6 s and quit
   // one folder per armed flight: blackbox + sim truth -> flight.mcap
   std::string logDir = simPath("logs");
+  // --rnn: the recurrent policy in the firmware runs (SimITL's RNN_POLICY=1:
+  // its INS and the emulated u-blox M10); --no-gps: never a fix;
+  // --course FILE: the mission to draw (sim/rl/puffer/wingsim_rnn.py)
+  bool rnn = false, noGps = false;
+  std::string coursePath;
   for (int i = 1; i < argc; i++) {
     const std::string a = argv[i];
     auto val = [&](const char* n) {
@@ -229,6 +274,9 @@ int main(int argc, char** argv) {
     else if (a == "--logs") logDir = val("logs");
     else if (a == "--no-log") logDir.clear();
     else if (a == "--perf") perfLog = true;
+    else if (a == "--rnn") rnn = true;
+    else if (a == "--no-gps") noGps = true;
+    else if (a == "--course") coursePath = val("course");
     else if (a == "--view")
       startView = std::min(std::max(std::stoi(val("view")) - 1, 0), (int)VIEW_COUNT - 1);
     else if (a == "--screenshot") shotPath = val("screenshot");
@@ -305,6 +353,14 @@ int main(int argc, char** argv) {
   FlightLog flog;
   if (!logDir.empty()) flog.init(logDir);
   flog.wing = wings[wingIdx].label;
+  // (read by SimITL's Betaflight glue on its first steps)
+  if (rnn) setenv("RNN_POLICY", "1", 1);
+  if (noGps) setenv("SIM_GPS_OFF", "1", 1);
+  RnnCourse course;
+  if (!coursePath.empty() && !course.load(coursePath)) {
+    fprintf(stderr, "no waypoints in course %s\n", coursePath.c_str());
+    return 2;
+  }
   simitl_init(si);
 
   StateInput in{};
@@ -320,7 +376,7 @@ int main(int argc, char** argv) {
            SDL_JoystickNumAxes(joy));
   } else {
     printf("no joystick - keyboard: arrows pitch/roll, W/S throttle, "
-           "A/D yaw, space = ch5 switch\n");
+           "A/D yaw, space = ch5 switch, E/F = ch6/ch7 3-position, G = ch8\n");
   }
   // radio = receiver: channels pass straight through to Betaflight
   InputMap imap;
@@ -590,6 +646,10 @@ int main(int argc, char** argv) {
     }
     rlEnableBackfaceCulling();
     DrawCylinder({0, 0.85f, 0}, 0.25f, 0.2f, 1.7f, 12, DARKBLUE);
+    {
+      const RnnState rs(out.fcDebug[4]);
+      course.draw(rnn && rs.active && rs.task == 0 ? (int)lrintf(out.fcDebug[5]) : -1);
+    }
     scenery.drawTranslucent();
     EndMode3D();
 
@@ -653,6 +713,36 @@ int main(int argc, char** argv) {
                         in.rcData[4], in.rcData[5], in.rcData[6], in.rcData[7],
                         (unsigned)out.armingDisableFlags),
              10, 92, 14, YELLOW);
+    if (rnn) {
+      // the policy's state, and while the switch asks for it but it is off, why
+      const RnnState rs(out.fcDebug[4]);
+      static const char* phaseName[4] = {"gyro calibrating", "?", "finding heading (fly around)", "aligned"};
+      const float sw = in.rcData[5];
+      const char* want = sw > 0.4f ? "WAYPOINTS" : (sw > -0.4f ? "ACRO" : "off");
+      std::string line = TextFormat("RNN switch (ch6): %s   policy: %s   INS: %s%s%s", want,
+          rs.active ? (rs.task == 1 ? "ACRO engaged" : "WAYPOINTS engaged") : "off",
+          phaseName[std::min(rs.phase, 3)], rs.phase == 3 ? (rs.settled ? ", settled" : ", settling") : "",
+          noGps ? "   (no GPS)" : "");
+      Color c = rs.active ? GREEN : WHITE;
+      if (!course.wp.empty()) {
+        const Vector3 p{in.position.x, in.position.y, in.position.z};
+        const float d = Vector3Distance(p, course.wp[0]);
+        line += TextFormat("   start %.0f m%s", d, d <= course.engageRadius ? " (in range)" : "");
+      }
+      if (!rs.active && sw > 0.4f) {
+        c = ORANGE;
+        if (rs.phase != 3) line += "  -- needs the INS aligned";
+        else if (!rs.settled) line += "  -- needs the INS settled";
+        else if (!course.wp.empty() && Vector3Distance({in.position.x, in.position.y, in.position.z},
+                                                       course.wp[0]) > course.engageRadius)
+          line += "  -- fly into the start sphere, then flip ch6 low and high";
+        else line += "  -- refused earlier: flip ch6 low and high again";
+      } else if (!rs.active && sw > -0.4f) {
+        c = ORANGE;
+        line += out.armed ? "  -- flip ch6 low and back to engage" : "  -- arm first";
+      }
+      DrawText(line.c_str(), 10, 110, 16, c);
+    }
     if (crashed)
       DrawText("CRASHED - press 1/2/3 or R to relaunch", 320, 200, 30, RED);
     else if (held)
@@ -664,7 +754,7 @@ int main(int argc, char** argv) {
       DrawText("keys: 1/2/3 launch presets  R reset  M wing  V view  H help  +/- zoom  F11 window", 10, y,
                14, WHITE); y += 18;
       DrawText(joy ? "joystick active"
-                   : "keyboard: arrows pitch/roll, W/S thr, A/D yaw, SPACE ch5 switch",
+                   : "keyboard: arrows pitch/roll, W/S thr, A/D yaw, SPACE ch5, E/F ch6/ch7 3-pos, G ch8",
                10, y, 14, WHITE);
     }
     tDrawAcc += GetTime() - tDraw0;   // CPU side only; GPU time lands in the swap
