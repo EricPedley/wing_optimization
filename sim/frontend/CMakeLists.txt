@@ -16,12 +16,12 @@ if(NOT EXISTS "${SIMITL_BUILD}/src/libSimITL.so")
 endif()
 
 # raylib: the official prebuilt 5.5 release, downloaded once into the build dir
+set(_raylib_ts "")
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
+  set(_raylib_ts DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+endif()
 if(RAYLIB_ROOT STREQUAL "")
   include(FetchContent)
-  set(_raylib_ts "")
-  if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
-    set(_raylib_ts DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
-  endif()
   FetchContent_Declare(raylib_bundle
     URL https://github.com/raysan5/raylib/releases/download/5.5/raylib-5.5_linux_amd64.tar.gz
     URL_HASH SHA256=3d95ef03d5b38dfa55c0a16ca122d382134b078f0e5b270b52fe7eae0549c000
@@ -32,6 +32,16 @@ endif()
 if(NOT EXISTS "${RAYLIB_ROOT}/include/raylib.h")
   message(FATAL_ERROR "no raylib.h under RAYLIB_ROOT=${RAYLIB_ROOT}")
 endif()
+
+# nlohmann/json (header-only), behind sim/frontend/json.h.  SimITL's
+# simitl-playback/json.h is a minimal hand-rolled parser with no arrays, so it
+# is kept off the include path: wingcfg.h's #include "json.h" finds ours.
+include(FetchContent)
+FetchContent_Declare(nlohmann_json
+  URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz
+  URL_HASH SHA256=d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d
+  ${_raylib_ts})
+FetchContent_MakeAvailable(nlohmann_json)
 
 find_package(SDL2 QUIET)
 if(NOT SDL2_FOUND)
@@ -46,7 +56,7 @@ target_include_directories(wingsim PRIVATE
   "${SIMITL_ROOT}/src"
   "${SIMITL_ROOT}/extern"
   "${SIMITL_ROOT}/tools/simitl-wing"       # wingcfg.h
-  "${SIMITL_ROOT}/tools/simitl-playback"   # json.h
+  "${CMAKE_CURRENT_SOURCE_DIR}"            # json.h (nlohmann-backed)
   "${SIMITL_ROOT}/extern/fmt/include"  # fmt headers
   "${RAYLIB_ROOT}/include"
   ${SDL2_INCLUDE_DIRS}
@@ -62,7 +72,7 @@ target_link_directories(wingsim PRIVATE
 )
 
 # link the freshly built libSimITL.so directly (the installed copy can be stale)
-target_link_libraries(wingsim PRIVATE
+target_link_libraries(wingsim PRIVATE nlohmann_json::nlohmann_json
   "${SIMITL_BUILD}/src/libSimITL.so"
   raylib
   ${SDL2_LIBRARIES}
@@ -82,11 +92,11 @@ add_executable(test_wingmesh test_wingmesh.cpp)
 target_compile_features(test_wingmesh PUBLIC cxx_std_17)
 target_include_directories(test_wingmesh PRIVATE
   "${SIMITL_ROOT}/src"
-  "${SIMITL_ROOT}/tools/simitl-playback"   # json.h
+  "${CMAKE_CURRENT_SOURCE_DIR}"            # json.h (nlohmann-backed)
   "${RAYLIB_ROOT}/include"
 )
 target_link_directories(test_wingmesh PRIVATE "${RAYLIB_ROOT}/lib")
-target_link_libraries(test_wingmesh PRIVATE raylib m pthread dl rt)
+target_link_libraries(test_wingmesh PRIVATE nlohmann_json::nlohmann_json raylib m pthread dl rt)
 set_target_properties(test_wingmesh PROPERTIES BUILD_RPATH "${RAYLIB_ROOT}/lib")
 enable_testing()
 add_test(NAME wingmesh COMMAND test_wingmesh "${CMAKE_CURRENT_SOURCE_DIR}/../as_built.json")
@@ -98,10 +108,10 @@ target_include_directories(test_flightlog PRIVATE
   "${SIMITL_ROOT}/src"
   "${SIMITL_ROOT}/extern"
   "${SIMITL_ROOT}/tools/simitl-wing"       # wingcfg.h
-  "${SIMITL_ROOT}/tools/simitl-playback"   # json.h
+  "${CMAKE_CURRENT_SOURCE_DIR}"            # json.h (nlohmann-backed)
   "${SIMITL_ROOT}/extern/fmt/include"
 )
-target_link_libraries(test_flightlog PRIVATE "${SIMITL_BUILD}/src/libSimITL.so" m pthread dl rt)
+target_link_libraries(test_flightlog PRIVATE nlohmann_json::nlohmann_json "${SIMITL_BUILD}/src/libSimITL.so" m pthread dl rt)
 set_target_properties(test_flightlog PROPERTIES BUILD_RPATH "${SIMITL_BUILD}/src")
 
 # flightlog.h runs sim/bbl2mcap.py from the repo root
