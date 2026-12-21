@@ -84,8 +84,8 @@ pitch chirps or doublets at two throttles would pin down the rate and stiffness 
 With these, PID cruise in the SITL trims at the flight's elevon: 8-11° against 9-12° measured. The
 weak pitch elevon explains the trim offset, so no extra Cm0 is needed.
 
-It needs the sysid SimITL: `simitl_sysid.patch` against SimITL 961d211, the Eros `_simitl_rnn`
-worktree. The patch adds:
+It needs the sysid SimITL: `simitl_sysid.patch` against SimITL 961d211 (on the RNN branch, since
+merged into `flap-main`). The patch adds:
 - **Wing config fields:** `servo.delaySec` and `servo.offsetDeg{L,R}`, the `aeroCorrection` block,
   and `elevonMomentScale`.
 - **Replay option:** `replay --pilot` (attitude hold).

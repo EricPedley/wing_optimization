@@ -262,9 +262,10 @@ reboots it.  The recording (`selftest/flight_hand_lap.bin`) is redone with `... 
 
 ### Build
 
-Betaflight branch `rnn-policy` (the SimITL worktree `~/code/flap_simulation-wt/_simitl_rnn`), built in
-the detached worktree `~/code/flap_simulation-wt/bf-rnn-hw` (its `src/config` is
-`matrix-wing-2025.12-gps` (695cdca) with `FC_TARGET_MCU` renamed `STM32G47X` -> `STM32G474` for 2026):
+The in-repo `SimITL/extern/betaflight` (SimITL `flap-main`, Betaflight `rate-indi-model`, which has
+the RNN policy and the joint firmware merged in), whose `src/config` is pinned at 0f8569d (branch
+`rnn-hw-g474`: `matrix-wing-2025.12-gps` (695cdca) with `FC_TARGET_MCU` renamed `STM32G47X` ->
+`STM32G474` for 2026).  Built in the Betaflight directory:
 
     make BETAFPVG473_WING TOOLS_DIR=/home/miller/code/betaflight/tools OPTIONS="CLOUD_BUILD USE_DSHOT \
       USE_SERIALRX USE_SERIALRX_MAVLINK USE_TELEMETRY USE_TELEMETRY_MAVLINK USE_GPS USE_GPS_UBLOX USE_BLACKBOX \

@@ -7,7 +7,7 @@ Betaflight's boot and `--hold` s more while the motors spool (armed, throttle
 at the stick's hover value, AUX2 low); at release AUX2 goes high (TAILSITTER
 ANGLE), the policy engages and anchors the lap's start where the airframe is.
 
-    SIMITL_ROOT=~/code/flap_simulation-wt/_simitl_rnn PYTHONPATH=. JAX_PLATFORMS=cpu \
+    PYTHONPATH=. JAX_PLATFORMS=cpu \
         uv run python -m sim.rl.puffer.sitl_rnn POLICY.bin [--kind trackwf] [--out fig.png]
 """
 
