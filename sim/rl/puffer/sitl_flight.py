@@ -93,7 +93,7 @@ def parse_log(text):
     return d
 
 
-def fly(W, yaw0, plan, w20=0.0, wind_dir=0.0, seed=1, logms=20, hand=None, mavlink=False):
+def fly(W, yaw0, plan, w20=0.0, wind_dir=0.0, seed=1, logms=20, hand=None, mavlink=False, extra_lines=()):
     """hand: (tilt deg, launch s) -- hand-held, thrown; mavlink: the course uploaded over MAVLink
     after arming (in real time, as from QGC) instead of written into the eeprom."""
     args = ["--yaw0", f"{yaw0:.2f}", "--w20", str(w20), "--wind-dir", str(wind_dir), "--seed", str(seed)]
@@ -123,7 +123,7 @@ def fly(W, yaw0, plan, w20=0.0, wind_dir=0.0, seed=1, logms=20, hand=None, mavli
                     proc.wait()
             return parse_log(open(os.path.join(tmp, "flight.csv")).read())
         S.variant(eep)
-        _, _, errors, _ = load_cli.load(eep, waypoint_lines(W))
+        _, _, errors, _ = load_cli.load(eep, waypoint_lines(W) + list(extra_lines))
         if errors:
             raise RuntimeError(f"waypoints not loaded: {errors[:3]}")
         pp = os.path.join(tmp, "plan.csv")
@@ -172,6 +172,9 @@ def main():
     ap.add_argument("--engage", type=float, default=40.0, help="when the pilot flips the RNN switch (s from arming)")
     ap.add_argument("--hand-tilt", type=float, default=60.0, help="hand launch: held up to this far from nose-up (deg)")
     ap.add_argument("--ground", action="store_true", help="take off from the ground (nose up) instead of a hand launch")
+    ap.add_argument("--then-acro", type=float, default=0.0, help="(joint firmware) after the lap, s of RNN ACRO "
+                    "(the switch from high straight to mid) on an acro pilot's sticks")
+    ap.add_argument("--then-bf", action="store_true", help="--then-acro with Betaflight's acro instead (the comparison)")
     ap.add_argument("--mavlink", action="store_true", help="upload the course over MAVLink after arming (real time)")
     a = ap.parse_args()
 
@@ -187,8 +190,16 @@ def main():
     plan = [(0, 0, 0, 0, 0), (1, 0, 4, 0, 0), (7, 3, 5, 3, 0), (12, -3, 6, 0, 0), (17, 0, 6, -3, 0),
             (20, st[0], st[1], st[2], 0), (te, st[0], st[1], st[2], 1),
             (te + T + 3, st[0], st[1], st[2], 0), (te + T + 9, st[0], st[1], st[2], 0)]
+    extra = []
+    if a.then_acro > 0:
+        # the switch straight from the waypoints (high) to RNN ACRO (mid; the joint firmware), an acro
+        # pilot's sticks (simitl-wing plan rnn 2), then off; the pilot model holds the start after
+        from sim.rl.puffer.sitl_acro import ACRO_SWITCH
+        extra = ACRO_SWITCH
+        plan = plan[:-2] + [(te + T, st[0], st[1], st[2], 3 if a.then_bf else 2, a.seed), (te + T + a.then_acro, st[0], st[1], st[2], 0),
+                            (te + T + a.then_acro + 9, st[0], st[1], st[2], 0)]
     d = fly(W, yaw0, plan, a.w20, a.wind_dir, a.seed, hand=None if a.ground else (a.hand_tilt, 1.0),
-            mavlink=a.mavlink, logms=50 if a.mavlink else 20)
+            mavlink=a.mavlink, logms=50 if a.mavlink else 20, extra_lines=extra)
     ts, f = d["ts"], d["dbg4"].astype(int)
     phase, settled, active = f // 100, (f // 10) % 10, f % 10
     when = lambda m: f"{ts[np.argmax(m)]:.1f} s" if m.any() else "never"
@@ -197,7 +208,7 @@ def main():
     print(f"INS: AHRS {when(phase >= 2)}, heading found {when(phase >= 3)}, settled {when(settled == 1)}; "
           f"policy engaged {when(active == 1)}, active for {active.sum() * (ts[1] - ts[0]):.1f} s")
     P = np.c_[d["posx"], d["posy"], d["posz"]]
-    on = active == 1
+    on = (active == 1) & ((f // 1000) % 10 == 0)      # (the waypoint task: the joint firmware's acro is task 1)
     if on.any():
         i0 = np.argmax(on)
         i1 = i0 + np.argmin(on[i0:]) if not on[i0:].all() else len(on)
@@ -208,6 +219,15 @@ def main():
               f"INS error rms {np.sqrt((e ** 2).mean(0)).round(2)} m, heading {np.sqrt(((d['dbg3'][i0:i1] / 10) ** 2).mean()):.1f} deg")
         if i1 < len(on):
             print(f"handed back at {ts[i1]:.1f} s; the pilot holds the start: final pos {P[-1].round(1)}")
+    if a.then_acro > 0:
+        task = (f // 1000) % 10
+        ac = (task == 1) & (active == 1)
+        if a.then_bf:
+            print(f"Betaflight acro from {te + T:.1f} s: lowest {P[(ts >= te + T) & (ts < te + T + a.then_acro), 1].min():.1f} m; "
+                  f"on the ground after: {bool((d['ground'][ts > te + T] > 0).any())}")
+        else:
+            print(f"RNN ACRO: engaged {when(ac)} for {ac.sum() * (ts[1] - ts[0]):.1f} s (switched at {te + T:.1f} s); "
+                  f"lowest {P[ac, 1].min() if ac.any() else np.nan:.1f} m; on the ground after: {bool((d['ground'][ts > te + T] > 0).any())}")
     print(f"lowest point after takeoff {P[ts > 2, 1].min():.1f} m")
     out = os.environ.get("SITL_FLIGHT_NPZ")
     if out:

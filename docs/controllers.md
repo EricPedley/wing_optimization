@@ -2194,6 +2194,125 @@ On a held-out stress crash count it is tied (69 vs 70-71), and the reason is kno
 a joint network (acro wants `MAN_DIFF` 0.47, hover was trained at 0.25, so it needs a per-mode
 differential), the no-GPS variants, and anything on the flight controller.
 
+### 5m-4. No-GPS acro, and one network for acro and the waypoints on the flight controller
+
+The goal: a firmware image with learned acro that tracks the sticks with or without a GPS fix, and the
+waypoint racer (which needs GPS), in one network on the switch.  So the acro observation has to do
+without GPS: attitude from Betaflight's own IMU (`MAN_NOGPS=1`, a Mahony filter, Kp 0.25, as `imu.c`),
+and the 10 Hz accelerometer in place of the air velocity.  The baseline is the same gyro PID on that
+attitude (`gpidN1/2`).
+
+**Plain RL is not enough without GPS.**  `aN2` (aR2's recipe, no-GPS observation, 3B steps) failed 9 of
+the 18 metrics, crash rate 0.26 vs 0.19 / min at full stick among them.
+
+**A privileged teacher plus a supervised loss is.**  The env runs a teacher network itself
+(`ts_kman_teacher` in `tailsitter.cu`: a batched MinGRU, 16 envs per block).  The teacher is aR2, the GPS
+acro policy, fed the GPS observation (INS attitude and air velocity) of the same state.  A `-DTS_BC_OBS`
+build appends 5 columns to the observation: a weight and the teacher's four action means.  The trainer
+(`PUF_BC_COL`, `PUF_BC_COEF` in `src/algo.cu`) zeroes those columns' encoder weights and gradients, so the
+student never reads them, and adds coef · w · |mean − teacher|² to the PPO loss.  Putting the same
+signal into the reward instead (`MAN_W_BC`) helped much less.  `aB1` (2 x 128, `MAN_L_BC` 1, otherwise
+aR2's knobs, 3B steps) passes all 18 metrics on seeds 0, 1 and 20.  Seed 0, in parentheses the better
+no-GPS PID:
+
+| aB1 deg/s | overall | roll | pitch | yaw | crashes / min | elevon deg / step |
+|---|---|---|---|---|---|---|
+| full stick | **176** (183) | **97.4** (99.6) | **113** (120) | **9.78** (10.3) | **0.132** (0.189) | **0.68** (1.14) |
+| half stick | **48.8** (52.3) | **26.6** (28.6) | **32.4** (34.2) | **2.83** (4.23) | **0** (0.011) | **0.63** (1.34) |
+| stress | **193** (199) | **106** (108) | **126** (133) | **10.7** (11.1) | **0.175** (0.246) | **0.75** (1.29) |
+
+**The joint network.**  It has to fit the flight controller: 2 x 96 int8 is 62 KB of weights, the
+largest that fits (2 x 128 does not).  Training setup:
+
+- Observation: the 26 manual inputs (no-GPS acro, plus the one-hot), then the gate racer's 45.  Each
+  task zeroes the other's part.  The manual part must also be zero in waypoint episodes: the first runs
+  froze its AHRS and gyro filters there, and the network learned from the stale values.
+- Episodes: half acro, half waypoints (`MAN_MODES=9`, `MAN_P_WP` 0.5; 0.4 in the fine-tune below), with
+  per-task discounts (`PUF_GAMMA2` on the waypoint one-hot).
+- Teachers: aR2 on acro, the flown racer `gate_SW21` on the gate part, both through the loss.
+
+From scratch (4B steps), `jB3` (2 x 96) failed 1 acro metric: half-stick pitch, 34.5 vs 34.2.  `jB4`
+(2 x 64) failed 4.  Both matched SW21 on gates.
+
+The training log's acro numbers are misleading here.  They read ~140 deg/s against aB1's ~70 because
+the joint's episodes switch mode mid-flight, so its acro often starts from race speed.  Under the
+evaluation flags, jB3 at 0.7B was already within 4 deg/s of aB1 per axis.
+
+The fix was **aB1 as the acro teacher, fed the student's own observation** (`MAN_TEACHER_RAW=1`).  A
+student that already beats the PIDs is a better target than the privileged aR2, whose GPS inputs the
+student cannot see.  `jF3`: jB3 + 1.5B steps at `MAN_L_BC` 2, lr 0.0005.  It passes all 18 acro
+metrics on seeds 0, 1 and 20, as float and as the firmware's int8 (per-row, fake-quantized):
+
+| jF3 deg/s | overall | roll | pitch | yaw | crashes / min | elevon deg / step |
+|---|---|---|---|---|---|---|
+| full stick | **178** (183) | **97.9** (99.6) | **114** (120) | **9.73** (10.3) | **0.146** (0.189) | **0.68** (1.14) |
+| half stick | **49.4** (52.3) | **26.7** (28.6) | **33.0** (34.2) | **2.85** (4.23) | **0** (0.011) | **0.64** (1.34) |
+| stress | **194** (199) | **106** (108) | **127** (133) | **10.7** (11.1) | **0.195** (0.246) | **0.75** (1.29) |
+
+| gate racing, full env, 2048 episodes | good gates / 10 s | crashes / 10 s |
+|---|---|---|
+| SW21 (flown), seed 0 / 1 | 4.184 / 4.082 | 0.004 / 0.005 |
+| jF3, seed 0 / 1 | **4.210 / 4.106** | 0.004 / **0.002** |
+| jF3 int8 | 4.186 | 0.004 |
+
+**In the firmware** (`bf-rnn-hw`, branch `rnn-joint`):
+
+- The joint data comes from `export_bf --joint --bc-cols 5`.
+- A new box, RNN ACRO (permanent id 103), joins RNN.  The two act as one 3-position switch: off, acro,
+  waypoints.  Any change hands back and re-engages afresh.  Acro needs only arming; the waypoints keep
+  their INS checks.
+- The acro observation is built from Betaflight's gyro, `rMat` up, the accelerometer through a 10 Hz
+  PT1, rpm, `getSetpointRate`, and the throttle stick.
+- In acro, a 40 Hz low-pass smooths the elevon outputs.
+- `sim/rl/puffer/check_bf_joint.py` holds the port to the Python formula: observation difference
+  3e-7, int8 vs float elevon 0.4 deg mean.
+
+**SITL** (`sim/rl/puffer/sitl_acro.py`) runs a seeded acro pilot (`simitl-wing` plan rows: 2 = RNN ACRO,
+3 = Betaflight's acro).  Each test flies both controllers on the same sticks, in alternating order,
+from 150 m, with 20 s of TAILSITTER ANGLE between them.  SITL found three firmware bugs:
+
+- The throttle stick read 0: this Betaflight's `rcCommand[THROTTLE]` is already 0-1, not a pulse width.
+- The elevons were pegged: `-gyro.targetLooptime` negated a `uint32_t`, so the low-pass gain came out
+  −1.7e38.
+- The first acro engagement after power-up flew on stale rpm: the acro observation took rpm from the
+  estimator's state, which updates only once the INS predicts.  It now uses the measured rpm.
+
+`RNN_RECORD` (the firmware's per-step input/output dump) found the first and third.  Two traps in the
+harness itself:
+
+- Betaflight's yaw setpoint is the stick negated (`rc.c`), and the sim's (sp_roll, −sp_pitch, −sp_yaw)
+  convention already accounts for it.
+- SimITL's battery sags over a long flight: full-throttle rpm falls from 30.6k at 20 s to 13.5k at
+  210 s.  So the tests now run two per flight, three flights at a time.
+
+Twelve tests, mean |rate error| deg/s, nothing on the ground:
+
+| SITL acro | roll | pitch | yaw |
+|---|---|---|---|
+| jF3 RNN ACRO (int8, on the FC code) | **14.5** | **18.9** | **1.3** |
+| Betaflight acro, same sticks | 21.3 | 31.0 | 7.3 |
+
+With `SIM_GPS_OFF=1` (no fix ever; the INS never leaves its heading search), both controllers' numbers
+are identical to the last digit: neither acro path reads the GPS.
+
+The waypoints in SITL (`sitl_flight`, hand launch, the lap):
+
+| SITL lap | calm | W20 4 m/s |
+|---|---|---|
+| jF3 | 18 of 18 gates, miss median 1.38 m | 18 of 18, 1.57 m |
+| SW21 | 17 of 18, 1.47 m | 18 of 18, 1.55 m |
+
+`sitl_flight --then-acro 8` moves the switch from the waypoints straight to RNN ACRO after the lap.  Acro
+engaged at the switch.  On the same 8 s of sticks from race speed, the RNN bottomed out at 47.9 m from
+100 m and Betaflight's acro at 54.4 m.
+
+**On the flight controller.**  The image is `sim/fc/firmware/betaflight_rnn-joint_jF3_BETAFPVG473_WING.hex`
+(flash 89%, RAM 80%).  The self-test recording `sim/fc/selftest/joint_lap_acro.bin` (the lap, then
+6 s of RNN ACRO) passes against SITL (`rnn_selftest run --sitl --rec ...`).  On the FC it still has to
+be run, for the CPU time and stack of a 2 x 96 network: the flown racer was 2 x 64.  The extra CLI
+line puts RNN ACRO on the RNN switch's middle position: `aux 5 103 1 1300 1700 0 0` (AUX2: low off,
+mid acro, high waypoints).
+
 ## 6. Comparison (same plant, same figure-eight, true state)
 
 Run with `python -m sim.flat_indi.compare --random 12`. The figure-eight is 2 laps

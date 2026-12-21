@@ -30,7 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REC = os.path.join(HERE, "selftest", "flight_hand_lap.bin")
 COURSE = os.path.join(HERE, "selftest", "flight_hand_lap_course.json")
 
-IN_FMT = "<fI3f3f2f2f3i3h3B3x"        # rnnStepIn_t (naturally aligned, 72 B)
+IN_FMT = "<fI3f3f2f2f3i3h4B2x3f3ff"   # rnnStepIn_t (naturally aligned, 100 B: + the RNN ACRO switch, up, the sticks)
 OUT_FMT = "<2h3f4f3f4f"               # rnnStepOut_t (60 B)
 IN_SZ, OUT_SZ = struct.calcsize(IN_FMT), struct.calcsize(OUT_FMT)
 SLICE_US_MAX = 150                    # p99 of a slice: with the PID loop's own (~80-120 us) inside its 312 us
@@ -70,8 +70,8 @@ def unit_name(k, n):
     return f"L{l}{'fin' if b == 12 else f'b{b}'}"
 
 
-def load_record(path=REC):
-    raw = open(path, "rb").read()
+def load_record(path=None):
+    raw = open(path or REC, "rb").read()
     n = len(raw) // (IN_SZ + OUT_SZ)
     ins, outs = [], []
     for k in range(n):
@@ -95,11 +95,18 @@ def record(a):
     plan = [(0, 0, 0, 0, 0), (1, 0, 4, 0, 0), (7, 3, 5, 3, 0), (12, -3, 6, 0, 0), (17, 0, 6, -3, 0),
             (20, st[0], st[1], st[2], 0), (te, st[0], st[1], st[2], 1),
             (te + T + 3, st[0], st[1], st[2], 0), (te + T + 6, st[0], st[1], st[2], 0)]
+    extra = []
+    if a.then_acro > 0:
+        # (the joint firmware) after the lap the switch straight to RNN ACRO on an acro pilot's sticks
+        from sim.rl.puffer.sitl_acro import ACRO_SWITCH
+        extra = ACRO_SWITCH
+        plan = plan[:-2] + [(te + T, st[0], st[1], st[2], 2, a.seed), (te + T + a.then_acro, st[0], st[1], st[2], 0),
+                            (te + T + a.then_acro + 3, st[0], st[1], st[2], 0)]
     if os.path.exists(REC):
         os.remove(REC)
     os.environ["RNN_RECORD"] = REC
     try:
-        F.fly(W, yaw0, plan, hand=(70.0, 1.0), seed=a.seed)
+        F.fly(W, yaw0, plan, hand=(70.0, 1.0), seed=a.seed, extra_lines=extra)
     finally:
         os.environ.pop("RNN_RECORD", None)
     cos0 = np.cos(np.radians(F.LAT0 * 1e-7))
@@ -342,12 +349,19 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("record")
     r.add_argument("--seed", type=int, default=3)
+    r.add_argument("--then-acro", type=float, default=0.0, help="(joint firmware) s of RNN ACRO after the lap")
     u = sub.add_parser("run")
     u.add_argument("--sitl", action="store_true", help="against SITL (its CLI websocket) instead of the FC")
     u.add_argument("--port", default=os.environ.get("FC_PORT", "/dev/ttyACM0"))
     u.add_argument("--progress", action="store_true")
     u.add_argument("--save", help="the outputs, SITL's and the step times to this .npz")
+    for q in (r, u):
+        q.add_argument("--rec", help="the recording (default selftest/flight_hand_lap.bin; its course beside it)")
     a = ap.parse_args()
+    global REC, COURSE
+    if a.rec:
+        REC = os.path.abspath(a.rec)
+        COURSE = os.path.splitext(REC)[0] + "_course.json"
     if a.cmd == "record":
         record(a)
     else:
