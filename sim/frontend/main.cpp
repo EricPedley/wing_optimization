@@ -9,6 +9,10 @@
 #include <algorithm>
 #include <vector>
 #include <cmath>
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <thread>
 #include <raylib.h>
 #include <raymath.h>
 #include <SDL2/SDL.h>
@@ -198,16 +202,29 @@ struct RnnCourse {
     engageRadius = (float)j.get("engageRadius").asNumber(8.0);
     return !wp.empty();
   }
+  // unit spheres on the GPU (after the window opens): one draw call a
+  // marker, not raylib's immediate-mode DrawSphere's few thousand vertices
+  Model ball{}, cage{};
+  void upload() {
+    if (wp.empty()) return;
+    ball = LoadModelFromMesh(GenMeshSphere(1.0f, 10, 12));
+    cage = LoadModelFromMesh(GenMeshSphere(1.0f, 8, 16));
+  }
+  void unload() {
+    if (wp.empty()) return;
+    UnloadModel(ball);
+    UnloadModel(cage);
+  }
   // next: the gate the policy is flying to (-1: not engaged on the lap)
   void draw(int next) const {
     if (wp.empty()) return;
     for (size_t i = 0; i + 1 < wp.size(); i++)
       DrawLine3D(wp[i], wp[i + 1], Color{255, 220, 60, 200});
     for (size_t i = 1; i < wp.size(); i++)
-      DrawSphere(wp[i], (int)i == next ? 0.6f : 0.3f,
-                 (int)i == next ? Color{255, 60, 40, 255} : Color{255, 200, 40, 255});
-    DrawSphere(wp[0], 0.5f, Color{60, 220, 255, 255});
-    DrawSphereWires(wp[0], engageRadius, 8, 16, Color{60, 220, 255, 90});
+      DrawModel(ball, wp[i], (int)i == next ? 0.6f : 0.3f,
+                (int)i == next ? Color{255, 60, 40, 255} : Color{255, 200, 40, 255});
+    DrawModel(ball, wp[0], 0.5f, Color{60, 220, 255, 255});
+    DrawModelWires(cage, wp[0], engageRadius, Color{60, 220, 255, 90});
   }
 };
 
@@ -243,6 +260,7 @@ int main(int argc, char** argv) {
   std::string terrainPath = simPath("assets/terrain/local.bin");
   int preset = P_HAND;
   bool perfLog = false;   // --perf: print frame timing once a second
+  bool vsync = true;      // --no-vsync: draw as fast as it can (the headroom, with --perf)
   int startView = 0;      // --view N: 1 LOS, 2 FPV forward, 3 FPV 45 deg, 4 FPV down
   std::string shotPath;   // --screenshot FILE: save a frame after 6 s and quit
   // one folder per armed flight: blackbox + sim truth -> flight.mcap
@@ -274,6 +292,7 @@ int main(int argc, char** argv) {
     else if (a == "--logs") logDir = val("logs");
     else if (a == "--no-log") logDir.clear();
     else if (a == "--perf") perfLog = true;
+    else if (a == "--no-vsync") vsync = false;
     else if (a == "--rnn") rnn = true;
     else if (a == "--no-gps") noGps = true;
     else if (a == "--course") coursePath = val("course");
@@ -387,9 +406,9 @@ int main(int argc, char** argv) {
   // windowed fullscreen from creation: size 0 = the desktop's resolution, so
   // no video-mode change (a toggle sent before the first map is ignored by
   // some window managers)
-  SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT | FLAG_FULLSCREEN_MODE);
+  SetConfigFlags(FLAG_MSAA_4X_HINT | (vsync ? FLAG_VSYNC_HINT : 0) | FLAG_FULLSCREEN_MODE);
   InitWindow(0, 0, "wingsim - tailsitter LOS");
-  SetTargetFPS(120);
+  SetTargetFPS(vsync ? 120 : 0);
   // the terrain mesh reaches ~1.7 km (diagonal); raylib's default far plane is 1 km
   constexpr double kFarPlane = 5000.0;
   rlSetClipPlanes(0.1, kFarPlane);
@@ -446,6 +465,7 @@ int main(int argc, char** argv) {
   PropModels props = loadProps(wg);
 
   RenderTexture2D pip = LoadRenderTexture(1, 1);   // sized on first use
+  course.upload();
 
   bool crashed = false;
   bool showHelp = true;
@@ -472,8 +492,70 @@ int main(int argc, char** argv) {
     simitl_command(CommandType::Repair);
   };
   launch();
+  StateInput vs = in;   // the render thread's copy of the sim's state, per frame
+
+  // ---- the physics thread ------------------------------------------------------
+  // SimITL steps (1 ms each) in a thread of its own, paced to the wall clock,
+  // so the physics and the drawing run side by side instead of adding up.
+  // Everything the two share -- in, held, crashed, launchVel, the flight log
+  // and every simitl_* call -- is under simMx; the render thread copies what
+  // it draws once a frame.
+  std::mutex simMx;
+  std::atomic<bool> simRun{true};
+  StateOutput simOut = simitl_get_state();   // the latest step's output
+  double simBusy = 0.0;                      // s spent stepping since the last frame
+  int simDropped = 0;                        // backlogs dropped (slower than real time)
+  auto stepOnce = [&]() {
+    const float h = in.delta;
+    simitl_update(in);
+    const StateOutput o = simitl_get_state();
+    if (held && o.armed &&
+        fmaxf(o.motorOutput[0], o.motorOutput[1]) > kReleaseMotorOutput) {
+      held = false;
+      in.linearVelocity = launchVel;
+    } else if (crashed || held) {
+      // frozen (on the ground, or in the hand); the FC keeps running
+      in.angularVelocity = {0.0f, 0.0f, 0.0f};
+      in.linearVelocity = {0.0f, 0.0f, 0.0f};
+    } else {
+      const quat q{o.orientation.x, o.orientation.y,
+                   o.orientation.z, o.orientation.w};
+      copy(in.rotation, quat_to_mat3(q));
+      in.angularVelocity = o.angularVelocity;
+      in.linearVelocity  = o.linearVelocity;
+      in.position.x += o.linearVelocity.x * h;
+      in.position.y += o.linearVelocity.y * h;
+      in.position.z += o.linearVelocity.z * h;
+      // the ground and the obstacles, every step
+      if (in.position.y < terrain.heightAt(in.position.x, in.position.z) + 0.05f
+          || obstacles.hit(in.position.x, in.position.y, in.position.z))
+        crashed = true;
+    }
+    if (!logDir.empty()) flog.step(in, o, held, crashed);
+    simOut = o;
+  };
+  std::thread simThread([&]() {
+    using clk = std::chrono::steady_clock;
+    const double h = in.delta;
+    const auto t0 = clk::now();
+    double simT = 0.0;   // s of sim time stepped
+    while (simRun.load(std::memory_order_relaxed)) {
+      const double wall = std::chrono::duration<double>(clk::now() - t0).count();
+      if (simT + h > wall) {
+        std::this_thread::sleep_for(std::chrono::duration<double>(simT + h - wall));
+        continue;
+      }
+      std::lock_guard<std::mutex> g(simMx);
+      // more than 0.1 s behind: this machine cannot run the sim in real time.
+      // Drop the backlog (the sim runs slow-motion) rather than race to catch up.
+      if (wall - simT > 0.1) { simT = wall - h; simDropped++; }
+      const auto b0 = clk::now();
+      // a few steps per lock, so the render thread never waits long for it
+      for (int k = 0; k < 4 && simT + h <= wall; k++, simT += h) stepOnce();
+      simBusy += std::chrono::duration<double>(clk::now() - b0).count();
+    }
+  });
   float propAngle[2] = {0, 0};
-  float leftover = 0.0f;
   // frame timing, averaged over ~0.5 s for the HUD (and --perf)
   double tSimAcc = 0, tDrawAcc = 0, tFrameAcc = 0, tPrev = GetTime();
   int nAcc = 0, behindAcc = 0;
@@ -491,22 +573,31 @@ int main(int argc, char** argv) {
     float rc[RC_CHANNELS];
     if (joy) imap.fillRc(joy, rc);
     else     kbRadio.fillRc(rc, dt);
-    if (IsKeyPressed(KEY_ONE))   { preset = P_HAND;   launch(); }
-    if (IsKeyPressed(KEY_TWO))   { preset = P_HOVER;  launch(); }
-    if (IsKeyPressed(KEY_THREE)) { preset = P_CRUISE; launch(); }
-    if (IsKeyPressed(KEY_R))     launch();
+    {
+      int p = -1;
+      if (IsKeyPressed(KEY_ONE))   p = P_HAND;
+      if (IsKeyPressed(KEY_TWO))   p = P_HOVER;
+      if (IsKeyPressed(KEY_THREE)) p = P_CRUISE;
+      if (IsKeyPressed(KEY_R))     p = preset;
+      if (p >= 0) {
+        std::lock_guard<std::mutex> g(simMx);
+        preset = p;
+        launch();
+      }
+    }
     if (IsKeyPressed(KEY_H))     showHelp = !showHelp;
     if (IsKeyPressed(KEY_V)) {
       view = (ViewMode)((view + 1) % VIEW_COUNT);
       // FPV mounts sit millimetres off the airframe
       rlSetClipPlanes(view == VIEW_LOS ? 0.1 : kFpvNearPlane, kFarPlane);
-      if (view == VIEW_LOS) loscam.reset(cam, {in.position.x, in.position.y, in.position.z});
+      if (view == VIEW_LOS) loscam.reset(cam, {vs.position.x, vs.position.y, vs.position.z});
     }
     // next wing model: swaps the airframe physics in place (Betaflight keeps
     // running on the same config) and relaunches.  Disarmed only, so a
     // flight log is always one wing.
     if (IsKeyPressed(KEY_M) && wings.size() > 1) {
-      if (simitl_get_state().armed) {
+      std::lock_guard<std::mutex> g(simMx);
+      if (simOut.armed) {
         wingMsgTimer = 2.0f;
       } else {
         wingIdx = (wingIdx + 1) % wings.size();
@@ -517,7 +608,7 @@ int main(int argc, char** argv) {
         simitl_reinit_physics(si);
         wg = loadWingGeom(wings[wingIdx].path);
         unloadAircraft(aircraft);                      // this wing's own model
-        if (!loadAircraft(assetDir, wg, aircraftShader, aircraft)) return 1;
+        if (!loadAircraft(assetDir, wg, aircraftShader, aircraft)) std::_Exit(1);
         unloadProps(props);
         props = loadProps(wg);
         flog.wing = wings[wingIdx].label;
@@ -544,58 +635,29 @@ int main(int argc, char** argv) {
     const float wheel = GetMouseWheelMove();
     if (wheel > 0) loscam.zoomIn();
     if (wheel < 0) loscam.zoomOut();
-    for (int i = 0; i < RC_CHANNELS; i++) in.rcData[i] = rc[i];
-
-    // ---- physics substeps ------------------------------------------------------
+    // ---- the physics thread's state, for this frame --------------------------
+    StateOutput out;
+    bool heldV, crashedV;
     {
-      const double tSim0 = GetTime();
-      float acc = dt + leftover;
-      const float h = in.delta;          // 1 ms
-      int steps = 0;
-      while (acc >= h && steps < 64) {
-        simitl_update(in);
-        const StateOutput o = simitl_get_state();
-        if (held && o.armed &&
-            fmaxf(o.motorOutput[0], o.motorOutput[1]) > kReleaseMotorOutput) {
-          held = false;
-          in.linearVelocity = launchVel;
-        } else if (crashed || held) {
-          // frozen (on the ground, or in the hand); the FC keeps running
-          in.angularVelocity = {0.0f, 0.0f, 0.0f};
-          in.linearVelocity = {0.0f, 0.0f, 0.0f};
-        } else {
-          const quat q{o.orientation.x, o.orientation.y,
-                       o.orientation.z, o.orientation.w};
-          copy(in.rotation, quat_to_mat3(q));
-          in.angularVelocity = o.angularVelocity;
-          in.linearVelocity  = o.linearVelocity;
-          in.position.x += o.linearVelocity.x * h;
-          in.position.y += o.linearVelocity.y * h;
-          in.position.z += o.linearVelocity.z * h;
-        }
-        if (!logDir.empty()) flog.step(in, o, held, crashed);
-        acc -= h;
-        steps++;
-      }
-      // Hit the step cap: this machine cannot run the sim in real time.
-      // Drop the backlog (the sim runs slow-motion) rather than carry it,
-      // which would pin every later frame at the cap and the frame rate low.
-      if (steps >= 64 && acc >= h) { acc = 0.0f; behindAcc++; }
-      leftover = acc;
-      tSimAcc += GetTime() - tSim0;
+      std::lock_guard<std::mutex> g(simMx);
+      for (int i = 0; i < RC_CHANNELS; i++) in.rcData[i] = rc[i];
+      vs = in;
+      out = simOut;
+      heldV = held;
+      crashedV = crashed;
+      tSimAcc += simBusy;
+      simBusy = 0.0;
+      behindAcc += simDropped;
+      simDropped = 0;
     }
-    const StateOutput out = simitl_get_state();
     for (int i = 0; i < 2; i++) {
       const int dir = (i == 0) ? 1 : -1;  // right +1 / left -1 (counter-rot.)
       propAngle[i] += out.motorRpm[i] * 2.0f * (float)M_PI / 60.0f * dt * dir;
     }
-    const float groundY = terrain.heightAt(in.position.x, in.position.z);
-    if (!held && in.position.y < groundY + 0.05f) crashed = true;
-    if (!held && !crashed && obstacles.hit(in.position.x, in.position.y, in.position.z))
-      crashed = true;
+    const float groundY = terrain.heightAt(vs.position.x, vs.position.z);
 
     // ---- model transforms --------------------------------------------------------
-    const Matrix bodyM = bodyMatrix(in.rotation, in.position);
+    const Matrix bodyM = bodyMatrix(vs.rotation, vs.position);
     aircraft.body.transform = bodyM;
     aircraft.elevon[0].transform =
         elevonTransform(bodyM, wg.hingePtL, wg.hingeAxL, out.elevonDeg[0]);
@@ -610,7 +672,7 @@ int main(int argc, char** argv) {
     }
 
     if (view == VIEW_LOS)
-      loscam.update(cam, {in.position.x, in.position.y, in.position.z}, dt);
+      loscam.update(cam, {vs.position.x, vs.position.y, vs.position.z}, dt);
     else
       fpvCamera(cam, bodyM, fpvMount(view, aircraft.bounds),
                 (float)GetScreenWidth(), (float)GetScreenHeight());
@@ -632,7 +694,7 @@ int main(int argc, char** argv) {
     // shows the ground; else the flat plane
     if (terrain.loaded) { terrain.draw(); runway.draw(); scenery.draw(); }
     else if (!sky.loaded) drawGround();
-    drawShadow(in.position, wg.span, groundY);
+    drawShadow(vs.position, wg.span, groundY);
     drawAircraft();
     rlDisableBackfaceCulling();
     for (int i = 0; i < 2; i++) {
@@ -657,7 +719,7 @@ int main(int argc, char** argv) {
     // FOV just fitting it, 15 % of the screen, translucent white backdrop.
     // (CRRCSim puts it top-left; top-right here keeps it off the HUD text.)
     const float dist = Vector3Length(Vector3Subtract(
-        {in.position.x, in.position.y, in.position.z}, loscam.pilot));
+        {vs.position.x, vs.position.y, vs.position.z}, loscam.pilot));
     float insetFov = 0.0f;
     if (view == VIEW_LOS && loscam.modelView(dist, 0.5f * wg.span, insetFov)) {
       const int iw = (int)(GetScreenWidth() * LosCamera::kModelViewSize);
@@ -669,7 +731,7 @@ int main(int argc, char** argv) {
       BeginTextureMode(pip);
       ClearBackground(Color{255, 255, 255, 128});
       Camera3D camPip = cam;
-      camPip.target = {in.position.x, in.position.y, in.position.z};
+      camPip.target = {vs.position.x, vs.position.y, vs.position.z};
       camPip.fovy = 2.0f * atanf(tanf(0.5f * insetFov * DEG2RAD)
                                  * (float)ih / (float)iw) * RAD2DEG;
       BeginMode3D(camPip);
@@ -681,6 +743,8 @@ int main(int argc, char** argv) {
     }
 
     DrawFPS(10, 10);
+    // (sim: the physics thread's stepping per frame, beside the drawing; draw:
+    // the render thread's CPU, which includes waiting for vsync)
     DrawText(TextFormat("frame %.1f ms: sim %.1f, draw %.1f", frameMs, simMs, drawMs),
              100, 12, 16, simBehind ? ORANGE : WHITE);
     if (simBehind)
@@ -698,10 +762,10 @@ int main(int argc, char** argv) {
     // open-circuit voltage the pack recovers to at rest
     DrawText(TextFormat("armed:%d  batt(loaded):%.2fV  alt:%.1f  spd:%.1f m/s",
                         (int)out.armed, out.batteryVoltage,
-                        in.position.y,
-                        Vector3Length({in.linearVelocity.x,
-                                       in.linearVelocity.y,
-                                       in.linearVelocity.z})),
+                        vs.position.y,
+                        Vector3Length({vs.linearVelocity.x,
+                                       vs.linearVelocity.y,
+                                       vs.linearVelocity.z})),
              10, 54, 16, WHITE);
     DrawText(TextFormat("elevL %+5.1f deg  elevR %+5.1f deg",
                         out.elevonDeg[0], out.elevonDeg[1]),
@@ -709,15 +773,15 @@ int main(int argc, char** argv) {
     // what Betaflight receives, and why it won't arm (0 = armable)
     DrawText(TextFormat("ch1-8 %+.2f %+.2f %+.2f %+.2f | %+.2f %+.2f %+.2f %+.2f"
                         "   arming disabled 0x%08x",
-                        in.rcData[0], in.rcData[1], in.rcData[2], in.rcData[3],
-                        in.rcData[4], in.rcData[5], in.rcData[6], in.rcData[7],
+                        vs.rcData[0], vs.rcData[1], vs.rcData[2], vs.rcData[3],
+                        vs.rcData[4], vs.rcData[5], vs.rcData[6], vs.rcData[7],
                         (unsigned)out.armingDisableFlags),
              10, 92, 14, YELLOW);
     if (rnn) {
       // the policy's state, and while the switch asks for it but it is off, why
       const RnnState rs(out.fcDebug[4]);
       static const char* phaseName[4] = {"gyro calibrating", "?", "finding heading (fly around)", "aligned"};
-      const float sw = in.rcData[5];
+      const float sw = vs.rcData[5];
       const char* want = sw > 0.4f ? "WAYPOINTS" : (sw > -0.4f ? "ACRO" : "off");
       std::string line = TextFormat("RNN switch (ch6): %s   policy: %s   INS: %s%s%s", want,
           rs.active ? (rs.task == 1 ? "ACRO engaged" : "WAYPOINTS engaged") : "off",
@@ -725,7 +789,7 @@ int main(int argc, char** argv) {
           noGps ? "   (no GPS)" : "");
       Color c = rs.active ? GREEN : WHITE;
       if (!course.wp.empty()) {
-        const Vector3 p{in.position.x, in.position.y, in.position.z};
+        const Vector3 p{vs.position.x, vs.position.y, vs.position.z};
         const float d = Vector3Distance(p, course.wp[0]);
         line += TextFormat("   start %.0f m%s", d, d <= course.engageRadius ? " (in range)" : "");
       }
@@ -733,7 +797,7 @@ int main(int argc, char** argv) {
         c = ORANGE;
         if (rs.phase != 3) line += "  -- needs the INS aligned";
         else if (!rs.settled) line += "  -- needs the INS settled";
-        else if (!course.wp.empty() && Vector3Distance({in.position.x, in.position.y, in.position.z},
+        else if (!course.wp.empty() && Vector3Distance({vs.position.x, vs.position.y, vs.position.z},
                                                        course.wp[0]) > course.engageRadius)
           line += "  -- fly into the start sphere, then flip ch6 low and high";
         else line += "  -- refused earlier: flip ch6 low and high again";
@@ -743,9 +807,9 @@ int main(int argc, char** argv) {
       }
       DrawText(line.c_str(), 10, 110, 16, c);
     }
-    if (crashed)
+    if (crashedV)
       DrawText("CRASHED - press 1/2/3 or R to relaunch", 320, 200, 30, RED);
-    else if (held)
+    else if (heldV)
       DrawText(out.armed ? "HELD - add throttle to launch"
                          : "HELD - arm, then add throttle to launch",
                320, 200, 26, YELLOW);
@@ -783,9 +847,12 @@ int main(int argc, char** argv) {
     }
   }
 
+  simRun = false;
+  simThread.join();
   flog.close();
   simitl_stop();
   UnloadRenderTexture(pip);
+  course.unload();
   UnloadShader(aircraftShader);
   sky.unload();
   runway.unload();
