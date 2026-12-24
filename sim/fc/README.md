@@ -109,6 +109,30 @@ telemetry / mission protocol and the flight plan (design and SITL results: docs/
 CRSF build).  Config: `backups/fc_diff_all_20261209_rnn_configured.txt` = the 12-09 backup +
 `rnn_mavlink_lines.txt`.
 
+**Flashed 2026-12-24**: `firmware/betaflight_rnn-joint_jF3-timing_BETAFPVG473_WING.hex` -- the joint
+policy `jF3` (2 x 96 int8: RNN ACRO without GPS, and the waypoints; docs/controllers.md 5m-4).  Config:
+`backups/fc_diff_all_20261224_jF3_configured.txt` = the config before it + `aux 5 103 1 1300 1700 0 0` (RNN
+ACRO on AUX2's middle; low off, high waypoints).  Its self-test recording is `selftest/joint_lap_acro.bin`:
+
+    PYTHONPATH=. uv run --with pyserial python -m sim.fc.rnn_selftest run --rec sim/fc/selftest/joint_lap_acro.bin
+
+Passed on the FC (`selftest/joint_lap_acro_fc_20261224.txt`): slices p99 136 us, no bursts, 18.7 % of steps
+starting late (by <= 12 loops, the limit), stack 1520 of 2048 B (limit 1536).  Little room is left in either.
+Not yet run: the props-off checks below, `tasks` with the policy engaged.
+
+- **Do not flash `firmware/betaflight_rnn-joint_jF3_BETAFPVG473_WING.hex`** (2026-12-20): built without the
+  `OPTIONS` below, so it has no `rnn_selftest`, no waypoints in the CLI and no RNN flight code, and it resets the
+  config.  Before flashing an image, check that it holds the strings `rnn_selftest`, `RNN: engaged` and `waypoint`.
+- The network of `jF3` does not fit a 4 ms step's PID loops (up to 24 slices, 12.8 loops).  It runs every
+  other step (`RNN_DECIM` 2), so the step between may now start up to 12 loops late (`RNN_DEFER_LOOPS`)
+  instead of the network's rest running at once (125 stalls of the PID loop a second, 0.4 ms typical).
+- A step that started late added its delay twice to the INS's time step.  SITL with the FC's timing: the
+  heading 8-67 deg off, 7 of 8 flights off course, handed back or on the ground.  Now the time between the steps' samples:
+  ~1 deg, 16 of 16 flights flown.  The self-test does **not** catch this (it replays the recorded time steps).
+- Those SITL flights: `RNN_UNIT_US=sim/fc/selftest/joint_unit_us.txt` (each unit's mean us on the FC, from the
+  self-test) makes SITL run the policy's slices on the FC's timing.  Use it for any new network size.
+- In 4 m/s of wind a mission starting and finishing at 6 m came down to 0.6-1.7 m: keep to the heights below.
+
 **Flashed 2026-12-16** (self-test passed on the FC: slices p99 137 us, no bursts, stack 1.5 KB): `firmware/betaflight_rnn-mavlink_gate-SW21-ekf2_BETAFPVG473_WING.hex`
 -- the gate racer `gate_SW21` (PufferLib5 fast-env sweep, trained from scratch) and a revised INS.
 The policy races and, on a mission ending on its start (waypoint 0), stops there and hovers.  Full
@@ -216,7 +240,8 @@ counter) and the outputs against SITL's.  It is what would have caught the in-fl
 
 Pass: every step answered (a fault = the FC stops answering, the step is printed), the stack under
 75 % of 2 KB, the slices' p99 under 150 us (worst under 375), the loop grid (the steps' slices a PID
-loop each at 12.8 loops a step: no step's rest run at once, steps starting at most 3 loops late), the
+loop each at 12.8 loops a step: no step's rest run at once, steps starting at most 3 loops late, 12 for a
+network that runs every other step), the
 state changes within 0.2 s of SITL's, the INS position within 1 m, the plant input close.  It prints
 each unit's worst / mean time.  2026-12-10: passed (slices p99 135 us; 1.9 % of steps start late,
 by <= 3 loops; stack 1.3 KB).  ~1 min; the FC's RNN restarts afterwards and the CLI's `exit`
@@ -228,7 +253,7 @@ reboots it.  The recording (`selftest/flight_hand_lap.bin`) is redone with `... 
 1. **Actuator map**: armed, hand-held, RNN engaged with the props off (it needs a settled INS and the
    start within 8 m -- walk it there): tilt/move the airframe and check each elevon and motor answers
    on the right side.  The map comes from the config: the elevon neutrals are the servos' middles
-   (servo 3: 1550), the right motor the one the yaw PID speeds up for positive yaw (`mmix` yaw with
+   (servo 3: 1550 until 2026-12-10, 1500 on 2026-12-24), the right motor the one the yaw PID speeds up for positive yaw (`mmix` yaw with
    `yaw_motors_reversed = ON`: **motor 0** on this board, the opposite of the SITL).  A wrong map is a crash.
 2. **Timing**: `tasks` in the CLI after an engaged run: the PID task's max must stay well under 308 us
    (the BMI270's 3.2 kHz, `pid_process_denom = 1`; disarmed with the INS searching it is 77 avg / 120 max).
@@ -237,7 +262,8 @@ reboots it.  The recording (`selftest/flight_hand_lap.bin`) is redone with `... 
    the GPS fix a measurement at a time, the heading check, the force model in seven), one slice of
    them per PID loop: as many as fit 130 us by each unit's mean cost (12.8 loops per 4 ms step).  The
    GPS fix and the force model come after the output (the policy sees them a step later), so their
-   steps don't delay it; such a step may finish in the next loops, the next starting up to 3 late.
+   steps don't delay it; such a step may finish in the next loops, the next starting up to 3 late (12 with
+   `RNN_DECIM` 2).
 
 ### Troubleshooting
 
@@ -265,14 +291,16 @@ reboots it.  The recording (`selftest/flight_hand_lap.bin`) is redone with `... 
 The in-repo `SimITL/extern/betaflight` (SimITL `flap-main`, Betaflight `rate-indi-model`, which has
 the RNN policy and the joint firmware merged in), whose `src/config` is pinned at 0f8569d (branch
 `rnn-hw-g474`: `matrix-wing-2025.12-gps` (695cdca) with `FC_TARGET_MCU` renamed `STM32G47X` ->
-`STM32G474` for 2026).  Built in the Betaflight directory:
+`STM32G474` for 2026).  0f8569d was never pushed; the same `config.h`, recovered 2026-12-24 (it rebuilds
+the 12-20 image byte for byte), is on `EricPedley/betaflight_config` `rnn-hw-g474`, where it is pinned now, and in
+`firmware/BETAFPVG473_WING_config_0f8569d.h`.  Built in the Betaflight directory:
 
     make BETAFPVG473_WING TOOLS_DIR=/home/miller/code/betaflight/tools OPTIONS="CLOUD_BUILD USE_DSHOT \
       USE_SERIALRX USE_SERIALRX_MAVLINK USE_TELEMETRY USE_TELEMETRY_MAVLINK USE_GPS USE_GPS_UBLOX USE_BLACKBOX \
       USE_FLIGHT_PLAN USE_RNN_POLICY"
 
 No OSD (none is used; flashing it drops `feature OSD` and `osd_uart = UART4` from the config, nothing
-else): 89 % of the 488 KB code region, RAM 84 % (upstream's G474 linker script said 496 KB, past the chip's 512 KB
+else): 89 % of the 488 KB code region, RAM 84 % (`jF3`: 97 % and 85 %; upstream's G474 linker script said 496 KB, past the chip's 512 KB
 end; a build it passed failed to flash at 0x08080000 -- fixed on the branch).  SITL tests of the same
 firmware: `python -m sim.fc.mavlink_sitl linktest` (RC and the mission over MAVLink),
 `python -m sim.rl.puffer.sitl_flight [--mavlink]` (a whole hand-launched flight).

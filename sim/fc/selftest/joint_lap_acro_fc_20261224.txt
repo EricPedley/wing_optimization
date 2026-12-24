@@ -1,0 +1,19 @@
+19878 steps (80 s of flight) in 99 s
+units (worst / mean us over the runs that did work):
+  predict 360/9  cov0 87/64  cov1 93/68  hfit 21/2  rest 166/28  obs 52/13  enc0 82/58  enc1 62/36  enc2 60/36  enc3 54/36  L0b0 96/72  L0b1 62/45  L0b2 63/45  L0b3 62/45  L0b4 63/45  L0b5 63/45  L0b6 63/45  L0b7 63/45  L0b8 64/45  L0b9 62/45  L0b10 62/45  L0b11 62/45  L0fin 152/123  L1b0 96/72  L1b1 62/45  L1b2 62/45  L1b3 63/45  L1b4 62/45  L1b5 63/45  L1b6 61/45  L1b7 62/45  L1b8 62/45  L1b9 63/45  L1b10 62/45  L1b11 61/45  L1fin 155/123  dec 67/47  gps-p0 54/38  gps-p1 50/34  gps-p2 49/34  gps-v0 50/33  gps-v1 57/33  gps-v2 106/82  hdg 17/6  aero0 43/23  jac0 62/44  jac1 67/44  jac2 68/44  aero-x 92/65  aero-z 87/59  aero-y 78/9  aero-inj 64/44
+    0.00 s  RNN: AHRS up, fly to find heading
+    8.29 s  RNN: heading found, INS running
+   25.99 s  RNN: INS settled
+   45.50 s  RNN: engaged
+   68.51 s  RNN: acro engaged
+   74.52 s  RNN: off
+[PASS] every step answered: 19878 of 19878
+[PASS] stack: peak 1520 of 2048 B
+[PASS] slice time: p99 136 us, median 96; worst per slice 363 246 155 162 146 141 122 120 120 119 173 149 140 118 118 120 us (limits: p99 150, worst 375); worst step 2358 us
+[PASS] loop grid: slices per step median 2 max 25; steps started late 18.7% (by <= 12 loops, p99 9); bursts 0 (limits: 0, late <= 12)
+[PASS] state changes: SITL 300@8.3s, 310@26.0s, 311@45.5s, 310@74.5s | here 300@8.3s, 310@26.0s, 311@45.5s, 310@74.5s
+[PASS] INS position: max |difference| 4.01e-05 m over 17807 running steps
+[ -- ] held finish (open loop, not checked): elevon rms 19.2 deg over 3550 steps
+[PASS] plant input: elevon rms 0.00342 max 0.0174 deg, PWM rms 9.08e-05 max 0.00141 over 3705 engaged steps
+self-test PASSED
+exit 0

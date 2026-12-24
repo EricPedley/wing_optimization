@@ -36,7 +36,8 @@ IN_SZ, OUT_SZ = struct.calcsize(IN_FMT), struct.calcsize(OUT_FMT)
 SLICE_US_MAX = 150                    # p99 of a slice: with the PID loop's own (~80-120 us) inside its 312 us
                                       # (the firmware aims at 120); a rare one may take up to 2.5x
 LOOPS_PER_STEP = 12.8                 # PID loops (a slice each) per 4 ms step: the BMI270's 3.2 kHz
-DEFER_LOOPS = 3                       # rnnPolicyUpdate's RNN_DEFER_LOOPS: a step starts up to this late, else
+DEFER_LOOPS = 3                       # rnnPolicyUpdate's RNN_DEFER_LOOPS (the FC's hello says; firmware before
+                                      # 2026-12-24 does not: 3): a step starts up to this late, else
                                       # the last one's rest runs at once (a burst: that loop overruns)
 
 
@@ -218,7 +219,8 @@ def run(a):
         if h is None or h[0] != "H":
             print("FAIL: no reply to rnn_selftest" + (f" ({h[0]}: {h[1]!r})" if h else ""))
             return False
-        slots, in_sz, out_sz, dt_us = struct.unpack("<4H", h[1])
+        slots, in_sz, out_sz, dt_us = struct.unpack("<4H", h[1][:8])
+        defer = struct.unpack("<H", h[1][8:10])[0] if len(h[1]) >= 10 else DEFER_LOOPS
         if (in_sz, out_sz) != (IN_SZ, OUT_SZ):
             print(f"FAIL: frame sizes differ (FC in {in_sz} out {out_sz}, here {IN_SZ} {OUT_SZ}): firmware / script mismatch")
             return False
@@ -308,10 +310,10 @@ def run(a):
           + f" us (limits: p99 {lim}, worst {2.5 * lim:.0f}); worst step {worst_step} us")
     # the output comes before the GPS fix and the force model (their steps may finish in the next
     # loops): on the loop's grid, no step's rest at once, and the steps' late starts bounded
-    late, bursts = loop_grid(ns)
-    check("loop grid", a.sitl or (bursts == 0 and late.max() <= DEFER_LOOPS),
+    late, bursts = loop_grid(ns, defer=defer)
+    check("loop grid", a.sitl or (bursts == 0 and late.max() <= defer),
           f"slices per step median {np.median(ns):.0f} max {ns.max()}; steps started late {100 * np.mean(late > 0):.1f}% "
-          f"(by <= {late.max()} loops, p99 {np.percentile(late, 99):.0f}); bursts {bursts} (limits: 0, late <= {DEFER_LOOPS})")
+          f"(by <= {late.max()} loops, p99 {np.percentile(late, 99):.0f}); bursts {bursts} (limits: 0, late <= {defer})")
 
     def changes(s):
         return [(i, int(s[i])) for i in range(1, len(s)) if s[i] != s[i - 1]]

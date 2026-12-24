@@ -1,0 +1,1464 @@
+dump all
+
+# version
+# Betaflight / STM32G474 (G474) 2026.12.0 Dec 16 2026 / 11:01:16 (norevision) MSP API: 1.49
+# config rev: 0f8569d
+# config reset: PG_VERSION 31
+
+# start the command batch
+batch start
+
+board_name BETAFPVG473_WING
+manufacturer_id BEFH
+mcu_id 005400355245500120333759
+signature 
+
+# name: -
+
+# resources
+resource BEEPER 1 A08
+resource MOTOR 1 B06
+resource MOTOR 2 C13
+resource MOTOR 3 NONE
+resource MOTOR 4 NONE
+resource MOTOR 5 NONE
+resource MOTOR 6 NONE
+resource MOTOR 7 NONE
+resource MOTOR 8 NONE
+resource SERVO 1 A10
+resource SERVO 2 B02
+resource SERVO 3 NONE
+resource SERVO 4 NONE
+resource SERVO 5 NONE
+resource SERVO 6 NONE
+resource SERVO 7 NONE
+resource SERVO 8 NONE
+resource SERIAL_TX 1 NONE
+resource SERIAL_TX 2 A02
+resource SERIAL_TX 3 B10
+resource SERIAL_TX 4 C10
+resource SERIAL_TX 5 NONE
+resource SERIAL_RX 1 NONE
+resource SERIAL_RX 2 A03
+resource SERIAL_RX 3 B11
+resource SERIAL_RX 4 C11
+resource SERIAL_RX 5 NONE
+resource LPUART_TX 1 NONE
+resource LPUART_RX 1 NONE
+resource I2C_SCL 1 A15
+resource I2C_SCL 2 NONE
+resource I2C_SCL 3 NONE
+resource I2C_SCL 4 NONE
+resource I2C_SDA 1 B07
+resource I2C_SDA 2 NONE
+resource I2C_SDA 3 NONE
+resource I2C_SDA 4 NONE
+resource LED 1 C15
+resource LED 2 C14
+resource LED 3 NONE
+resource SPI_SCK 1 A05
+resource SPI_SCK 2 B13
+resource SPI_SCK 3 B03
+resource SPI_SCK 4 NONE
+resource SPI_SDI 1 A06
+resource SPI_SDI 2 B14
+resource SPI_SDI 3 B04
+resource SPI_SDI 4 NONE
+resource SPI_SDO 1 A07
+resource SPI_SDO 2 B15
+resource SPI_SDO 3 B05
+resource SPI_SDO 4 NONE
+resource CAN_TX 1 NONE
+resource CAN_TX 2 NONE
+resource CAN_TX 3 NONE
+resource CAN_RX 1 NONE
+resource CAN_RX 2 NONE
+resource CAN_RX 3 NONE
+resource CAN_SILENT 1 NONE
+resource CAN_SILENT 2 NONE
+resource CAN_SILENT 3 NONE
+resource ESCSERIAL 1 NONE
+resource ADC_BATT 1 A00
+resource ADC_RSSI 1 NONE
+resource ADC_CURR 1 A01
+resource ADC_EXT 1 NONE
+resource BARO_CS 1 NONE
+resource BARO_EOC 1 NONE
+resource BARO_XCLR 1 NONE
+resource USB_MSC_PIN 1 NONE
+resource FLASH_CS 1 B09
+resource OSD_CS 1 B12
+resource GYRO_EXTI 1 C04
+resource GYRO_CS 1 A04
+resource USB_DETECT 1 NONE
+
+# timer
+timer B02 AF2
+# pin B02: TIM5 CH1 (AF2)
+timer B00 AF2
+# pin B00: TIM3 CH3 (AF2)
+timer B01 AF2
+# pin B01: TIM3 CH4 (AF2)
+timer B06 AF5
+# pin B06: TIM8 CH1 (AF5)
+timer C13 AF6
+# pin C13: TIM8 CH4N (AF6)
+timer A10 AF10
+# pin A10: TIM2 CH4 (AF10)
+
+# dma
+dma SPI_SDO 1 14
+# SPI_SDO 1: DMA2 Channel 7 Request 11
+dma SPI_SDO 2 10
+# SPI_SDO 2: DMA2 Channel 3 Request 13
+dma SPI_SDO 3 9
+# SPI_SDO 3: DMA2 Channel 2 Request 15
+dma SPI_SDO 4 NONE
+dma SPI_SDI 1 13
+# SPI_SDI 1: DMA2 Channel 6 Request 10
+dma SPI_SDI 2 11
+# SPI_SDI 2: DMA2 Channel 4 Request 12
+dma SPI_SDI 3 8
+# SPI_SDI 3: DMA2 Channel 1 Request 14
+dma SPI_SDI 4 NONE
+dma SPI_TX 1 14
+# SPI_TX 1: DMA2 Channel 7 Request 11
+dma SPI_TX 2 10
+# SPI_TX 2: DMA2 Channel 3 Request 13
+dma SPI_TX 3 9
+# SPI_TX 3: DMA2 Channel 2 Request 15
+dma SPI_TX 4 NONE
+dma SPI_RX 1 13
+# SPI_RX 1: DMA2 Channel 6 Request 10
+dma SPI_RX 2 11
+# SPI_RX 2: DMA2 Channel 4 Request 12
+dma SPI_RX 3 8
+# SPI_RX 3: DMA2 Channel 1 Request 14
+dma SPI_RX 4 NONE
+dma ADC 1 6
+# ADC 1: DMA1 Channel 7 Request 5
+dma ADC 2 NONE
+dma ADC 3 NONE
+dma ADC 4 NONE
+dma ADC 5 NONE
+dma UART_TX 1 NONE
+dma UART_TX 2 NONE
+dma UART_TX 3 NONE
+dma UART_TX 4 NONE
+dma UART_TX 5 NONE
+dma UART_RX 1 NONE
+dma UART_RX 2 NONE
+dma UART_RX 3 NONE
+dma UART_RX 4 NONE
+dma UART_RX 5 NONE
+dma LPUART_TX 1 NONE
+dma LPUART_RX 1 NONE
+dma pin B02 1
+# pin B02: DMA1 Channel 2 Request 72
+dma pin B00 2
+# pin B00: DMA1 Channel 3 Request 63
+dma pin B01 3
+# pin B01: DMA1 Channel 4 Request 64
+dma pin B06 4
+# pin B06: DMA1 Channel 5 Request 49
+dma pin C13 5
+# pin C13: DMA1 Channel 6 Request 52
+dma pin A10 NONE
+
+# feature
+feature -RX_PPM
+feature -RX_UDP
+feature -INFLIGHT_ACC_CAL
+feature -RX_SERIAL
+feature -MOTOR_STOP
+feature -SERVO_TILT
+feature -SOFTSERIAL
+feature -GPS
+feature -OPTICALFLOW
+feature -RANGEFINDER
+feature -TELEMETRY
+feature -3D
+feature -RX_PARALLEL_PWM
+feature -RX_MSP
+feature -RSSI_ADC
+feature -LED_STRIP
+feature -DISPLAY
+feature -OSD
+feature -CHANNEL_FORWARDING
+feature -TRANSPONDER
+feature -AIRMODE
+feature -RX_SPI
+feature -ESC_SENSOR
+feature -ANTI_GRAVITY
+feature RX_SERIAL
+feature GPS
+feature TELEMETRY
+feature AIRMODE
+feature ANTI_GRAVITY
+
+# mixer
+mixer CUSTOMAIRPLANE
+
+mmix reset
+
+mmix 0  1.000  0.000  0.000  1.000
+mmix 1  1.000  0.000  0.000 -1.000
+
+# servo
+servo 0 1000 2000 1500 100 -1
+servo 1 1000 2000 1500 100 -1
+servo 2 1000 2000 1500 100 -1
+servo 3 1000 2000 1500 100 -1
+servo 4 1000 2000 1500 100 -1
+servo 5 1000 2000 1500 100 -1
+servo 6 1000 2000 1500 100 -1
+servo 7 1000 2000 1500 100 -1
+
+# servo mixer
+smix reset
+
+smix 0 2 0 -100 0 0 100 0
+smix 1 2 1 -100 0 0 100 0
+smix 2 3 0 -100 0 0 100 0
+smix 3 3 1 100 0 0 100 0
+
+# beeper
+beeper GYRO_CALIBRATED
+beeper RX_LOST
+beeper RX_LOST_LANDING
+beeper DISARMING
+beeper ARMING
+beeper ARMING_GPS_FIX
+beeper ARMING_GPS_NO_FIX
+beeper BAT_CRIT_LOW
+beeper BAT_LOW
+beeper GPS_STATUS
+beeper RX_SET
+beeper ACC_CALIBRATION
+beeper ACC_CALIBRATION_FAIL
+beeper READY_BEEP
+beeper MULTI_BEEPS
+beeper DISARM_REPEAT
+beeper ARMED
+beeper SYSTEM_INIT
+beeper ON_USB
+beeper BLACKBOX_ERASE
+beeper CRASHFLIP
+beeper CAM_CONNECTION_OPEN
+beeper CAM_CONNECTION_CLOSE
+
+# beacon
+beacon -RX_LOST
+beacon -RX_SET
+
+# map
+map AETR1234
+
+# aux
+aux 0 0 0 1700 2100 0 0
+aux 1 100 2 900 1300 0 0
+aux 2 1 2 1700 2100 0 0
+aux 3 101 3 1700 2100 0 0
+aux 4 102 1 1700 2100 0 0
+aux 5 0 0 900 900 0 0
+aux 6 0 0 900 900 0 0
+aux 7 0 0 900 900 0 0
+aux 8 0 0 900 900 0 0
+aux 9 0 0 900 900 0 0
+aux 10 0 0 900 900 0 0
+aux 11 0 0 900 900 0 0
+aux 12 0 0 900 900 0 0
+aux 13 0 0 900 900 0 0
+aux 14 0 0 900 900 0 0
+aux 15 0 0 900 900 0 0
+aux 16 0 0 900 900 0 0
+aux 17 0 0 900 900 0 0
+aux 18 0 0 900 900 0 0
+aux 19 0 0 900 900 0 0
+
+# adjrange
+adjrange 0 0 0 900 900 0 0 0 0
+adjrange 1 0 0 900 900 0 0 0 0
+adjrange 2 0 0 900 900 0 0 0 0
+adjrange 3 0 0 900 900 0 0 0 0
+adjrange 4 0 0 900 900 0 0 0 0
+adjrange 5 0 0 900 900 0 0 0 0
+adjrange 6 0 0 900 900 0 0 0 0
+adjrange 7 0 0 900 900 0 0 0 0
+adjrange 8 0 0 900 900 0 0 0 0
+adjrange 9 0 0 900 900 0 0 0 0
+adjrange 10 0 0 900 900 0 0 0 0
+adjrange 11 0 0 900 900 0 0 0 0
+adjrange 12 0 0 900 900 0 0 0 0
+adjrange 13 0 0 900 900 0 0 0 0
+adjrange 14 0 0 900 900 0 0 0 0
+adjrange 15 0 0 900 900 0 0 0 0
+adjrange 16 0 0 900 900 0 0 0 0
+adjrange 17 0 0 900 900 0 0 0 0
+adjrange 18 0 0 900 900 0 0 0 0
+adjrange 19 0 0 900 900 0 0 0 0
+adjrange 20 0 0 900 900 0 0 0 0
+adjrange 21 0 0 900 900 0 0 0 0
+adjrange 22 0 0 900 900 0 0 0 0
+adjrange 23 0 0 900 900 0 0 0 0
+adjrange 24 0 0 900 900 0 0 0 0
+adjrange 25 0 0 900 900 0 0 0 0
+adjrange 26 0 0 900 900 0 0 0 0
+adjrange 27 0 0 900 900 0 0 0 0
+adjrange 28 0 0 900 900 0 0 0 0
+adjrange 29 0 0 900 900 0 0 0 0
+
+# rxrange
+rxrange 0 1000 2000
+rxrange 1 1000 2000
+rxrange 2 1000 2000
+rxrange 3 1000 2000
+
+# rxfail
+rxfail 0 a
+rxfail 1 a
+rxfail 2 a
+rxfail 3 a
+rxfail 4 h
+rxfail 5 h
+rxfail 6 h
+rxfail 7 h
+rxfail 8 h
+rxfail 9 h
+rxfail 10 h
+rxfail 11 h
+rxfail 12 h
+rxfail 13 h
+rxfail 14 h
+rxfail 15 h
+rxfail 16 h
+rxfail 17 h
+
+# waypoint
+waypoint clear
+waypoint insert 0 32.8765676 -117.2173647 10335 0 FLYBY 0 NONE 0 DEFAULT
+waypoint insert 1 32.8765773 -117.2168118 10640 0 FLYBY 0 NONE 0 DEFAULT
+waypoint insert 2 32.8763393 -117.2167979 10945 0 FLYBY 0 NONE 0 DEFAULT
+waypoint insert 3 32.8763451 -117.2173347 10640 0 FLYBY 0 NONE 0 DEFAULT
+
+# master
+set gyro_hardware_lpf = NORMAL
+set gyro_lpf1_type = PT1
+set gyro_lpf1_static_hz = 250
+set gyro_lpf2_type = PT1
+set gyro_lpf2_static_hz = 500
+set gyro_notch1_hz = 0
+set gyro_notch1_cutoff = 0
+set gyro_notch2_hz = 0
+set gyro_notch2_cutoff = 0
+set gyro_calib_duration = 125
+set gyro_calib_noise_limit = 48
+set gyro_offset_yaw = 0
+set gyro_overflow_detect = ALL
+set dyn_notch_count = 1
+set dyn_notch_q = 500
+set dyn_notch_min_hz = 100
+set dyn_notch_max_hz = 600
+set gyro_lpf1_dyn_min_hz = 250
+set gyro_lpf1_dyn_max_hz = 500
+set gyro_lpf1_dyn_expo = 5
+set gyro_filter_debug_axis = ROLL
+set acc_hardware = AUTO
+set acc_lpf_hz = 25
+set acc_trim_pitch = 0
+set acc_trim_roll = 0
+set acc_calibration = -171,-155,-28,1
+set baro_bustype = I2C
+set baro_spi_device = 0
+set baro_i2c_device = 1
+set baro_i2c_address = 0
+set baro_hardware = AUTO
+set baro_drift = 0
+set mid_rc = 1500
+set min_check = 1000
+set max_check = 2000
+set rssi_channel = 0
+set rssi_src_frame_errors = OFF
+set rssi_scale = 100
+set rssi_offset = 0
+set rssi_invert = OFF
+set rssi_src_frame_lpf_period = 30
+set rssi_smoothing = 125
+set rc_smoothing = ON
+set rc_smoothing_auto_factor = 30
+set rc_smoothing_auto_factor_throttle = 30
+set rc_smoothing_setpoint_cutoff = 0
+set rc_smoothing_throttle_cutoff = 0
+set rc_smoothing_debug_axis = ROLL
+set fpv_mix_degrees = 0
+set max_aux_channels = 14
+set serialrx_provider = MAVLINK
+set serialrx_inverted = OFF
+set airmode_start_throttle_percent = 25
+set rx_min_usec = 885
+set rx_max_usec = 2115
+set serialrx_halfduplex = OFF
+set rx_uart = UART3
+set msp_override_channels_mask = 0
+set msp_override_failsafe = OFF
+set adc_device = 1
+set adc_vrefint_calibration = 0
+set adc_tempsensor_calibration30 = 0
+set adc_tempsensor_calibration110 = 0
+set blackbox_sample_rate = 1/4
+set blackbox_device = SPIFLASH
+set blackbox_disable_pids = OFF
+set blackbox_disable_rc = OFF
+set blackbox_disable_setpoint = OFF
+set blackbox_disable_bat = OFF
+set blackbox_disable_alt = OFF
+set blackbox_disable_rssi = OFF
+set blackbox_disable_gyro = OFF
+set blackbox_disable_gyrounfilt = OFF
+set blackbox_disable_acc = OFF
+set blackbox_disable_attitude = OFF
+set blackbox_disable_debug = OFF
+set blackbox_disable_motors = OFF
+set blackbox_disable_servos = OFF
+set blackbox_disable_rpm = OFF
+set blackbox_disable_gps = OFF
+set blackbox_mode = NORMAL
+set blackbox_high_resolution = OFF
+set blackbox_uart = NONE
+set blackbox_baud = 115200
+set max_throttle = 2000
+set min_command = 1000
+set motor_kv = 1960
+set motor_idle = 550
+set dshot_burst = OFF
+set dshot_bidir = ON
+set dshot_edt = OFF
+set dshot_bitbang = ON
+set dshot_bitbang_timer = AUTO
+set use_unsynced_pwm = OFF
+set motor_pwm_protocol = DSHOT300
+set motor_pwm_rate = 480
+set motor_pwm_inversion = OFF
+set motor_poles = 12
+set motor_output_reordering = 0,1,2,3,4,5,6,7
+set thr_corr_value = 0
+set thr_corr_angle = 800
+set failsafe_delay = 15
+set failsafe_landing_time = 60
+set failsafe_throttle = 1000
+set failsafe_switch_mode = STAGE1
+set failsafe_throttle_low_delay = 100
+set failsafe_procedure = DROP
+set failsafe_recovery_delay = 5
+set failsafe_stick_threshold = 30
+set align_board_roll = 0
+set align_board_pitch = 7
+set align_board_yaw = 180
+set gimbal_mode = NORMAL
+set vbat_hysteresis = 1
+set current_meter = ADC
+set battery_meter = ADC
+set vbat_detect_cell_voltage = 300
+set use_vbat_alerts = ON
+set use_cbat_alerts = OFF
+set vbat_cutoff_percent = 100
+set vbat_display_lpf_period = 30
+set vbat_sag_lpf_period = 2
+set ibat_lpf_period = 10
+set vbat_duration_for_warning = 0
+set vbat_duration_for_critical = 0
+set vbat_scale = 110
+set vbat_divider = 10
+set vbat_multiplier = 1
+set ibata_scale = 750
+set ibata_offset = 0
+set ibatv_scale = 0
+set ibatv_offset = 0
+set beeper_inversion = ON
+set beeper_od = OFF
+set beeper_frequency = 0
+set beeper_dshot_beacon_tone = 1
+set yaw_motors_reversed = ON
+set mixer_type = LEGACY
+set crashflip_motor_percent = 0
+set crashflip_rate = 0
+set crashflip_auto_rearm = OFF
+set 3d_deadband_low = 1406
+set 3d_deadband_high = 1514
+set 3d_neutral = 1460
+set 3d_deadband_throttle = 50
+set 3d_limit_low = 1000
+set 3d_limit_high = 2000
+set 3d_switched_mode = OFF
+set servo_center_pulse = 1500
+set servo_pwm_rate = 333
+set servo_lowpass_hz = 0
+set tri_unarmed_servo = ON
+set channel_forwarding_start = 4
+set reboot_character = 82
+set serial_update_rate_hz = 100
+set imu_dcm_kp = 2500
+set imu_dcm_ki = 0
+set small_angle = 180
+set imu_process_denom = 2
+set auto_disarm_delay = 5
+set gyro_cal_on_first_arm = OFF
+set prearm_allow_rearm = OFF
+set gps_provider = UBLOX
+set gps_sbas_mode = NONE
+set gps_auto_config = ON
+set gps_auto_baud = OFF
+set gps_ublox_acquire_model = STATIONARY
+set gps_ublox_flight_model = AIRBORNE_4G
+set gps_update_rate_hz = 10
+set gps_ublox_utc_standard = AUTO
+set gps_ublox_use_galileo = OFF
+set gps_ublox_enable_ana = OFF
+set gps_set_home_point_once = ON
+set gps_use_3d_speed = OFF
+set gps_sbas_integrity = OFF
+set gps_nmea_custom_commands = -
+set gps_uart = UART2
+set gps_baud = 57600
+set gps_rescue_min_start_dist = 100
+set gps_rescue_alt_mode = MAX_ALT
+set gps_rescue_initial_climb = 10
+set gps_rescue_ascend_rate = 300
+set gps_rescue_return_alt = 50
+set gps_rescue_descend_rate = 200
+set gps_rescue_min_sats = 8
+set gps_rescue_allow_arming_without_fix = OFF
+set deadband = 0
+set yaw_deadband = 0
+set yaw_control_reversed = OFF
+set alt_hold_climb_rate = 20
+set alt_hold_deadband = 10
+set pos_hold_deadband = 10
+set launch_climb_angle = 18
+set launch_max_angle = 45
+set launch_detect_accel = 19
+set launch_detect_velocity = 300
+set launch_detect_time = 40
+set launch_idle_throttle = 5
+set launch_idle_delay = 0
+set launch_throttle = 80
+set launch_motor_delay = 500
+set launch_spinup_time = 100
+set launch_min_time = 0
+set launch_timeout = 5000
+set launch_max_altitude = 0
+set launch_end_time = 3000
+set launch_abort_deadband = 20
+set launch_abort_angle = 60
+set ap_wing_cruise_throttle = 50
+set ap_wing_min_throttle = 25
+set ap_wing_max_throttle = 90
+set ap_wing_bank_throttle = 10
+set ap_wing_max_climb_angle = 15
+set ap_wing_max_dive_angle = 12
+set ap_wing_max_climb_rate = 30
+set ap_wing_max_sink_rate = 30
+set ap_wing_alt_time_constant = 40
+set ap_wing_climb_p = 10
+set ap_wing_climb_i = 10
+set ap_wing_vert_accel = 50
+set ap_wing_cruise_speed = 150
+set ap_wing_turn_pitch_ff = 100
+set ap_wing_turn_yaw_ff = 100
+set ap_wing_max_bank = 35
+set ap_wing_l1_period = 130
+set ap_wing_l1_damping = 75
+set ap_wing_loiter_radius = 60
+set ap_wing_loiter_direction = RIGHT
+set ap_wing_land_heading = -1
+set ap_wing_land_side = LEFT
+set ap_wing_land_final_length = 150
+set ap_wing_land_glide_angle = 8
+set ap_wing_land_approach_alt = 30
+set ap_wing_land_flare_height = 300
+set ap_wing_land_flare_pitch = 5
+set ap_wing_land_flare_sink = 5
+set ap_wing_land_final_bank = 15
+set ap_wing_land_slope_tolerance = 10
+set ap_wing_land_attempts = 3
+set ap_wing_land_max_tailwind = 30
+set ap_wing_land_launch_height = 150
+set pid_process_denom = 1
+set simplified_gyro_filter = ON
+set simplified_gyro_filter_multiplier = 100
+set spa_roll_mode = OFF
+set spa_pitch_mode = OFF
+set spa_yaw_mode = OFF
+set yaw_type = RUDDER
+set indi_watchdog = OFF
+set indi_engage_stick = 0
+set indi_lead = 0
+set indi_g_scale = 100
+set indi_att = ON
+set indi_att_k_hover = 60
+set indi_att_kw_hover = 120
+set indi_att_k_fast = 150
+set indi_att_kw_fast = 250
+set indi_att_v_lo = 20
+set indi_att_v_hi = 60
+set indi_att_rate_max = 250
+set indi_att_fwd_pitch_max = 0
+set tlm_inverted = OFF
+set tlm_halfduplex = ON
+set telemetry_1_protocol = NONE
+set telemetry_1_uart = NONE
+set telemetry_1_baud = AUTO
+set hott_alarm_int = 5
+set pid_in_tlm = OFF
+set report_cell_voltage = OFF
+set mavlink_mah_as_heading_divisor = 0
+set mavlink_min_txbuff = 35
+set mavlink_ext_status_rate = 2
+set mavlink_rc_chan_rate = 1
+set mavlink_pos_rate = 2
+set mavlink_extra1_rate = 2
+set mavlink_extra2_rate = 2
+set mavlink_extra3_rate = 1
+set telemetry_disabled_voltage = OFF
+set telemetry_disabled_current = OFF
+set telemetry_disabled_fuel = OFF
+set telemetry_disabled_mode = OFF
+set telemetry_disabled_acc_x = OFF
+set telemetry_disabled_acc_y = OFF
+set telemetry_disabled_acc_z = OFF
+set telemetry_disabled_pitch = OFF
+set telemetry_disabled_roll = OFF
+set telemetry_disabled_heading = OFF
+set telemetry_disabled_altitude = OFF
+set telemetry_disabled_vario = OFF
+set telemetry_disabled_lat_long = OFF
+set telemetry_disabled_ground_speed = OFF
+set telemetry_disabled_distance = OFF
+set telemetry_disabled_esc_current = ON
+set telemetry_disabled_esc_voltage = ON
+set telemetry_disabled_esc_rpm = ON
+set telemetry_disabled_esc_temperature = ON
+set telemetry_disabled_temperature = OFF
+set telemetry_disabled_cap_used = ON
+set system_hse_mhz = 8
+set task_statistics = ON
+set debug_mode = RNN
+set rate_6pos_switch = OFF
+set cpu_overclock = OFF
+set pwr_on_arm_grace = 5
+set enable_stick_arming = OFF
+set enable_stick_profile_switch = ON
+set vcd_video_system = AUTO
+set vcd_h_offset = 0
+set vcd_v_offset = 0
+set max7456_clock = NOMINAL
+set max7456_spi_bus = 2
+set max7456_preinit_opu = OFF
+set displayport_max7456_col_adjust = 0
+set displayport_max7456_row_adjust = 0
+set displayport_max7456_inv = OFF
+set displayport_max7456_blk = 0
+set displayport_max7456_wht = 2
+set esc_sensor_halfduplex = OFF
+set esc_sensor_current_offset = 0
+set esc_sensor_uart = NONE
+set led_inversion = 0
+set usb_hid_cdc = OFF
+set usb_msc_pin_pullup = ON
+set flash_spi_bus = 3
+set rcdevice_init_dev_attempts = 6
+set rcdevice_init_dev_attempt_interval = 1000
+set rcdevice_protocol_version = 0
+set rcdevice_feature = 0
+set rcdevice_uart = NONE
+set gyro_1_bustype = SPI
+set gyro_1_spibus = 1
+set gyro_1_i2cBus = 0
+set gyro_1_i2c_address = 0
+set i2c1_pullup = OFF
+set i2c1_clockspeed_khz = 800
+set i2c2_pullup = OFF
+set i2c2_clockspeed_khz = 800
+set i2c3_pullup = OFF
+set i2c3_clockspeed_khz = 800
+set i2c4_pullup = OFF
+set i2c4_clockspeed_khz = 800
+set can_bitrate_khz = 1000
+set mco_on_pa8 = OFF
+set mco_source = 0
+set mco_divider = 0
+set scheduler_relax_rx = 25
+set scheduler_relax_osd = 25
+set scheduler_debug_task = 0
+set cpu_late_limit_permille = 10
+set serialmsp_halfduplex = OFF
+set msp_1_uart = VCP
+set msp_1_baud = 115200
+set msp_2_uart = UART4
+set msp_2_baud = 115200
+set msp_3_uart = NONE
+set msp_3_baud = 115200
+set timezone_offset_minutes = 0
+set rpm_filter_harmonics = 3
+set rpm_filter_weights = 100,100,100
+set rpm_filter_q = 500
+set rpm_filter_min_hz = 100
+set rpm_filter_fade_range_hz = 50
+set rpm_filter_lpf_hz = 150
+set stats_min_armed_time_s = -1
+set stats_total_flights = 0
+set stats_total_time_s = 0
+set stats_total_dist_m = 0
+set stats_save_move_limit = 20
+set craft_name = -
+set altitude_source = DEFAULT
+set altitude_prefer_baro = 50
+set altitude_lpf = 300
+set rangefinder_max_range_cm = 400
+set altitude_d_lpf = 300
+set ap_waypoint_arrival_radius = 1000
+set ap_landing_detection_time = 20
+set ap_rx_loss_policy = DISABLE
+set ap_max_distance_from_home = 0
+set ap_geofence_action = RTH
+set box_user_1_name = -
+set box_user_2_name = -
+set box_user_3_name = -
+set box_user_4_name = -
+
+profile 0
+
+# profile 0
+set profile_name = P100I120
+set dterm_lpf1_dyn_min_hz = 75
+set dterm_lpf1_dyn_max_hz = 150
+set dterm_lpf1_dyn_expo = 5
+set dterm_lpf1_type = PT1
+set dterm_lpf1_static_hz = 75
+set dterm_lpf2_type = PT1
+set dterm_lpf2_static_hz = 150
+set dterm_notch_hz = 0
+set dterm_notch_cutoff = 0
+set vbat_sag_compensation = 0
+set pid_at_min_throttle = ON
+set anti_gravity_gain = 0
+set anti_gravity_cutoff_hz = 5
+set anti_gravity_p_gain = 100
+set acc_limit_yaw = 0
+set acc_limit = 0
+set crash_dthreshold = 50
+set crash_gthreshold = 400
+set crash_setpoint_threshold = 350
+set crash_time = 500
+set crash_delay = 0
+set crash_recovery_angle = 10
+set crash_recovery_rate = 100
+set crash_limit_yaw = 200
+set crash_recovery = OFF
+set iterm_rotation = OFF
+set iterm_relax = OFF
+set iterm_relax_type = SETPOINT
+set iterm_relax_cutoff = 15
+set iterm_windup = 80
+set pidsum_limit = 1000
+set pidsum_limit_yaw = 400
+set yaw_lowpass_hz = 100
+set throttle_boost = 5
+set throttle_boost_cutoff = 15
+set p_pitch = 100
+set i_pitch = 120
+set d_pitch = 60
+set f_pitch = 125
+set p_roll = 65
+set i_roll = 80
+set d_roll = 65
+set f_roll = 120
+set p_yaw = 80
+set i_yaw = 0
+set d_yaw = 120
+set f_yaw = 120
+set s_pitch = 0
+set s_roll = 0
+set s_yaw = 0
+set angle_p_gain = 50
+set angle_feedforward = 50
+set angle_feedforward_smoothing_ms = 80
+set angle_limit = 45
+set angle_earth_ref = 100
+set horizon_level_strength = 75
+set horizon_limit_sticks = 75
+set horizon_limit_degrees = 135
+set horizon_ignore_sticks = OFF
+set horizon_delay_ms = 500
+set d_max_roll = 65
+set d_max_pitch = 60
+set d_max_yaw = 0
+set d_max_gain = 0
+set d_max_advance = 35
+set motor_output_limit = 100
+set auto_profile_cell_count = 0
+set thrust_linear = 0
+set feedforward_transition = 0
+set feedforward_averaging = 2_POINT
+set feedforward_smooth_factor = 65
+set feedforward_jitter_factor = 7
+set feedforward_boost = 15
+set feedforward_max_rate_limit = 90
+set feedforward_yaw_hold_gain = 15
+set feedforward_yaw_hold_time = 100
+set dyn_idle_min_rpm = 0
+set dyn_idle_p_gain = 50
+set dyn_idle_i_gain = 50
+set dyn_idle_d_gain = 50
+set dyn_idle_max_increase = 150
+set level_race_mode = OFF
+set simplified_pids_mode = OFF
+set simplified_master_multiplier = 100
+set simplified_i_gain = 0
+set simplified_d_gain = 100
+set simplified_pi_gain = 100
+set simplified_d_max_gain = 0
+set simplified_feedforward_gain = 100
+set simplified_pitch_d_gain = 100
+set simplified_pitch_pi_gain = 100
+set simplified_dterm_filter = ON
+set simplified_dterm_filter_multiplier = 100
+set tpa_mode = D
+set tpa_rate = 0
+set tpa_breakpoint = 1350
+set tpa_low_rate = 0
+set tpa_low_breakpoint = 1050
+set tpa_low_always = OFF
+set tpa_speed_type = BASIC
+set tpa_speed_basic_delay = 630
+set tpa_speed_basic_gravity = 70
+set tpa_speed_adv_prop_pitch = 370
+set tpa_speed_adv_mass = 1000
+set tpa_speed_adv_drag_k = 1000
+set tpa_speed_adv_thrust = 2000
+set tpa_speed_max_voltage = 390
+set tpa_speed_pitch_offset = 0
+set tpa_max_pitot_speed = 40
+set tpa_curve_type = CLASSIC
+set tpa_curve_stall_throttle = 30
+set tpa_curve_pid_thr0 = 200
+set tpa_curve_pid_thr100 = 70
+set tpa_curve_expo = 20
+set speed_curve_vref = 20
+set speed_curve_power = 20
+set speed_curve_min = 25
+set speed_curve_max = 200
+set ez_landing_threshold = 25
+set ez_landing_limit = 15
+set ez_landing_speed = 50
+set landing_disarm_threshold = 0
+set spa_roll_center = 0
+set spa_roll_width = 0
+set spa_pitch_center = 0
+set spa_pitch_width = 0
+set spa_yaw_center = 0
+set spa_yaw_width = 0
+set angle_pitch_offset = 0
+set indi_enabled = 7
+set indi_g_mode = MODEL
+set indi_k = 600
+set indi_f_alpha = 400
+set indi_g_hover_roll = 1000
+set indi_g_hover_pitch = 800
+set indi_g_hover_yaw = 1400
+set indi_g_fast_roll = 1000
+set indi_g_fast_pitch = 800
+set indi_g_fast_yaw = 1400
+set indi_tau_ms = 60
+set indi_delay_ms = 0
+set indi_tau_yaw_ms = 50
+set indi_k_yaw = 150
+
+profile 1
+
+# profile 1
+set profile_name = WC_TUNE
+set dterm_lpf1_dyn_min_hz = 75
+set dterm_lpf1_dyn_max_hz = 150
+set dterm_lpf1_dyn_expo = 5
+set dterm_lpf1_type = PT1
+set dterm_lpf1_static_hz = 75
+set dterm_lpf2_type = PT1
+set dterm_lpf2_static_hz = 150
+set dterm_notch_hz = 0
+set dterm_notch_cutoff = 0
+set vbat_sag_compensation = 0
+set pid_at_min_throttle = ON
+set anti_gravity_gain = 0
+set anti_gravity_cutoff_hz = 5
+set anti_gravity_p_gain = 100
+set acc_limit_yaw = 0
+set acc_limit = 0
+set crash_dthreshold = 50
+set crash_gthreshold = 400
+set crash_setpoint_threshold = 350
+set crash_time = 500
+set crash_delay = 0
+set crash_recovery_angle = 10
+set crash_recovery_rate = 100
+set crash_limit_yaw = 200
+set crash_recovery = OFF
+set iterm_rotation = OFF
+set iterm_relax = OFF
+set iterm_relax_type = SETPOINT
+set iterm_relax_cutoff = 15
+set iterm_windup = 80
+set pidsum_limit = 1000
+set pidsum_limit_yaw = 400
+set yaw_lowpass_hz = 100
+set throttle_boost = 5
+set throttle_boost_cutoff = 15
+set p_pitch = 60
+set i_pitch = 100
+set d_pitch = 50
+set f_pitch = 125
+set p_roll = 65
+set i_roll = 80
+set d_roll = 65
+set f_roll = 120
+set p_yaw = 80
+set i_yaw = 0
+set d_yaw = 120
+set f_yaw = 120
+set s_pitch = 0
+set s_roll = 0
+set s_yaw = 0
+set angle_p_gain = 50
+set angle_feedforward = 50
+set angle_feedforward_smoothing_ms = 80
+set angle_limit = 45
+set angle_earth_ref = 100
+set horizon_level_strength = 75
+set horizon_limit_sticks = 75
+set horizon_limit_degrees = 135
+set horizon_ignore_sticks = OFF
+set horizon_delay_ms = 500
+set d_max_roll = 65
+set d_max_pitch = 50
+set d_max_yaw = 0
+set d_max_gain = 0
+set d_max_advance = 35
+set motor_output_limit = 100
+set auto_profile_cell_count = 0
+set thrust_linear = 0
+set feedforward_transition = 0
+set feedforward_averaging = 2_POINT
+set feedforward_smooth_factor = 65
+set feedforward_jitter_factor = 7
+set feedforward_boost = 15
+set feedforward_max_rate_limit = 90
+set feedforward_yaw_hold_gain = 15
+set feedforward_yaw_hold_time = 100
+set dyn_idle_min_rpm = 0
+set dyn_idle_p_gain = 50
+set dyn_idle_i_gain = 50
+set dyn_idle_d_gain = 50
+set dyn_idle_max_increase = 150
+set level_race_mode = OFF
+set simplified_pids_mode = OFF
+set simplified_master_multiplier = 100
+set simplified_i_gain = 0
+set simplified_d_gain = 100
+set simplified_pi_gain = 100
+set simplified_d_max_gain = 0
+set simplified_feedforward_gain = 100
+set simplified_pitch_d_gain = 100
+set simplified_pitch_pi_gain = 100
+set simplified_dterm_filter = ON
+set simplified_dterm_filter_multiplier = 100
+set tpa_mode = D
+set tpa_rate = 0
+set tpa_breakpoint = 1350
+set tpa_low_rate = 0
+set tpa_low_breakpoint = 1050
+set tpa_low_always = OFF
+set tpa_speed_type = BASIC
+set tpa_speed_basic_delay = 630
+set tpa_speed_basic_gravity = 70
+set tpa_speed_adv_prop_pitch = 370
+set tpa_speed_adv_mass = 1000
+set tpa_speed_adv_drag_k = 1000
+set tpa_speed_adv_thrust = 2000
+set tpa_speed_max_voltage = 390
+set tpa_speed_pitch_offset = 0
+set tpa_max_pitot_speed = 40
+set tpa_curve_type = CLASSIC
+set tpa_curve_stall_throttle = 30
+set tpa_curve_pid_thr0 = 200
+set tpa_curve_pid_thr100 = 70
+set tpa_curve_expo = 20
+set speed_curve_vref = 20
+set speed_curve_power = 20
+set speed_curve_min = 25
+set speed_curve_max = 200
+set ez_landing_threshold = 25
+set ez_landing_limit = 15
+set ez_landing_speed = 50
+set landing_disarm_threshold = 0
+set spa_roll_center = 0
+set spa_roll_width = 0
+set spa_pitch_center = 0
+set spa_pitch_width = 0
+set spa_yaw_center = 0
+set spa_yaw_width = 0
+set angle_pitch_offset = 0
+set indi_enabled = 7
+set indi_g_mode = MODEL
+set indi_k = 600
+set indi_f_alpha = 400
+set indi_g_hover_roll = 1000
+set indi_g_hover_pitch = 800
+set indi_g_hover_yaw = 1400
+set indi_g_fast_roll = 1000
+set indi_g_fast_pitch = 800
+set indi_g_fast_yaw = 1400
+set indi_tau_ms = 60
+set indi_delay_ms = 0
+set indi_tau_yaw_ms = 50
+set indi_k_yaw = 150
+
+profile 2
+
+# profile 2
+set profile_name = P80I100
+set dterm_lpf1_dyn_min_hz = 75
+set dterm_lpf1_dyn_max_hz = 150
+set dterm_lpf1_dyn_expo = 5
+set dterm_lpf1_type = PT1
+set dterm_lpf1_static_hz = 75
+set dterm_lpf2_type = PT1
+set dterm_lpf2_static_hz = 150
+set dterm_notch_hz = 0
+set dterm_notch_cutoff = 0
+set vbat_sag_compensation = 0
+set pid_at_min_throttle = ON
+set anti_gravity_gain = 0
+set anti_gravity_cutoff_hz = 5
+set anti_gravity_p_gain = 100
+set acc_limit_yaw = 0
+set acc_limit = 0
+set crash_dthreshold = 50
+set crash_gthreshold = 400
+set crash_setpoint_threshold = 350
+set crash_time = 500
+set crash_delay = 0
+set crash_recovery_angle = 10
+set crash_recovery_rate = 100
+set crash_limit_yaw = 200
+set crash_recovery = OFF
+set iterm_rotation = OFF
+set iterm_relax = OFF
+set iterm_relax_type = SETPOINT
+set iterm_relax_cutoff = 15
+set iterm_windup = 80
+set pidsum_limit = 1000
+set pidsum_limit_yaw = 400
+set yaw_lowpass_hz = 100
+set throttle_boost = 5
+set throttle_boost_cutoff = 15
+set p_pitch = 80
+set i_pitch = 100
+set d_pitch = 50
+set f_pitch = 125
+set p_roll = 65
+set i_roll = 80
+set d_roll = 65
+set f_roll = 120
+set p_yaw = 80
+set i_yaw = 0
+set d_yaw = 120
+set f_yaw = 120
+set s_pitch = 0
+set s_roll = 0
+set s_yaw = 0
+set angle_p_gain = 50
+set angle_feedforward = 50
+set angle_feedforward_smoothing_ms = 80
+set angle_limit = 45
+set angle_earth_ref = 100
+set horizon_level_strength = 75
+set horizon_limit_sticks = 75
+set horizon_limit_degrees = 135
+set horizon_ignore_sticks = OFF
+set horizon_delay_ms = 500
+set d_max_roll = 65
+set d_max_pitch = 50
+set d_max_yaw = 0
+set d_max_gain = 0
+set d_max_advance = 35
+set motor_output_limit = 100
+set auto_profile_cell_count = 0
+set thrust_linear = 0
+set feedforward_transition = 0
+set feedforward_averaging = 2_POINT
+set feedforward_smooth_factor = 65
+set feedforward_jitter_factor = 7
+set feedforward_boost = 15
+set feedforward_max_rate_limit = 90
+set feedforward_yaw_hold_gain = 15
+set feedforward_yaw_hold_time = 100
+set dyn_idle_min_rpm = 0
+set dyn_idle_p_gain = 50
+set dyn_idle_i_gain = 50
+set dyn_idle_d_gain = 50
+set dyn_idle_max_increase = 150
+set level_race_mode = OFF
+set simplified_pids_mode = OFF
+set simplified_master_multiplier = 100
+set simplified_i_gain = 0
+set simplified_d_gain = 100
+set simplified_pi_gain = 100
+set simplified_d_max_gain = 0
+set simplified_feedforward_gain = 100
+set simplified_pitch_d_gain = 100
+set simplified_pitch_pi_gain = 100
+set simplified_dterm_filter = ON
+set simplified_dterm_filter_multiplier = 100
+set tpa_mode = D
+set tpa_rate = 0
+set tpa_breakpoint = 1350
+set tpa_low_rate = 0
+set tpa_low_breakpoint = 1050
+set tpa_low_always = OFF
+set tpa_speed_type = BASIC
+set tpa_speed_basic_delay = 630
+set tpa_speed_basic_gravity = 70
+set tpa_speed_adv_prop_pitch = 370
+set tpa_speed_adv_mass = 1000
+set tpa_speed_adv_drag_k = 1000
+set tpa_speed_adv_thrust = 2000
+set tpa_speed_max_voltage = 390
+set tpa_speed_pitch_offset = 0
+set tpa_max_pitot_speed = 40
+set tpa_curve_type = CLASSIC
+set tpa_curve_stall_throttle = 30
+set tpa_curve_pid_thr0 = 200
+set tpa_curve_pid_thr100 = 70
+set tpa_curve_expo = 20
+set speed_curve_vref = 20
+set speed_curve_power = 20
+set speed_curve_min = 25
+set speed_curve_max = 200
+set ez_landing_threshold = 25
+set ez_landing_limit = 15
+set ez_landing_speed = 50
+set landing_disarm_threshold = 0
+set spa_roll_center = 0
+set spa_roll_width = 0
+set spa_pitch_center = 0
+set spa_pitch_width = 0
+set spa_yaw_center = 0
+set spa_yaw_width = 0
+set angle_pitch_offset = 0
+set indi_enabled = 7
+set indi_g_mode = MODEL
+set indi_k = 600
+set indi_f_alpha = 400
+set indi_g_hover_roll = 1000
+set indi_g_hover_pitch = 800
+set indi_g_hover_yaw = 1400
+set indi_g_fast_roll = 1000
+set indi_g_fast_pitch = 800
+set indi_g_fast_yaw = 1400
+set indi_tau_ms = 60
+set indi_delay_ms = 0
+set indi_tau_yaw_ms = 50
+set indi_k_yaw = 150
+
+profile 3
+
+# profile 3
+set profile_name = P100I120
+set dterm_lpf1_dyn_min_hz = 75
+set dterm_lpf1_dyn_max_hz = 150
+set dterm_lpf1_dyn_expo = 5
+set dterm_lpf1_type = PT1
+set dterm_lpf1_static_hz = 75
+set dterm_lpf2_type = PT1
+set dterm_lpf2_static_hz = 150
+set dterm_notch_hz = 0
+set dterm_notch_cutoff = 0
+set vbat_sag_compensation = 0
+set pid_at_min_throttle = ON
+set anti_gravity_gain = 0
+set anti_gravity_cutoff_hz = 5
+set anti_gravity_p_gain = 100
+set acc_limit_yaw = 0
+set acc_limit = 0
+set crash_dthreshold = 50
+set crash_gthreshold = 400
+set crash_setpoint_threshold = 350
+set crash_time = 500
+set crash_delay = 0
+set crash_recovery_angle = 10
+set crash_recovery_rate = 100
+set crash_limit_yaw = 200
+set crash_recovery = OFF
+set iterm_rotation = OFF
+set iterm_relax = OFF
+set iterm_relax_type = SETPOINT
+set iterm_relax_cutoff = 15
+set iterm_windup = 80
+set pidsum_limit = 1000
+set pidsum_limit_yaw = 400
+set yaw_lowpass_hz = 100
+set throttle_boost = 5
+set throttle_boost_cutoff = 15
+set p_pitch = 100
+set i_pitch = 120
+set d_pitch = 60
+set f_pitch = 125
+set p_roll = 65
+set i_roll = 80
+set d_roll = 65
+set f_roll = 120
+set p_yaw = 80
+set i_yaw = 0
+set d_yaw = 120
+set f_yaw = 120
+set s_pitch = 0
+set s_roll = 0
+set s_yaw = 0
+set angle_p_gain = 50
+set angle_feedforward = 50
+set angle_feedforward_smoothing_ms = 80
+set angle_limit = 45
+set angle_earth_ref = 100
+set horizon_level_strength = 75
+set horizon_limit_sticks = 75
+set horizon_limit_degrees = 135
+set horizon_ignore_sticks = OFF
+set horizon_delay_ms = 500
+set d_max_roll = 65
+set d_max_pitch = 60
+set d_max_yaw = 0
+set d_max_gain = 0
+set d_max_advance = 35
+set motor_output_limit = 100
+set auto_profile_cell_count = 0
+set thrust_linear = 0
+set feedforward_transition = 0
+set feedforward_averaging = 2_POINT
+set feedforward_smooth_factor = 65
+set feedforward_jitter_factor = 7
+set feedforward_boost = 15
+set feedforward_max_rate_limit = 90
+set feedforward_yaw_hold_gain = 15
+set feedforward_yaw_hold_time = 100
+set dyn_idle_min_rpm = 0
+set dyn_idle_p_gain = 50
+set dyn_idle_i_gain = 50
+set dyn_idle_d_gain = 50
+set dyn_idle_max_increase = 150
+set level_race_mode = OFF
+set simplified_pids_mode = OFF
+set simplified_master_multiplier = 100
+set simplified_i_gain = 0
+set simplified_d_gain = 100
+set simplified_pi_gain = 100
+set simplified_d_max_gain = 0
+set simplified_feedforward_gain = 100
+set simplified_pitch_d_gain = 100
+set simplified_pitch_pi_gain = 100
+set simplified_dterm_filter = ON
+set simplified_dterm_filter_multiplier = 100
+set tpa_mode = D
+set tpa_rate = 0
+set tpa_breakpoint = 1350
+set tpa_low_rate = 0
+set tpa_low_breakpoint = 1050
+set tpa_low_always = OFF
+set tpa_speed_type = BASIC
+set tpa_speed_basic_delay = 630
+set tpa_speed_basic_gravity = 70
+set tpa_speed_adv_prop_pitch = 370
+set tpa_speed_adv_mass = 1000
+set tpa_speed_adv_drag_k = 1000
+set tpa_speed_adv_thrust = 2000
+set tpa_speed_max_voltage = 390
+set tpa_speed_pitch_offset = 0
+set tpa_max_pitot_speed = 40
+set tpa_curve_type = CLASSIC
+set tpa_curve_stall_throttle = 30
+set tpa_curve_pid_thr0 = 200
+set tpa_curve_pid_thr100 = 70
+set tpa_curve_expo = 20
+set speed_curve_vref = 20
+set speed_curve_power = 20
+set speed_curve_min = 25
+set speed_curve_max = 200
+set ez_landing_threshold = 25
+set ez_landing_limit = 15
+set ez_landing_speed = 50
+set landing_disarm_threshold = 0
+set spa_roll_center = 0
+set spa_roll_width = 0
+set spa_pitch_center = 0
+set spa_pitch_width = 0
+set spa_yaw_center = 0
+set spa_yaw_width = 0
+set angle_pitch_offset = 0
+set indi_enabled = 7
+set indi_g_mode = MODEL
+set indi_k = 600
+set indi_f_alpha = 400
+set indi_g_hover_roll = 1000
+set indi_g_hover_pitch = 800
+set indi_g_hover_yaw = 1400
+set indi_g_fast_roll = 1000
+set indi_g_fast_pitch = 800
+set indi_g_fast_yaw = 1400
+set indi_tau_ms = 60
+set indi_delay_ms = 0
+set indi_tau_yaw_ms = 50
+set indi_k_yaw = 150
+
+# restore original profile selection
+profile 3
+
+rateprofile 0
+
+# rateprofile 0
+set rateprofile_name = -
+set thr_mid = 50
+set thr_expo = 0
+set thr_hover = 50
+set rates_type = ACTUAL
+set quickrates_rc_expo = OFF
+set roll_rc_rate = 7
+set pitch_rc_rate = 7
+set yaw_rc_rate = 7
+set roll_expo = 0
+set pitch_expo = 0
+set yaw_expo = 0
+set roll_srate = 40
+set pitch_srate = 40
+set yaw_srate = 40
+set throttle_limit_type = OFF
+set throttle_limit_percent = 100
+set roll_rate_limit = 1998
+set pitch_rate_limit = 1998
+set yaw_rate_limit = 1998
+
+rateprofile 1
+
+# rateprofile 1
+set rateprofile_name = -
+set thr_mid = 50
+set thr_expo = 0
+set thr_hover = 50
+set rates_type = ACTUAL
+set quickrates_rc_expo = OFF
+set roll_rc_rate = 7
+set pitch_rc_rate = 7
+set yaw_rc_rate = 7
+set roll_expo = 0
+set pitch_expo = 0
+set yaw_expo = 0
+set roll_srate = 67
+set pitch_srate = 67
+set yaw_srate = 67
+set throttle_limit_type = OFF
+set throttle_limit_percent = 100
+set roll_rate_limit = 1998
+set pitch_rate_limit = 1998
+set yaw_rate_limit = 1998
+
+rateprofile 2
+
+# rateprofile 2
+set rateprofile_name = -
+set thr_mid = 50
+set thr_expo = 0
+set thr_hover = 50
+set rates_type = ACTUAL
+set quickrates_rc_expo = OFF
+set roll_rc_rate = 7
+set pitch_rc_rate = 7
+set yaw_rc_rate = 7
+set roll_expo = 0
+set pitch_expo = 0
+set yaw_expo = 0
+set roll_srate = 67
+set pitch_srate = 67
+set yaw_srate = 67
+set throttle_limit_type = OFF
+set throttle_limit_percent = 100
+set roll_rate_limit = 1998
+set pitch_rate_limit = 1998
+set yaw_rate_limit = 1998
+
+rateprofile 3
+
+# rateprofile 3
+set rateprofile_name = -
+set thr_mid = 50
+set thr_expo = 0
+set thr_hover = 50
+set rates_type = ACTUAL
+set quickrates_rc_expo = OFF
+set roll_rc_rate = 7
+set pitch_rc_rate = 7
+set yaw_rc_rate = 7
+set roll_expo = 0
+set pitch_expo = 0
+set yaw_expo = 0
+set roll_srate = 67
+set pitch_srate = 67
+set yaw_srate = 67
+set throttle_limit_type = OFF
+set throttle_limit_percent = 100
+set roll_rate_limit = 1998
+set pitch_rate_limit = 1998
+set yaw_rate_limit = 1998
+
+battery_profile 0
+
+# battery_profile 0
+set battery_profile_name = -
+set bat_capacity = 0
+set vbat_max_cell_voltage = 430
+set vbat_full_cell_voltage = 410
+set vbat_min_cell_voltage = 330
+set vbat_warning_cell_voltage = 350
+set cbat_alert_percent = 10
+set force_battery_cell_count = 0
+
+battery_profile 1
+
+# battery_profile 1
+set battery_profile_name = -
+set bat_capacity = 0
+set vbat_max_cell_voltage = 430
+set vbat_full_cell_voltage = 410
+set vbat_min_cell_voltage = 330
+set vbat_warning_cell_voltage = 350
+set cbat_alert_percent = 10
+set force_battery_cell_count = 0
+
+battery_profile 2
+
+# battery_profile 2
+set battery_profile_name = -
+set bat_capacity = 0
+set vbat_max_cell_voltage = 430
+set vbat_full_cell_voltage = 410
+set vbat_min_cell_voltage = 330
+set vbat_warning_cell_voltage = 350
+set cbat_alert_percent = 10
+set force_battery_cell_count = 0
+
+# restore original rateprofile selection
+rateprofile 0
+
+# restore original battery_profile selection
+battery_profile 0
+
+# save configuration
+save
+# 

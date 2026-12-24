@@ -254,7 +254,7 @@ Switches (real FC and sim alike):
 |---|---|
 | AUX3 (ch7) | low: hover angle (TAILSITTER ANGLE) · mid: acro · high: forward angle (ANGLE) |
 | AUX4 (ch8) | low: PID · high: INDI |
-| AUX2 (ch6) | arm (AUX1 unused): the order the FC gets over ELRS. The USB remote in `wingsim` is mapped to it by `sim/frontend/calib.json` |
+| AUX2 (ch6) | arm (AUX1 unused): the order the FC gets over ELRS. `wingsim` passes the USB remote's channels straight through (`sim/frontend/calib.json`) |
 
 Max tilt `angle_limit = 45`. The lines are in `sim/fc/indi_angle_switches.txt`.
 
@@ -2306,10 +2306,12 @@ The waypoints in SITL (`sitl_flight`, hand launch, the lap):
 engaged at the switch.  On the same 8 s of sticks from race speed, the RNN bottomed out at 47.9 m from
 100 m and Betaflight's acro at 54.4 m.
 
-**On the flight controller.**  The image is `sim/fc/firmware/betaflight_rnn-joint_jF3_BETAFPVG473_WING.hex`
-(flash 89%, RAM 80%).  The self-test recording `sim/fc/selftest/joint_lap_acro.bin` (the lap, then
-6 s of RNN ACRO) passes against SITL (`rnn_selftest run --sitl --rec ...`).  On the FC it still has to
-be run, for the CPU time and stack of a 2 x 96 network: the flown racer was 2 x 64.  The extra CLI
+**On the flight controller.**  The image is `sim/fc/firmware/betaflight_rnn-joint_jF3-timing_BETAFPVG473_WING.hex`
+(flash 97%, RAM 85%; the 2026-12-20 image without `-timing` was built without its options: do not flash it).  The self-test recording `sim/fc/selftest/joint_lap_acro.bin` (the lap, then
+6 s of RNN ACRO) passes against SITL (`rnn_selftest run --sitl --rec ...`).  Flashed 2026-12-24.  The 2 x 96
+network (the flown racer was 2 x 64) overran its 4 ms step on the FC, and a late step's delay counted twice in
+the INS's time step, 8-67 deg of heading error in SITL on the FC's timing (`RNN_UNIT_US`).  Both fixed: the
+flights then match SITL's own timing (sim/fc/README.md).  The extra CLI
 line puts RNN ACRO on the RNN switch's middle position: `aux 5 103 1 1300 1700 0 0` (AUX2: low off,
 mid acro, high waypoints).
 
