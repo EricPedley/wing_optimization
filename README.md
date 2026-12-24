@@ -13,3 +13,4 @@ BOM for the latest flown design
 | hqprop 65mm biblade propellers (x12) | $10 | https://www.amazon.com/dp/B0DSCRVH79 | this seller sent me the 1mm shaft version and I had to drill them out to 1.5mm |
 | polymaker polylite ABS | $20 | https://www.amazon.com/dp/B0CJMBHSGB?ref=ppx_yo2ov_dt_b_fed_asin_title | |
 | 30 gauge silicone wire | $10 | https://www.amazon.com/dp/B01M7ZBW2X?th=1 | for extending motor wires |
+| HGLRC m100  mini GPS | $19 | https://www.amazon.com/HGLRC-Module-UBLOX-Compatible-Racing/dp/B0BX65QZJ8 | optional |
