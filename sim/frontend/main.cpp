@@ -408,6 +408,7 @@ int main(int argc, char** argv) {
   // some window managers)
   SetConfigFlags(FLAG_MSAA_4X_HINT | (vsync ? FLAG_VSYNC_HINT : 0) | FLAG_FULLSCREEN_MODE);
   InitWindow(0, 0, "wingsim - tailsitter LOS");
+  HideCursor();   // over the window only; the wheel still zooms
   SetTargetFPS(vsync ? 120 : 0);
   // the terrain mesh reaches ~1.7 km (diagonal); raylib's default far plane is 1 km
   constexpr double kFarPlane = 5000.0;

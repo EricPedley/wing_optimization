@@ -17,7 +17,9 @@ SITES = {
         "title": "Cherry Chase field, Sunnyvale",
         "lat": 37.365800028948215,
         "lon": -122.05695606463749,
-        # pilot at the field's NE corner (by the courts), facing the field
+        # the pilot, metres east/north of lat/lon (the origin of the traced
+        # points below): in front of the backstops, facing the field
+        "pilot": (14.06, -6.72),
         "launch_heading": 215.0,
         "eye_height": 1.7,
         "half": 150.0,          # m, half-size of the ground mesh and photo

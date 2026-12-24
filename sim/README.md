@@ -208,9 +208,12 @@ sim/frontend/build/wingsim --site cherry_chase --wing pod_abs
   orthophoto draped on 3DEP elevation, school buildings from OpenStreetMap
   (flat roofs, 4.5 m), the chain-link fence round the field (1.8 m), the
   two tee-ball backstops by the courts (3 m), and trees scattered (seeded)
-  in the tree belts. The pilot stands at the field's NE corner facing 215
-  deg. Fence lines, backstops and tree belts were traced off aerial imagery
-  and are metres east/north of the pilot in `sim/sites.py`.
+  in the tree belts. The pilot stands in front of the backstops facing 215
+  deg (`pilot` in `sim/sites.py`: the sim's origin, metres east/north of the
+  site's `lat`/`lon`). Fence lines, backstops and tree belts were traced off
+  aerial imagery and are metres east/north of `lat`/`lon` there.
+- `sim/qgc_mission.py` puts the latest QGroundControl plan on a site into the
+  RNN firmware's config, and writes its course to draw (`--eeprom`, `--course`).
 - Trees, fences, backstops and buildings are solid: flying into one is a
   crash, as the ground is (`obstacles.bin`, checked by
   `sim/frontend/build/test_obstacles`).

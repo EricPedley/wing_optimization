@@ -54,7 +54,13 @@ def configure(name):
     site = SITES[name]
     out = os.path.join(T.ROOT, "sim", "assets", "sites", name)
     os.makedirs(out, exist_ok=True)
-    T.PILOT_LAT, T.PILOT_LON = site["lat"], site["lon"]
+    # sites.py traces its points from lat/lon; everything built is from the pilot
+    pe, pn = site.get("pilot", (0.0, 0.0))
+    T.PILOT_LAT = site["lat"] + pn / 111320.0
+    T.PILOT_LON = site["lon"] + pe / (111320.0 * math.cos(math.radians(site["lat"])))
+    site = dict(site, pilot=(pe, pn))
+    for key in ("fences", "backstops", "tree_belts"):
+        site[key] = [dict(o, pts=[(e - pe, n - pn) for e, n in o["pts"]]) for o in site[key]]
     T.LAUNCH_HEADING = site["launch_heading"]
     T.EYE_HEIGHT = site["eye_height"]
     T.TERRAIN_DIR = out
@@ -123,9 +129,10 @@ def ground_photo(site, out):
     reach = half * 1.45                       # covers the square turned to any heading
     src_res = 0.25
     if not os.path.exists(src):
-        mlon = 111320.0 * math.cos(math.radians(T.PILOT_LAT))
-        bbox = (f"{T.PILOT_LON - reach / mlon},{T.PILOT_LAT - reach / 111320.0},"
-                f"{T.PILOT_LON + reach / mlon},{T.PILOT_LAT + reach / 111320.0}")
+        lat, lon = site["lat"], site["lon"]   # (centred there, not on the pilot: the cache keeps)
+        mlon = 111320.0 * math.cos(math.radians(lat))
+        bbox = (f"{lon - reach / mlon},{lat - reach / 111320.0},"
+                f"{lon + reach / mlon},{lat + reach / 111320.0}")
         px = int(round(2 * reach / src_res))
         q = dict(bbox=bbox, bboxSR=4326, imageSR=3857, size=f"{px},{px}",
                  format="png24", f="image")
@@ -142,6 +149,7 @@ def ground_photo(site, out):
     c = -half + (np.arange(n) + 0.5) * res
     zz, xx = np.meshgrid(c, c, indexing="ij")            # rows = z, cols = x
     e, nn = T.sim_to_en(xx, zz)
+    e, nn = e + site["pilot"][0], nn + site["pilot"][1]
     col = (e + reach) / src_res - 0.5
     row = (reach - nn) / src_res - 0.5
     c0 = np.clip(np.floor(col).astype(int), 0, n_src - 2)
