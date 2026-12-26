@@ -239,14 +239,17 @@ def planform_figure(p=None):
     servo_y = float(g["servo_y"])
     servo_c = float(g["servo_chord"])
     station = float(g["servo_chord_frac"])
+    ends = np.array([g["elevon_inboard_y"], g["elevon_outboard_y"]], float)
+    hx = np.asarray(am.hinge_line_at(g, am.planform_of(g), ends)[0])
+    turn = np.arctan2(hx[1] - hx[0], ends[1] - ends[0])
     for sign in (1, -1):
-        y0 = sign * servo_y - 0.5 * am.SERVO_WIDTH
-        y1 = sign * servo_y + 0.5 * am.SERVO_WIDTH
-        x0 = le_at(servo_y) + station * servo_c - 0.5 * am.SERVO_LENGTH
-        x1 = le_at(servo_y) + station * servo_c + 0.5 * am.SERVO_LENGTH
+        # square to the hinge, about the body's middle
+        du = 0.5 * am.SERVO_WIDTH * np.array([-1, 1, 1, -1, -1])
+        dv = 0.5 * am.SERVO_LENGTH * np.array([-1, -1, 1, 1, -1])
+        bx = sign * (servo_y + du * np.cos(turn) - dv * np.sin(turn))
+        by = le_at(servo_y) + station * servo_c + du * np.sin(turn) + dv * np.cos(turn)
         fig.add_trace(go.Scatter(
-            x=np.array([y0, y1, y1, y0, y0]) * 1e3,
-            y=np.array([x0, x0, x1, x1, x0]) * 1e3,
+            x=bx * 1e3, y=by * 1e3,
             mode="lines", line={"color": "purple", "width": 2},
             fill="toself", fillcolor="rgba(160,80,200,0.4)",
             name="Servo" if sign == 1 else None,

@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "design-explorer",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "python", "-m", "airfoil.play"],
+      "port": 8050
+    }
+  ]
+}

@@ -328,21 +328,22 @@ BATTERY_STATION_DEFAULT = 0.05
 FC_LENGTH = 0.034            # m, along the chord
 FC_HEIGHT = 0.0053           # m, the stack over the cell, grommet to lid
 FC_ARM_SPAN = 0.0407         # m, arm tip to arm tip across the span
+FC_ARM_WIDTH = 0.0106        # m, across each arm: the board is a plus in plan
 FC_ARM_HEIGHT = 0.004        # m, the grommet at each arm tip
-# The plate the board hangs from (sim/assets/components/fc_plate.stl) reaches
-# past the arms: 23.2 mm out at its widest (a tab on one side), over 5 mm
-# along the chord at the board's station, 5.1 mm tall.  Its pocket keeps a
-# side wall of SKIN_MIN past its clearance (sim.wing_cad: 0.3 + 0.2 mm), or a
-# narrow nose has the pocket open its sides.
-FC_PLATE_HALF_SPAN = 0.0232  # m
+# The plate the board hangs from is packaged as part of that plus: trimmed to
+# the board's arms, 5.1 mm tall at their tips.  Its pocket keeps a side wall of
+# SKIN_MIN past its clearance (sim.wing_cad: 0.3 + 0.2 mm), or a narrow nose has
+# the pocket open its sides.  (The plate as built, fc_plate.stl, is a 44 mm
+# diamond, and sim.wing_cad still makes that one and its pocket: they reach
+# further than this between the arms, and 1.7 to 2.9 mm further at their tips.)
 FC_PLATE_EDGE = (0.005, 0.0051)   # m, along the chord, tall
 FC_PLATE_CLEAR = 0.0005      # m
 # The board goes in flipped, turned 90 degrees, so its USB plug hangs down
 # beside the cell, toward the open belly, and takes no height over it.  What
 # stands over the cell is then the arm grommet, the board, and the lid it hangs
 # from, whose opening takes the block on the board's other face.  So the stack
-# is the lid's top above the grommet's foot, and the roof has only the lid's
-# diamond to clear (sim/assets/components fc_plate, fc).
+# is the lid's top above the grommet's foot, and the roof has only the plus to
+# clear (sim/assets/components fc_plate, fc).
 FC_LID_TOP = 0.0053          # m, above the board's bottom
 FC_LID_T = 0.001             # m, the lid's own thickness (sim.components profiles)
 # The GPS over the board (pod_abs_v3): in a recess in the roof over the FC's
@@ -1409,11 +1410,17 @@ def pf_at(pf, span_fraction):
     mid-panel on a steeply tapered thick root (FPV v5's 155 -> 67 mm inner
     panel), which put a direct-drive servo the model passed 1.3 mm through
     the printed belly."""
-    i = lambda v: jnp.interp(span_fraction, pf.f, v)
-    chord = i(pf.chord)
-    tc = i(pf.thick / jnp.maximum(pf.chord, 1e-9))
-    return Section(chord, tc * chord, i(pf.le), i(pf.a1), i(pf.a2),
-                   i(pf.z), i(pf.inc))
+    # One panel lookup shared by every field.  A jnp.interp per field traces
+    # to ~100 operations each, and with ~240 calls that was 80% of the
+    # model's graph, enough to run a CPU compile of its gradient out of memory.
+    u = jnp.asarray(span_fraction, pf.f.dtype)
+    k = jnp.clip(jnp.sum(u[..., None] >= pf.f, axis=-1) - 1, 0, pf.f.shape[0] - 2)
+    width = pf.f[k + 1] - pf.f[k]
+    t = jnp.clip((u - pf.f[k]) / jnp.where(width > 0.0, width, 1.0), 0.0, 1.0)
+    fields = jnp.stack([pf.chord, pf.thick / jnp.maximum(pf.chord, 1e-9), pf.le,
+                        pf.a1, pf.a2, pf.z, pf.inc])
+    chord, tc, le, a1, a2, z, inc = fields[:, k] * (1.0 - t) + fields[:, k + 1] * t
+    return Section(chord, tc * chord, le, a1, a2, z, inc)
 
 
 def pf_le_point(pf, span_fraction):
@@ -2014,25 +2021,30 @@ def battery_edge_bounds(battery_station, pf, n=9):
     return jnp.max(mid - half - base), jnp.min(mid + half - base)
 
 
+def fc_plus(x_fc, grow=0.0):
+    """The board and its plate in plan, the two arms of a plus, grown by
+    ``grow`` all round: (2, 4, 2) m, each one's corners in order, (aft, out)."""
+    h, w = 0.5 * FC_ARM_SPAN + grow, 0.5 * FC_ARM_WIDTH + grow
+    corners = lambda a, b: np.array([(-a, -b), (-a, b), (a, b), (a, -b)])
+    return jnp.stack([x_fc, 0.0]) + jnp.asarray(np.stack([corners(h, w), corners(w, h)]))
+
+
 def lid_ceiling(fc_station_frac, pf, n=3):
     """The top skin over the board's lid, as the least height of the upper
-    surface over the lid's diamond (half diagonal FC_ARM_SPAN/2), in the
-    root's chord frame, m: the diamond reaches 20 mm fore, aft and to either
-    side of the board's centre, into thinner section than the centreline
-    under the board's core.  Sampled at its corners, the middles of its
-    edges, and in between."""
+    surface over the plus it is trimmed to (fc_plus), in the root's chord
+    frame, m: its arms reach 20 mm fore, aft and to either side of the board's
+    centre, into thinner section than the centreline under the board's core.
+    Sampled along the middles and the edges of the arms."""
     semi = 0.5 * pf.span
     root = pf_at(pf, 0.0)
     c0 = jnp.maximum(root.chord, 1e-9)
     xc = fc_station_frac * c0
-    rd = 0.5 * FC_ARM_SPAN
-    t = jnp.linspace(0.0, 1.0, n + 2)
-    # the diamond's edges: fore corner -> side corner -> aft corner (one side;
-    # the other is its mirror)
-    dx = jnp.concatenate([-rd * (1.0 - t), rd * t])
-    dy = jnp.concatenate([rd * t, rd * (1.0 - t)])
-    dx = jnp.concatenate([dx, jnp.array([0.0])])
-    dy = jnp.concatenate([dy, jnp.array([0.0])])
+    h, w = 0.5 * FC_ARM_SPAN, 0.5 * FC_ARM_WIDTH
+    t = np.linspace(-1.0, 1.0, 2 * n + 3)
+    a, b = (v.ravel() for v in np.meshgrid(h * t, np.array([0.0, w])))
+    side = np.abs(a)                     # one side; the other is its mirror
+    dx = jnp.asarray(np.concatenate([a, b, -b]))
+    dy = jnp.asarray(np.concatenate([b, side, side]))
     s = pf_at(pf, jnp.clip(dy / semi, 0.0, 1.0))
     c = jnp.maximum(s.chord, 1e-9)
     x = xc + dx
@@ -2123,9 +2135,9 @@ def bay_layout(root_chord, root_thickness, battery_station, fc_station_frac,
 
     ``edge`` is battery_edge_bounds: where the cell is wider than the root
     strip, the belly and skin at its edges as well.  ``lid`` is
-    lid_ceiling: the skin over the board's lid, the whole diamond of it.
+    lid_ceiling: the skin over the board's lid, the whole plus of it.
     The lid is the top of the stack: it has to clear the roof everywhere
-    over its diamond (FC_LID_TOP).
+    over it (FC_LID_TOP).
     Every ceiling keeps POCKET_CLEAR and then SKIN_MIN under the surface.
 
     Heights are from the root chord line, m; stations (``*_x``) from the root
@@ -2211,13 +2223,14 @@ def hardware_floors(pf, battery_station, fc_station_frac, servo_chord_frac,
 
 def mass_heights(battery_station, servo_chord_frac, servo_span_frac, motor_y, pf,
                  fc_station_frac=FC_STATION_DEFAULT, vtx_station_frac=VTX_STATION_DEFAULT,
-                 motor_dz=0.0):
+                 motor_dz=0.0, servo_z=None):
     """Height of each item in mass_items, m above the root chord plane.
 
     The wing's own mass on its camber line (the skin at mid chord, the infill
     at its area centroid), the hardware where hardware_floors seats it --
     resting on the belly, or the board on the cell -- and the motors on their
-    shafts.  Dihedral and twist move all of it.  Same keys as mass_items."""
+    shafts.  ``servo_z``: the servos' middle where they are on the hinge
+    (unpack's servo_z).  Dihedral and twist move all of it.  Same keys as mass_items."""
     semi = 0.5 * pf.span
     mid = lambda s, u: section_height(s, u) + camber_line(u, s.a1, s.a2) * s.chord
     skin_w = pf_integral(pf, lambda s: s.chord, along_surface=True)
@@ -2232,7 +2245,7 @@ def mass_heights(battery_station, servo_chord_frac, servo_span_frac, motor_y, pf
         "wing": skin_z / jnp.maximum(skin_w, 1e-12),
         "infill": fill_z / jnp.maximum(fill_w, 1e-12),
         "battery": floors["battery"] + 0.5 * BATTERY_THICKNESS,
-        "servos": floors["servo"] + 0.5 * SERVO_DEPTH,
+        "servos": floors["servo"] + 0.5 * SERVO_DEPTH if servo_z is None else servo_z,
         "avionics": floors["fc"] + 0.5 * FC_HEIGHT,
         "motors": z_motor + motor_dz,
         # the boom tapers from the motor to the section's mid-depth at the
@@ -2247,7 +2260,7 @@ def mass_heights(battery_station, servo_chord_frac, servo_span_frac, motor_y, pf
     }
 
 
-def hardware_layout(p):
+def hardware_layout(p, f=float):
     """Where a design puts its hardware, as plain floats: what the CAD
     generator (sim.wing_cad, via the "layout" block sim.wing_variants writes)
     builds the pockets, sockets and channels around, from the same numbers
@@ -2257,7 +2270,8 @@ def hardware_layout(p):
     centreline (each item has a mirror image), z in m above the root chord
     plane.  Bottom faces for the boxes (at their middles: each lies along its
     own section's chord line, so it is pitched by that section's incidence,
-    ``pitchDeg``, nose-up positive), the mount face and shaft for the motor."""
+    ``pitchDeg``, nose-up positive), the mount face and shaft for the motor.
+    ``f`` converts each number: pass the identity to trace it under jit."""
     g = unpack(p)
     pf = planform_of(g)
     semi = 0.5 * g["span"]
@@ -2267,7 +2281,6 @@ def hardware_layout(p):
     x_le_motor, z_motor = pf_le_point(pf, g["motor_y"] / jnp.maximum(semi, 1e-9))
     x_servo = (leading_edge_x(g["span"], g["servo_span_frac"], g["le_sweep_deg"], pf=pf)
                + g["servo_chord_frac"] * g["servo_chord"])
-    f = lambda v: float(v)
     root_inc = f(pf_at(pf, 0.0).inc)
     return {
         "battery": {"x0": f(bay["battery_x"][0]), "x1": f(bay["battery_x"][1]),
@@ -2277,7 +2290,8 @@ def hardware_layout(p):
                "plugSide": f(fc_side(g["root_chord"], g["battery_station"],
                                      fc_station(g["root_chord"], g["fc_station"]))),
                "pitchDeg": root_inc},
-        "servo": {"x": f(x_servo), "y": f(g["servo_y"]), "zFloor": f(floors["servo"]),
+        "servo": {"x": f(x_servo), "y": f(g["servo_y"]), "zFloor": f(g["servo_z"] - 0.5 * SERVO_DEPTH if "servo_z" in g
+                              else floors["servo"]),
                   "pitchDeg": f(pf_at(pf, g["servo_span_frac"]).inc)},
         # the linkage's horn point: behind and below the hinge axis
         "horn": {"x": f(g["flap_x_mm"]) / 1e3, "y": f(g["flap_y_mm"]) / 1e3},
@@ -2303,14 +2317,14 @@ def hardware_layout(p):
 def cg_height(span, root_chord, tip_chord, root_thickness, tip_thickness,
               battery_station, servo_chord_frac, servo_span_frac, standoff,
               motor_y, pf, fc_station_frac=FC_STATION_DEFAULT,
-              vtx_station_frac=VTX_STATION_DEFAULT, motor_dz=0.0):
+              vtx_station_frac=VTX_STATION_DEFAULT, motor_dz=0.0, servo_z=None):
     """Centre of gravity, in m above the root chord plane.  See mass_heights."""
     items = mass_items(span, root_chord, tip_chord, root_thickness,
                        tip_thickness, 0.0, battery_station, servo_chord_frac,
                        servo_span_frac, standoff, motor_y, pf=pf,
                        fc_station_frac=fc_station_frac, vtx_station_frac=vtx_station_frac)
     z = mass_heights(battery_station, servo_chord_frac, servo_span_frac, motor_y,
-                     pf, fc_station_frac, vtx_station_frac, motor_dz)
+                     pf, fc_station_frac, vtx_station_frac, motor_dz, servo_z)
     mass = sum(m for m, _ in items.values())
     return sum(m * z[k] for k, (m, _) in items.items()) / jnp.maximum(mass, 1e-12)
 
@@ -2514,13 +2528,35 @@ def elevon_end_slack(g, pf, n=33):
     return jnp.where(hx > 1e-6, jnp.max(x_plane - (s.le + s.chord)), 1.0)
 
 
+def direct_drive_frame(g, pf):
+    """Where the direct-drive servo sits, as sim.wing_cad.dd_servo_T places
+    it, in the model's frame (x m aft of the root LE, y out, z up): (o, ax, n,
+    slope).  ``o`` is on the hinge axis at the output face, DD_OUTPUT inboard
+    of the elevon's end along the axis; ``ax`` the axis, unit, outboard; ``n``
+    aft, square to it in plan; ``slope`` the box's rise per m along ``n``, the
+    chord line of the section at its middle."""
+    ye = g["elevon_inboard_y"]
+    y2 = ye - SERVO_WIDTH
+    xa, za = hinge_line_at(g, pf, y2)
+    xb, zb = hinge_line_at(g, pf, ye)
+    ax = jnp.stack([xb - xa, ye - y2, zb - za])
+    ax = ax / jnp.linalg.norm(ax)
+    n = jnp.stack([ax[1], -ax[0]]) / jnp.maximum(jnp.hypot(ax[0], ax[1]), 1e-9)
+    o = jnp.stack([xb, ye, zb]) - ax * DD_OUTPUT
+    yc = o[1] - ax[1] * 0.5 * SERVO_WIDTH + n[1] * 0.5 * (DD_BODY_AFT - DD_BODY_FWD)
+    inc = pf_at(pf, jnp.clip(yc / (0.5 * pf.span), 0.0, 1.0)).inc
+    return o, ax, n, -jnp.tan(jnp.radians(inc))
+
+
 def direct_drive_station(g, pf):
-    """The direct-drive servo body's centre: (span station, x aft of the root
-    LE), m.  Its output face DD_OUTPUT inboard of the elevon, the body
-    SERVO_WIDTH (gearbox included) inboard of that, along the hinge."""
-    y = g["elevon_inboard_y"] - DD_OUTPUT - 0.5 * SERVO_WIDTH
-    xh, _ = hinge_line_at(g, pf, y)
-    return y, xh - 0.5 * (DD_BODY_FWD - DD_BODY_AFT)
+    """The direct-drive servo body's centre, m: (span station, x aft of the
+    root LE, height above the root chord plane).  The middle of the box
+    SERVO_WIDTH (gearbox included) along the hinge from the output face and
+    DD_BODY_FWD ahead of it to DD_BODY_AFT behind, square to it."""
+    o, ax, n, slope = direct_drive_frame(g, pf)
+    along, aft = 0.5 * SERVO_WIDTH, 0.5 * (DD_BODY_AFT - DD_BODY_FWD)
+    return (o[1] - along * ax[1] + aft * n[1], o[0] - along * ax[0] + aft * n[0],
+            o[2] - along * ax[2] + aft * slope)
 
 
 def direct_drive_slack(g, pf, ny=5, nx=7):
@@ -2539,16 +2575,7 @@ def direct_drive_slack(g, pf, ny=5, nx=7):
     the servo fills (FPV v5: 1.3 mm of the printed servo out of the belly
     where this passed)."""
     semi = 0.5 * pf.span
-    ye = g["elevon_inboard_y"]
-    y2 = ye - SERVO_WIDTH
-    xa, za = hinge_line_at(g, pf, y2)
-    xb, zb = hinge_line_at(g, pf, ye)
-    ax = jnp.stack([xb - xa, ye - y2, zb - za])
-    ax = ax / jnp.linalg.norm(ax)                         # outboard along the hinge
-    n = jnp.stack([ax[1], -ax[0]]) / jnp.maximum(jnp.hypot(ax[0], ax[1]), 1e-9)  # aft, in plan
-    o = jnp.stack([xb, ye, zb]) - ax * DD_OUTPUT          # the output face, on the axis
-    yc = o[1] - ax[1] * 0.5 * SERVO_WIDTH
-    slope = -jnp.tan(jnp.radians(pf_at(pf, jnp.clip(yc / semi, 0.0, 1.0)).inc))
+    o, ax, n, slope = direct_drive_frame(g, pf)
     boxes = ((0.0, DD_SERVO_BODY, -DD_BODY_FWD, DD_BODY_AFT),
              (DD_SERVO_BODY, SERVO_WIDTH) + DD_SERVO_GEARBOX)
     import numpy as np
@@ -2574,37 +2601,46 @@ def direct_drive_slack(g, pf, ny=5, nx=7):
     return jnp.minimum(*out)
 
 
-# The direct-drive servo's panel in plan (sim.wing_cad DD_COVER_XY): this far
-# fore and aft of the hinge axis, and this far inboard of the output face.
-DD_COVER_PLAN = (0.0125, 0.025)    # m
+# The direct-drive servo's panel in plan (sim.wing_cad DD_COVER_XY, whose x
+# is from the servo's middle, 4 mm ahead of its output axis): from the hinge
+# axis this far ahead and this far aft, and this far inboard of the output face.
+DD_COVER_PLAN = (0.0165, 0.0085, 0.025)    # m
 DD_BAY_WALL = 0.001                # m, between its recess and the centreline bays
 
 
+def convex_gap(a, b):
+    """How far apart two convex outlines are, m (negative: how far they
+    overlap): the widest gap along any of their edges' normals.  Corner to
+    corner it understates the distance.  (n, 2) corners, in order."""
+    def along(p, q):
+        e = jnp.roll(p, -1, axis=0) - p
+        n = jnp.stack([e[:, 1], -e[:, 0]], 1) / jnp.maximum(jnp.linalg.norm(e, axis=1), 1e-9)[:, None]
+        mid = jnp.sum((p - jnp.mean(p, axis=0)) * n, axis=1)
+        n = n * jnp.where(mid < 0.0, -1.0, 1.0)[:, None]          # outward
+        return jnp.max(jnp.min(q @ n.T, axis=0) - jnp.max(p @ n.T, axis=0))
+    return jnp.maximum(along(a, b), along(b, a))
+
+
 def direct_drive_bay_slack(g, pf, battery_station, fc_station_frac, vtx_station_frac):
-    """How far the direct-drive servo's panel (DD_COVER_PLAN) keeps clear of
-    the centreline bays in plan, m: the cell's (BATTERY_BAY_FWD/AFT past it,
-    its side clearance), the board's plate and the VTX's pocket.  Clear of
-    each either across the span or along the chord, by DD_BAY_WALL; the
-    least over them.  With an unswept hinge near the root the servos land
+    """How far the direct-drive servo's panel (DD_COVER_PLAN, turned with the
+    hinge) keeps clear of the centreline bays in plan, m, past DD_BAY_WALL:
+    the cell's (BATTERY_BAY_FWD/AFT past it, its side clearance), each arm of
+    the board's plus (fc_plus) and the VTX's pocket; the least over them.  With an unswept hinge near the root the servos land
     beside the bay, which the packaging checks never saw."""
     c = pf.chord[0]
-    y_out = g["elevon_inboard_y"] - DD_OUTPUT
-    y_in = y_out - DD_COVER_PLAN[1]
-    xs = jnp.stack([hinge_line_at(g, pf, y_in)[0], hinge_line_at(g, pf, y_out)[0]])
-    x0, x1 = jnp.min(xs) - DD_COVER_PLAN[0], jnp.max(xs) + DD_COVER_PLAN[0]
+    o, ax, n, _ = direct_drive_frame(g, pf)
+    fwd, aft, inboard = DD_COVER_PLAN
+    panel = jnp.stack([o[:2] - s * ax[:2] + d * n for s, d in
+                       ((0.0, -fwd), (0.0, aft), (inboard, aft), (inboard, -fwd))])
+    rect = lambda x0, x1, half: jnp.stack([jnp.stack([x, jnp.asarray(y)]) for x, y in
+                                           ((x0, -half), (x0, half), (x1, half), (x1, -half))])
     xb = battery_station * c
-    xf = fc_station(c, fc_station_frac)
-    boxes = [(xb - BATTERY_BAY_FWD, xb + BATTERY_LENGTH + BATTERY_BAY_AFT,
-              0.5 * BATTERY_WIDTH + BATTERY_SIDE_CLEARANCE),
-             (xf - 0.5 * FC_ARM_SPAN, xf + 0.5 * FC_ARM_SPAN, FC_PLATE_HALF_SPAN + FC_PLATE_CLEAR)]
+    bays = [rect(xb - BATTERY_BAY_FWD, xb + BATTERY_LENGTH + BATTERY_BAY_AFT,
+                 0.5 * BATTERY_WIDTH + BATTERY_SIDE_CLEARANCE),
+            *fc_plus(fc_station(c, fc_station_frac), FC_PLATE_CLEAR)]
     if VTX_MASS:
-        xv0, xv1 = _vtx_x(pf, vtx_station_frac)
-        boxes.append((xv0, xv1, 0.5 * VTX_SIZE[1]))
-    out = jnp.inf
-    for b0, b1, half in boxes:
-        apart = jnp.maximum(y_in - half, jnp.maximum(x0 - b1, b0 - x1))
-        out = jnp.minimum(out, apart - DD_BAY_WALL)
-    return out
+        bays.append(rect(*_vtx_x(pf, vtx_station_frac), 0.5 * VTX_SIZE[1]))
+    return jnp.min(jnp.stack([convex_gap(panel, b) for b in bays])) - DD_BAY_WALL
 
 
 def servo_slack(chord, thickness, servo_chord_frac, x_hinge, a1=0.0, a2=0.0):
@@ -2749,7 +2785,7 @@ def fc_edge_slack(fc_station_frac, pf):
     arms = _edge_slack(pf, 0.5 * FC_ARM_SPAN, x - 0.5 * ring, ring, FC_ARM_HEIGHT)
     # ...and the plate's edge, with its clearance and a wall past it
     ln, ht = FC_PLATE_EDGE
-    plate = _edge_slack(pf, FC_PLATE_HALF_SPAN + FC_PLATE_CLEAR + SKIN_MIN, x - 0.5 * ln, ln,
+    plate = _edge_slack(pf, 0.5 * FC_ARM_SPAN + FC_PLATE_CLEAR + SKIN_MIN, x - 0.5 * ln, ln,
                         ht + FC_PLATE_CLEAR + SKIN_MIN)
     return jnp.minimum(arms, plate)
 
@@ -2795,7 +2831,7 @@ def vtx_slack(pf, vtx_station_frac, battery_station, fc_station_frac):
     it: ``depth`` under the roof on the centreline, ``width`` in the section
     at its side edges (with the cell's side wall), and its pocket clear of
     the cell's bay (VTX_CELL_GAP; not with VTX_ON_CELL, which stacks it there
-    instead), of the board's lid (its diamond reaches FC_ARM_SPAN/2 fore and
+    instead), of the board (its arms reach FC_ARM_SPAN/2 fore and
     aft of the board's centre) and of the camera at the nose (VTX_GAP)."""
     root = pf_at(pf, 0.0)
     c = jnp.maximum(root.chord, 1e-9)
@@ -3352,12 +3388,12 @@ def unpack(p):
     if DIRECT_DRIVE:
         # the servo is where the hinge and the elevon put it, not where
         # servo_span_frac and servo_chord_frac say
-        y, x = direct_drive_station(g, pf)
+        y, x, z = direct_drive_station(g, pf)
         f = jnp.clip(y / semi, 0.0, 1.0)
         s = pf_at(pf, f)
         g.update({"servo_span_frac": f,
                   "servo_chord_frac": (x - s.le) / jnp.maximum(s.chord, 1e-9),
-                  "servo_y": y, "servo_chord": s.chord, "servo_thickness": s.thick})
+                  "servo_y": y, "servo_z": z, "servo_chord": s.chord, "servo_thickness": s.thick})
     # The hinge's chord fraction where the lumped section models want one:
     # the mean of its two ends for the elevon as a whole (flap derivatives,
     # trim, hinge moment -- the strip model, lateral.strip_wing, takes each
@@ -3662,7 +3698,7 @@ def evaluate(p, v_cruise=12.0, cl_max=None, deflection_deg=None):
             g["tip_thickness"], g["battery_station"], g["servo_chord_frac"],
             g["servo_span_frac"], g["motor_standoff"], g["motor_y"], pf,
             fc_station_frac=g["fc_station"], vtx_station_frac=g["vtx_station"],
-            motor_dz=g["motor_dz"]),
+            motor_dz=g["motor_dz"], servo_z=g.get("servo_z")),
         "ac_station": aerodynamic_centre_x(
             span, g["root_chord"], g["tip_chord"], g["le_sweep_deg"], pf=pf),
         "cl_cruise": cl_cruise,

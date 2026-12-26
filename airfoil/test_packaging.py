@@ -37,6 +37,20 @@ def bay(p):
                          am.lid_ceiling(g["fc_station"], pf))
 
 
+def test_the_loft_is_linear_in_every_field(built):
+    """pf_at shares one panel lookup between its fields: each must still be
+    its own jnp.interp, at the knots and held flat past the ends too."""
+    pf = am.planform_of(am.unpack(built))
+    u = jnp.concatenate([jnp.linspace(-0.1, 1.1, 61), jnp.asarray(pf.f)])
+    i = lambda v: jnp.interp(u, pf.f, v)
+    chord = i(pf.chord)
+    want = (chord, i(pf.thick / pf.chord) * chord, i(pf.le), i(pf.a1), i(pf.a2),
+            i(pf.z), i(pf.inc))
+    for got, w in zip(am.pf_at(pf, u), want):
+        np.testing.assert_allclose(got, w, rtol=1e-12, atol=1e-15)
+    assert am.pf_at(pf, 0.5).chord.shape == ()
+
+
 def test_the_flipped_board_clears_the_as_built_roof(built):
     """As built the board sat plug-up on the cell, and the lid it hung from
     broke the top skin at its corners.  Flipped, with the plug beside the
@@ -212,10 +226,10 @@ def test_a_cell_wider_than_the_root_strip_rests_on_its_edges(built):
     assert lay["battery"]["zFloor"] == pytest.approx(z_mid + float(edge[0]))
 
 
-def test_the_lid_has_to_be_under_the_skin_all_over_its_diamond(built):
-    """The lid the board hangs from is a 41 mm diamond, out into thinner
+def test_the_lid_has_to_be_under_the_skin_all_over_its_arms(built):
+    """The lid the board hangs from is a 41 mm plus, out into thinner
     section than the board's core on the centreline: the roof over its
-    corners, not over the core, is what binds."""
+    arms' tips, not over the core, is what binds."""
     g = am.unpack(built)
     pf = am.planform_of(g)
     fc_built = 0.04180 / float(g["root_chord"])

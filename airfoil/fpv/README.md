@@ -385,3 +385,40 @@ payload, unless the payload row changes. If it does exist, I'd look here:
    panel, or the sysid fits of a swept and an unswept airframe, would set `cd0_friction`.
 3. If the share comes out high, decide whether `TailsitterPhysics` should take the same term.
    That is a C++ change and a re-run of `sim/test_wing_equiv.py`.
+
+## Ordinary-looking wings, shaped by hand (2026-12-26)
+
+`airfoil/fpv_shape.py`: the looks are constraints (`TASTE`: chords shrink outward, the tip the
+shortest; the elevon wholly outboard of the break; the motors' panel swept at most 20 deg at the
+leading edge; the break's trailing edge no further aft than the root's; limits on nose, step,
+twist and dihedral), a person picks layout and start, and a local solver trims. No gradient is
+compiled: a step is finite differences on 6 cores, 2-3 s, a design 1-2 min in ~2 GB.
+
+10 km time by the share of cd0 taken as skin friction (`CD0_FRICTION_SHARE`, above), each design
+fixed, not re-solved for it:
+
+| design | servos | looks | 0 (the sim) | 0.5 | 1.0 |
+|---|---|---|---|---|---|
+| `saved/clean_hinge_servos` | hinge | kept | 12.43 | 12.61 | 12.88 |
+| `lipo680_hq65_abs_v5` | hinge | odd | 11.74 | 12.32 | 13.59 |
+| `saved/clean_pushrods` | pushrod | kept | 12.20 | 12.39 | 12.67 |
+| `lipo680_hq65_abs_linkage` | pushrod | odd | 11.36 | 11.84 | under 10 km |
+
+- **Lift can make thrust in the strip model.** With a long nose off the wing's plane its drag of
+  lift summed to -0.1 N, and the first solves went straight there (11.0 min, false).
+  `fpv_shape.wake_drag` takes it from the wake (Trefftz plane) as a floor; on v5 and the other
+  designs here the two agree to ~0.005 N. `fpv_cruiser` and the explorer do NOT have the floor.
+- **Limits loosened** (`RELAX`): tips stall no earlier than the rest (was 1 deg later); thickness
+  15% (12%); hover trim 4 deg (2), with a new check that hover's recovery deflection plus trim
+  fits the travel; elevon travel after trim 30 deg (45, which a hinge servo's 45 met only with no
+  trim at all); slow-cruise trim 15 deg (10, not used in the end).
+- **Thickness is the one that matters**: under all the old limits the hinge-servo search never
+  got the wing under 14%, because the servo has to fit between the skins. It is also the least covered
+  by the other checks: the model has Cl_max rising with thickness, where the data it cites has it
+  falling past ~12% at this Reynolds number.
+- Local solves from a few starts: better ones may exist.
+
+- In the CAD's layout every component of both wings is inside the skins (servo +0.8 / +1.6 mm on the
+  hinge-servo wing), and the props clear the wing by 9 mm (v5: 0.7). `sim.wing_cad` needs
+  `--fillet 1`: the shoulders are too narrow for its 10 mm rounding. The full solids are not built
+  (over 4 GB), nor flown in the simulator.

@@ -196,6 +196,12 @@ LOFT_FILLET = 10.0        # radius
 FILLET_STEPS = 8          # sections across a fillet
 LOFT_STEP = 3.0           # spanwise between the ruled sections elsewhere, with a fillet
 CLEAR = 0.3               # pocket clearance round each component
+# The FC plate's diamond, centre to corner at its underside, as its pocket is cut
+# (its edge slopes in to 20.9 on top), and how far its centre is to the plug's
+# side of the board's.  airfoil_model packages the plate trimmed to the board's
+# plus (fc_plus), which this is not yet.
+FC_LID_HALF = 22.0
+FC_LID_OFFSET = 1.2
 BOOM_D = 11.0             # airfoil_model.BOOM_DIAMETER
 SPIGOT_CLEAR = 0.15       # round the nacelle's keyed spigot, in the mount's socket
 SOCKET_DEPTH_CLEAR = 0.3  # the socket's depth past the spigot's end
@@ -4236,8 +4242,9 @@ def fit_report(d, L=None):
     xy = np.array([(b["xAft"] + u * (b["xFwd"] - b["xAft"]), v) for u in g for v in (-bw, 0.0, bw)])
     room("battery", xy, b["zFloor"], b["zFloor"] + am.BATTERY_THICKNESS * 1e3)
     # the board's lid, the whole diamond of it
-    rd = 0.5 * am.FC_ARM_SPAN * 1e3
-    xy = np.array([(fc["x"] + u, v) for u in np.linspace(-rd, rd, 9) for v in np.linspace(-rd, rd, 9)
+    rd = FC_LID_HALF
+    side = FC_LID_OFFSET * float(fc.get("plugSide", 1))      # +: to the left
+    xy = np.array([(fc["x"] + u, side + v) for u in np.linspace(-rd, rd, 9) for v in np.linspace(-rd, rd, 9)
                    if abs(u) + abs(v) <= rd + 1e-9])
     room("fc", xy, fc["zFloor"], fc["zFloor"] + am.FC_LID_TOP * 1e3)
     (bx0, bx1), (by0, by1) = comp.SERVO_BOXES["body"]

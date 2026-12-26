@@ -176,3 +176,16 @@ def test_the_servo_ribbon_has_room_where_it_is_folded(wing):
         # the pocket a little past it and no further (a single ribbon in a
         # slot that deep could turn and slip out)
         assert half == pytest.approx(0.5 * sw / np.tan(0.5 * turn) + wc.SERVO_FOLD_MARGIN)
+
+
+def test_the_boards_lid_is_the_part():
+    """The fit report's diamond against the plate as wing_cad puts it over the board."""
+    pytest.importorskip("build123d")
+    from sim import wing_cad as wc
+    with open(os.path.join(ROOT, "sim/wings/fpv_lipo680_abs_v5.json")) as f:
+        d = json.load(f)
+    L = wc.layout(d)
+    lid = wc.fc_pocket_outline(L, wc.placements(d, L))[3] - (L["fc"]["x"], 0.0)
+    mid = 0.5 * (lid.min(axis=0) + lid.max(axis=0))
+    assert 0.5 * np.ptp(lid, axis=0) == pytest.approx([wc.FC_LID_HALF] * 2, abs=0.05)
+    assert mid == pytest.approx([0.0, L["fc"]["plugSide"] * wc.FC_LID_OFFSET], abs=0.2)
