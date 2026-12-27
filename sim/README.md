@@ -256,6 +256,15 @@ uv run --with foxglove-sdk python -m sim.bbl2mcap sim/logs/20261019_113548
 uv run --with foxglove-sdk python -m sim.bbl2mcap ~/Downloads/LOG00012.BFL
 ```
 
+The firmware's SITL flights (`sim.rl.puffer.sitl_flight`'s `SITL_FLIGHT_NPZ`,
+`sitl_acro --save`) go through the same converter and come out like a real
+log: the CAD model on `body_fc` with `elevon_left` / `elevon_right`, the same
+topics and units. Open either with `sim/foxglove/wing_flight_layout.json`:
+
+```sh
+uv run --with foxglove-sdk python -m sim.bbl2mcap LAP.npz ACRO.f0.csv --out DIR
+```
+
 `sim/frontend/build/test_flightlog --logs /tmp/wing_logs` flies a scripted
 headless flight through the same path.
 

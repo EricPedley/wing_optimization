@@ -1,20 +1,17 @@
-"""Foxglove recordings (MCAP) of gate-racer rollouts: the offline evaluation's episodes (gate_eval.py)
-and SITL flights (sitl_flight.py's SITL_FLIGHT_NPZ).
+"""Foxglove recordings (MCAP) of gate-racer rollouts: the offline evaluation's episodes (gate_eval.py).
+SITL flights (sitl_flight.py's SITL_FLIGHT_NPZ) convert as the real logs do, with sim.bbl2mcap.
 
     # the bad episodes of an offline rollout, one .mcap each (crashes, then the worst holds / sinks);
     # save the rollout with gate_eval --save-obs to get the policy's inputs as well
     PYTHONPATH=. uv run --with foxglove-sdk python -m sim.rl.puffer.rollout_mcap eval ROLL.npz \\
         --courses COURSES.dat --out DIR [--env E ...] [--worst 3]
 
-    # a SITL flight (the firmware's policy; no inputs, but the FC's INS error and policy state)
-    PYTHONPATH=. uv run --with foxglove-sdk python -m sim.rl.puffer.rollout_mcap sitl FLIGHT.npz OUT.mcap
-
-Topics: /tf (world -> body), /scene (the wing on body; gates, the finish in orange, the flown path,
-the ground), /target (the next gate: a sphere and a line from the wing), /state (position, height,
-speed, nose pitch, Euler angles, body rates, gate, distance to the next gate and to the finish,
-...), /policy/action and /policy/obs (named; eval only), /fc (SITL only), /events (gate crossings
-with their miss, the finish, crashes).  The world is ENU (x east, y north, z up), origin as the
-sim's (x west, y up, z north); the body FLU.  Episodes after a crash's reset are cut off.
+Topics: /tf (world -> body_fc -> elevon_left / elevon_right, as sim.bbl2mcap), /scene (the CAD model;
+gates, the finish in orange, the flown path, the ground), /target (the next gate: a sphere and a line
+from the wing), /state (position, height, speed, nose pitch, Euler angles, body rates, gate, distance
+to the next gate and to the finish, ...), /policy/action and /policy/obs (named), /events (gate
+crossings with their miss, the finish, crashes).  The world is ENU (x east, y north, z up), origin as
+the sim's (x west, y up, z north); the body FLU.  Episodes after a crash's reset are cut off.
 """
 
 import argparse
@@ -22,7 +19,7 @@ import os
 
 import numpy as np
 
-from sim.bbl2mcap import P as SITL_BODY, rot_to_quat, scene_for
+from sim.bbl2mcap import hinge_tfs, model_scene, rot_to_quat, scene_for
 from sim.rl.puffer.gate_analysis import courses, qrot
 from sim.rl.puffer.sitl_flight import normals
 
@@ -31,6 +28,7 @@ FW = np.array([[-1.0, 0, 0], [0, 0, 1.0], [0, 1.0, 0]])       # sim world (x wes
 FRD = np.diag([1.0, -1.0, -1.0])                               # plant body (x nose, y right, z belly) <- FLU
 T0 = 1_765_670_400 * 10**9                                     # a nominal wall clock for the log (2025-12-14)
 
+WING = "pod_abs_trim"                                          # the CAD model drawn
 ACT = ["el0", "el1", "pwm0", "pwm1"]
 
 
@@ -108,13 +106,15 @@ class Writer:
     def ns(self, t):
         return T0 + int(round(t * 1e9))
 
-    def body(self, t, p, q):
-        M = self.M
-        self.tf.log(M.FrameTransforms(transforms=[M.FrameTransform(
-            timestamp=stamp(M, self.ns(t)), parent_frame_id="world", child_frame_id="body",
+    def body(self, t, p, q, elevons=()):
+        """elevons: [(side, hinge point, quaternion)] on the body."""
+        M, st = self.M, stamp(self.M, self.ns(t))
+        tf = lambda parent, child, p, q: M.FrameTransform(
+            timestamp=st, parent_frame_id=parent, child_frame_id=child,
             translation=M.Vector3(x=float(p[0]), y=float(p[1]), z=float(p[2])),
-            rotation=M.Quaternion(w=float(q[0]), x=float(q[1]), y=float(q[2]), z=float(q[3])))]),
-            log_time=self.ns(t))
+            rotation=M.Quaternion(w=float(q[0]), x=float(q[1]), y=float(q[2]), z=float(q[3])))
+        self.tf.log(M.FrameTransforms(transforms=[tf("world", "body_fc", p, q)] + [
+            tf("body_fc", f"elevon_{side}", ep, eq) for side, ep, eq in elevons]), log_time=self.ns(t))
 
     def topic(self, name, t, msg):
         import json
@@ -179,7 +179,9 @@ def write_eval(z, WS, e, out, ground, every=2):
     g = x[:, 19].astype(int)
     wr = Writer(out)
     M = wr.M
-    ents = [scene_for("body", (0.95, 0.95, 0.95, 1.0), M),
+    model = model_scene(WING, M)
+    el = hinge_tfs(WING, x[:, 13:15]) if model else {}
+    ents = [*(model or [scene_for("body_fc", (0.95, 0.95, 0.95, 1.0), M)]),
             M.SceneEntity(frame_id="world", id="path", lines=[line(M, p[::5], (0.2, 0.6, 1.0, 0.8))]),
             ground_entity(M, p[0], -ground)]
     if W is not None:
@@ -189,7 +191,7 @@ def write_eval(z, WS, e, out, ground, every=2):
     names = obs_names(S.shape[2]) if S is not None else None
     fin_seen = False
     for k in range(0, k1, every):
-        wr.body(t[k], p[k], q[k])
+        wr.body(t[k], p[k], q[k], [(side, ep, eq[k]) for side, (ep, eq) in el.items()])
         m = dict(t=float(t[k]), pos=p[k].tolist(), height=float(p[k, 2] + ground), speed=float(np.linalg.norm(v[k])),
                  vel=v[k].tolist(), vz=float(v[k, 2]), nose_up_deg=float(nose[k]), euler_deg=eul[k].tolist(),
                  rates_deg=np.degrees(x[k, 10:13]).tolist(), elevon=x[k, 13:15].tolist(), rpm=x[k, 15:17].tolist(),
@@ -249,70 +251,16 @@ def pick_bad(z, WS, worst=3):
     return picks
 
 
-def write_sitl(f, out):
-    x = dict(np.load(f))
-    W = x["W"]
-    t = x["ts"] - x["ts"][0]
-    on = x["dbg4"].astype(int) % 10 == 1
-    R = np.stack([np.stack([x[f"r{a}{b}"] for b in range(3)], -1) for a in range(3)], -2)
-    Rfg = FW @ R @ SITL_BODY
-    q = rot_to_quat(Rfg)
-    p = np.c_[x["posx"], x["posy"], x["posz"]] @ FW.T
-    v = np.c_[x["vx"], x["vy"], x["vz"]] @ FW.T
-    eul, nose = euler_nose(Rfg)
-    g = x["dbg5"].astype(int)
-    F = W[-1] @ FW.T
-    wr = Writer(out)
-    M = wr.M
-    wr.static(0.0, [scene_for("body", (0.95, 0.95, 0.95, 1.0), M), gate_entities(M, W), ground_entity(M, p[0], 0.0),
-                    M.SceneEntity(frame_id="world", id="path", lines=[line(M, p[on], (0.2, 0.6, 1.0, 0.8))])])
-    last_g, k_on = -1, None
-    for k in range(len(t)):
-        wr.body(t[k], p[k], q[k])
-        m = dict(t=float(t[k]), engaged=int(on[k]), pos=p[k].tolist(), height=float(p[k, 2]),
-                 speed=float(np.linalg.norm(v[k])), vel=v[k].tolist(), vz=float(v[k, 2]), nose_up_deg=float(nose[k]),
-                 euler_deg=eul[k].tolist(), wind=(np.c_[x["windx"], x["windy"], x["windz"]][k] @ FW.T).tolist(),
-                 gate=int(g[k]), dist_finish=float(np.linalg.norm(F - p[k])), horiz_finish=float(np.linalg.norm((F - p[k])[:2])),
-                 below_finish=float(F[2] - p[k, 2]))
-        if on[k] and 0 <= g[k] < len(W):
-            G = W[g[k]] @ FW.T
-            m["dist_gate"] = float(np.linalg.norm(G - p[k]))
-            if k % 3 == 0:
-                wr.aim(t[k], p[k], G)
-        wr.topic("/state", t[k], m)
-        wr.topic("/fc", t[k], dict(motor=[float(x["m0"][k]), float(x["m1"][k])], servo=[float(x["sv0"][k]), float(x["sv1"][k])],
-                                   elevon=[float(x["elevL"][k]), float(x["elevR"][k])], rpm=[float(x["rpm0"][k]), float(x["rpm1"][k])],
-                                   rc=[float(x[f"rc{i}"][k]) for i in (0, 1, 2, 3, 6)],
-                                   ins_err_m=[float(x[f"dbg{i}"][k]) / 100 for i in range(3)], heading_err_deg=float(x["dbg3"][k]) / 10,
-                                   debug=[float(x[f"dbg{i}"][k]) for i in range(8)]))
-        if on[k] and k_on is None:
-            k_on = k
-            wr.event(t[k], "policy engaged")
-        if on[k] and g[k] != last_g and last_g >= 0:
-            wr.event(t[k], f"{'FINISH targeted' if g[k] == len(W) - 1 else 'next gate'} wp{g[k]} "
-                           f"(height {p[k, 2]:.1f} m, speed {np.linalg.norm(v[k]):.1f} m/s)")
-        if on[k]:
-            last_g = g[k]
-        if k_on is not None and not on[k] and on[k - 1]:
-            wr.event(t[k], "policy disengaged", "Warning")
-    wr.close()
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("what", choices=("eval", "sitl"))
+    ap.add_argument("what", choices=("eval",))
     ap.add_argument("rollout")
-    ap.add_argument("out", nargs="?", help="sitl: the .mcap")
     ap.add_argument("--courses", help="eval: the course file the rollout flew (gate_eval's TAILSITTER_COURSES)")
     ap.add_argument("--outdir", "--out-dir", dest="outdir", help="eval: where the .mcap files go")
     ap.add_argument("--env", type=int, action="append", help="eval: these envs (else the bad ones)")
     ap.add_argument("--worst", type=int, default=3, help="eval: how many of the worst holds and sinks")
     ap.add_argument("--ground", type=float, default=10.0, help="eval: gate_eval's --ground (m below the origin)")
     a = ap.parse_args()
-    if a.what == "sitl":
-        write_sitl(a.rollout, a.out)
-        print(f"wrote {a.out}")
-        return
     z = dict(np.load(a.rollout))                      # once: an .npz decompresses on every access
     WS = courses(a.courses)
     os.makedirs(a.outdir, exist_ok=True)

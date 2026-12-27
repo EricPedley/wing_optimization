@@ -2,6 +2,8 @@
 
     uv run --with foxglove-sdk python -m sim.bbl2mcap sim/logs/20261019_120000
     uv run --with foxglove-sdk python -m sim.bbl2mcap ~/Downloads/LOG00012.BFL
+    uv run --with foxglove-sdk python -m sim.bbl2mcap LOG.BBL --index 16 --plan x.plan
+    uv run --with foxglove-sdk python -m sim.bbl2mcap LAP.npz ACRO.f0.csv --out DIR
 
 A sim flight folder (written by the front end, sim/frontend/flightlog.h)
 holds fc.bbl, Betaflight's own blackbox, and truth.bin, the sim's ground
@@ -9,6 +11,14 @@ truth at every 1 ms physics step; both are on the FC clock, so they line up
 exactly.  A bare .bbl/.BFL (e.g. from the real wing) converts on its own, one
 MCAP per log in the file.  The front end runs this automatically on disarm
 (--wait: until Betaflight has finished writing fc.bbl).
+
+A flight of the firmware in SITL (sim.rl.puffer.sitl_flight's SITL_FLIGHT_NPZ,
+sitl_acro's --save csv) comes out as a real log does: the same topics, frames,
+fields and units, so sim/foxglove/wing_flight_layout.json opens both.  What
+differs: the attitude and position in /tf and the GPS fixes are the true ones;
+what SITL does not log (battery, PID terms, imuQuaternion ...) is absent;
+setpoint is there in acro only; debug[3] is the heading's error; /sim/truth is
+there too, with the elevons' actual angles and the INS's error.
 
 Topics
   /fc/blackbox   every blackbox frame: PID terms (axisP/I/D/F), setpoint,
@@ -32,7 +42,12 @@ Topics
   /tf            world -> body (truth) and world -> body_fc (the FC's own
                  attitude estimate, drawn at the true position; on a real
                  log, at the GPS position, interpolated to 100 Hz)
-  /scene         wing planform in body and body_fc; flight path in world
+                 and, on a real log, body_fc -> elevon_left / elevon_right,
+                 the deflections commanded by the servo pulses
+  /scene         wing planform in body and body_fc; flight path in world.  A
+                 real log has the CAD model instead (--wing, built by
+                 sim/foxglove_model.py), with moving elevons
+  /mission       --plan: the QGroundControl mission, its waypoints and course
 
 Frames: world is x = launch heading, y = left, z = up (a sim flight) or
 x = east, y = north, z = up from the first GPS fix (a real log, the FC's
@@ -62,6 +77,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AS_BUILT = os.path.join(ROOT, "sim", "as_built.json")
 TRUTH_HZ = 500          # /sim/truth rate (physics runs at 1 kHz)
 TF_HZ = 100             # /tf rate
+R_EARTH = 6371000.0
 
 # sim body (x port, y dorsal, z nose) -> FLU body, and sim world (x launch
 # heading, y up, z right) -> Foxglove world (x launch heading, y left, z up):
@@ -180,6 +196,9 @@ def num(v):
         return v
 
 
+FLAGS = {"flightModeFlags", "stateFlags", "failsafePhase", "flightModeFlags2"}
+
+
 def group_frame(row):
     """{'axisP[0]': .., 'axisP[1]': ..} -> {'axisP': [.., ..]}; flags stay strings."""
     out, arrays = {}, {}
@@ -187,6 +206,8 @@ def group_frame(row):
         if k.endswith("]") and "[" in k:
             base, idx = k[:-1].split("[")
             arrays.setdefault(base, {})[int(idx)] = num(v)
+        elif k in FLAGS:                # "0" when none is set: a string too, one type per field
+            out[k] = v
         else:
             out[k] = num(v)
     for base, d in arrays.items():
@@ -311,10 +332,178 @@ def scene_for(frame, rgba, M):
         cubes=cubes, arrows=[nose] if nose is not None else [])
 
 
+def model_scene(name, M):
+    """The CAD model (sim/foxglove_model.py), one entity per moving part; None if not built."""
+    from sim.foxglove_model import MODELS
+    ents = []
+    for part, frame in (("body", "body_fc"), ("elevon_left", "elevon_left"), ("elevon_right", "elevon_right")):
+        path = os.path.join(MODELS, name, f"{part}.glb")
+        if not os.path.exists(path):
+            return None
+        with open(path, "rb") as f:
+            data = f.read()
+        ents.append(M.SceneEntity(
+            frame_id=frame, id=f"model_{part}", frame_locked=True,
+            models=[M.ModelPrimitive(
+                pose=M.Pose(position=M.Vector3(), orientation=M.Quaternion(w=1.0)),
+                scale=M.Vector3(x=1.0, y=1.0, z=1.0), media_type="model/gltf-binary", data=data)]))
+    return ents
+
+
+def hinge_tfs(name, deg):
+    """deg[n, 2], left and right, + trailing edge down -> {side: (hinge point, quaternions wxyz[n, 4])}
+    in FLU body axes."""
+    from sim.foxglove_model import geometry
+    hinge, out = geometry(name)[2], {}
+    for i, side in enumerate(("left", "right")):
+        half = np.radians(deg[:, i]) / 2
+        point, ax = hinge[side]
+        out[side] = (point, np.c_[np.cos(half), np.sin(half)[:, None] * ax])
+    return out
+
+
+def elevon_tfs(name, servo):
+    """hinge_tfs of the commanded deflections: servo[n, 8] us, Betaflight's servo[2] / servo[3] the left /
+    right elevon."""
+    from sim.foxglove_model import geometry
+    sv = geometry(name)[0]["servo"]
+    return hinge_tfs(name, (servo[:, 2:4] - sv["centerUs"]) * sv["degPerUs"] * np.array([sv["signL"], sv["signR"]]))
+
+
+# --- SITL flights of the firmware -------------------------------------------------
+
+# simitl-wing's world (x west, y up, z north) -> ENU
+SITL_ENU = np.array([[-1, 0, 0], [0, 0, 1], [0, 1, 0]], float)
+SITL_ORIGIN = (48.4208769, 10.7112636, 0.0)     # SimITL's GpsData default: its world's origin
+SITL_MOTOR_POLES = 12
+SITL_GPS_HZ = 10
+
+
+def body_pqr(t, R):
+    """Aero body rates (deg/s) from the attitudes R[n, 3, 3] (FLU -> world), by central differences."""
+    w = np.zeros((len(t), 3))
+    dR = np.einsum("nji,njk->nik", R[:-2], R[2:])
+    A = 0.5 * (dR - np.transpose(dR, (0, 2, 1)))
+    w[1:-1] = np.stack([A[:, 2, 1], -A[:, 0, 2], -A[:, 1, 0]], 1) / (t[2:] - t[:-2])[:, None]
+    return np.degrees(w)
+
+
+def stick_rate(s):
+    """The rates set on the FC (ACTUAL: centre 70, max 400 deg/s)."""
+    return np.sign(s) * (70.0 * np.abs(s) + 330.0 * s * s)
+
+
+def read_sitl(path):
+    """A simitl-wing `flight` log, as the blackbox of the real wing would have it:
+    dict(frames, gps: rows as decode_bbl's; quat, pos: the true pose at each frame; truth: /sim/truth's
+    messages; mission: the course's waypoints, ENU m, or None)."""
+    if path.endswith(".npz"):
+        with np.load(path) as z:
+            d = {k: z[k] for k in z.files}
+    else:
+        with open(path) as f:
+            lines = f.read().splitlines()
+        h = next(i for i, l in enumerate(lines) if l.startswith("t,armed"))
+        cols = lines[h].split(",")
+        a = np.array([[float(v) for v in l.split(",")] for l in lines[h + 1:]
+                      if l[:1].isdigit() and l.count(",") == len(cols) - 1])
+        d = {c: a[:, i] for i, c in enumerate(cols)}
+    W = d.pop("W", None)
+    keep = np.r_[True, np.diff(d["t"]) > 0]
+    d = {k: v[keep] for k, v in d.items()}
+    c3 = lambda *k: np.stack([d[i] for i in k], 1)
+    t, n = d["t"], len(d["t"])
+    R = SITL_ENU @ np.stack([d[f"r{i}{j}"] for i in range(3) for j in range(3)], 1).reshape(-1, 3, 3) @ P
+    pos, vel, wind = (c3(*k) @ SITL_ENU.T for k in (("posx", "posy", "posz"), ("vx", "vy", "vz"),
+                                                    ("windx", "windy", "windz")))
+    pqr, quat = body_pqr(t, R), rot_to_quat(R)
+    dbg = np.stack([d[f"dbg{i}"] for i in range(8)], 1)
+    state = dbg[:, 4].astype(int)
+    ins_run = state // 100 % 10 == 3
+    acro = (state % 10 == 1) & (state // 1000 % 10 == 1)
+    err = np.where(ins_run[:, None], dbg[:, :3], 0.0)      # cm, SITL logs the INS's error ...
+    dbg[:, :3] += np.where(ins_run[:, None], 100.0 * c3("posx", "posy", "posz"), 0.0)   # ... the FC its position
+    us = np.round(t * 1e6)
+
+    frames, truth = [], []
+    for k in range(n):
+        rc6 = d["rc6"][k]
+        f = {"time": us[k], "flightModeFlags": "ARM" if d["armed"][k] else "0",
+             "flightModeFlags2": "RNN" if rc6 > 0.5 else "BOX54" if rc6 > -0.5 else "0"}
+        # FLU (p, -q, -r), as the FC's gyro; the elevons on servo 2 / 3, motor 0 the right one
+        f.update({f"gyroADC[{i}]": s * pqr[k, i] for i, s in enumerate((1, -1, -1))})
+        if acro[k]:
+            f.update({f"setpoint[{i}]": v for i, v in enumerate(
+                (stick_rate(d["rc0"][k]), stick_rate(d["rc1"][k]), -stick_rate(d["rc3"][k])))})
+        f.update({f"debug[{i}]": dbg[k, i] for i in range(8)})
+        f.update({f"motor[{i}]": 48.0 + 1999.0 * d[f"m{i}"][k] for i in (0, 1)})         # DShot
+        f.update({f"servo[{i}]": 1500.0 for i in range(8)})
+        f["servo[2]"], f["servo[3]"] = d["sv0"][k], d["sv1"][k]
+        f.update({f"eRPM[{i}]": d[f"rpm{i}"][k] * SITL_MOTOR_POLES / 200.0 for i in (0, 1)})
+        frames.append(f)
+        nose = float(np.degrees(np.arcsin(np.clip(R[k, 2, 0], -1, 1))))
+        truth.append(dict(
+            time=float(us[k]), pos=pos[k].tolist(), vel=vel[k].tolist(), quat=quat[k].tolist(), pqr=pqr[k].tolist(),
+            nose_up=nose, height=float(pos[k, 2]), airspeed=float(np.linalg.norm(vel[k] - wind[k])), wind=wind[k].tolist(),
+            elevon_l=float(d["elevL"][k]), elevon_r=float(d["elevR"][k]), rc=[float(d[f"rc{i}"][k]) for i in (0, 1, 2, 3, 6)],
+            ground=float(d["ground"][k]), ins_err_m=(err[k] @ SITL_ENU.T / 100.0).tolist(),
+            heading_err_deg=float(dbg[k, 3] / 10.0) if ins_run[k] else 0.0))
+
+    gps, lat0, lon0 = [], *SITL_ORIGIN[:2]
+    for k in range(0, n, max(1, int(round(1 / SITL_GPS_HZ / np.median(np.diff(t)))))):
+        (e, no, u), (ve, vn, vu) = pos[k], vel[k]
+        gps.append({"time": us[k], "GPS_numSat": 20.0, "GPS_altitude": 10.0 * u,
+                    "GPS_speed": float(np.hypot(ve, vn)), "GPS_ground_course": float(np.degrees(np.arctan2(ve, vn)) % 360),
+                    "GPS_coord[0]": lat0 + np.degrees(no / R_EARTH),
+                    "GPS_coord[1]": lon0 + np.degrees(e / (R_EARTH * np.cos(np.radians(lat0)))),
+                    "GPS_velned[0]": 100.0 * vn, "GPS_velned[1]": 100.0 * ve, "GPS_velned[2]": -100.0 * vu})
+    return dict(frames=frames, gps=gps, quat=quat, pos=pos, truth=truth,
+                mission=None if W is None else [tuple(map(float, w)) for w in W @ SITL_ENU.T])
+
+
+def plan_waypoints(path, origin, ground_alt):
+    """The .plan's waypoints in m from the first GPS fix (east, north, up).  Heights relative to home
+    are above ground_alt (m, GPS altitude), or above the first fix if that is None."""
+    lat0, lon0, alt0 = origin
+    ground = alt0 if ground_alt is None else ground_alt
+    with open(path) as f:
+        items = json.load(f)["mission"]["items"]
+    out = []
+    for it in items:
+        if it.get("command") != 16 or it.get("type") != "SimpleItem":      # MAV_CMD_NAV_WAYPOINT
+            continue
+        lat, lon, alt = it["params"][4:7]
+        up = alt - alt0 + (0.0 if it["frame"] in (0, 5) else ground)       # 0, 5: absolute
+        out.append((np.radians(lon - lon0) * R_EARTH * np.cos(np.radians(lat0)),
+                    np.radians(lat - lat0) * R_EARTH, up))
+    return out
+
+
+def mission_scene(wps, M):
+    pose = lambda x=0.0, y=0.0, z=0.0: M.Pose(position=M.Vector3(x=x, y=y, z=z),
+                                              orientation=M.Quaternion(w=1.0))
+    amber = M.Color(r=1.0, g=0.7, b=0.1, a=0.9)
+    names = {}
+    for i, p in enumerate(wps):                 # a course that returns to its start: one label
+        names.setdefault(p, []).append(str(i))
+    return M.SceneEntity(
+        frame_id="world", id="mission",
+        lines=[M.LinePrimitive(type=M.LinePrimitiveLineType.LineStrip, thickness=2.0,
+                               scale_invariant=True, pose=pose(), color=amber,
+                               points=[M.Point3(x=x, y=y, z=z) for x, y, z in wps])],
+        spheres=[M.SpherePrimitive(pose=pose(*p), size=M.Vector3(x=1.0, y=1.0, z=1.0), color=amber)
+                 for p in names],
+        texts=[M.TextPrimitive(pose=pose(p[0], p[1], p[2] + 1.5), billboard=True, font_size=14.0,
+                               scale_invariant=True, color=amber, text="WP " + " / ".join(n))
+               for p, n in names.items()])
+
+
 # --- MCAP -------------------------------------------------------------------------
 
-def json_schema(name, sample):
+def json_schema(name, *samples):
+    """The schema of messages with any of the samples' fields."""
     import foxglove
+    sample = {k: v for m in samples for k, v in m.items()}
 
     def t(v):
         if isinstance(v, list):
@@ -330,8 +519,8 @@ def nearest_rotation(A):
     return U @ np.diag([1, 1, np.linalg.det(U @ Vt)]) @ Vt
 
 
-def gps_track(gps):
-    """GPS rows with a fix -> (time us, enu m from the first fix, speed m/s,
+def gps_track(gps, origin=None):
+    """GPS rows with a fix -> (time us, enu m from the origin (lat, lon, alt m; the first fix), speed m/s,
     ground course deg), or None."""
     rows = [r for r in gps
             if num(r.get("GPS_coord[0]", 0)) and num(r.get("GPS_coord[1]", 0))]
@@ -339,13 +528,14 @@ def gps_track(gps):
         return None
     col = lambda k: np.array([float(r[k]) for r in rows])
     lat, lon = col("GPS_coord[0]"), col("GPS_coord[1]")
-    R_E = 6371000.0
-    north = np.radians(lat - lat[0]) * R_E
-    east = np.radians(lon - lon[0]) * R_E * np.cos(np.radians(lat[0]))
-    up = (col("GPS_altitude") - col("GPS_altitude")[0]) * 0.1    # 0.1 m units
+    lat0, lon0, alt0 = origin or (float(lat[0]), float(lon[0]), 0.1 * float(col("GPS_altitude")[0]))
+    north = np.radians(lat - lat0) * R_EARTH
+    east = np.radians(lon - lon0) * R_EARTH * np.cos(np.radians(lat0))
+    alt = col("GPS_altitude")                                    # 0.1 m units
+    up = (alt - (10.0 * alt0 if origin else alt[0])) * 0.1
     return dict(t=col("time"), enu=np.stack([east, north, up], 1),
                 speed=col("GPS_speed"), course=col("GPS_ground_course"),
-                origin=(float(lat[0]), float(lon[0]), 0.1 * float(col("GPS_altitude")[0])))
+                origin=(lat0, lon0, alt0))
 
 
 def yaw_to_track(t_us, q, trk, min_speed=5.0):
@@ -363,7 +553,8 @@ def yaw_to_track(t_us, q, trk, min_speed=5.0):
     return float(np.arctan2(s, c)), float(np.hypot(s, c))
 
 
-def write_mcap(out, frames, gps, truth_meta, truth):
+def write_mcap(out, frames, gps, truth_meta, truth, wing=None, plan=None, ground_alt=None, sitl=None):
+    """sitl: read_sitl's flight, whose frames and gps are given; its pose stands for the FC's."""
     import foxglove
     from foxglove import messages as M
     from foxglove.channels import FrameTransformsChannel, LocationFixChannel, SceneUpdateChannel
@@ -384,13 +575,13 @@ def write_mcap(out, frames, gps, truth_meta, truth):
     first_ns = None
     if frames:
         msgs = [group_frame(r) for r in frames]
-        ch = foxglove.Channel("/fc/blackbox", schema=json_schema("betaflight.Blackbox", msgs[0]),
+        ch = foxglove.Channel("/fc/blackbox", schema=json_schema("betaflight.Blackbox", *msgs),
                               message_encoding="json", context=ctx)
         for m in msgs:
             ns = ns_of_us(m["time"])
             first_ns = ns if first_ns is None else min(first_ns, ns)
             ch.log(m, log_time=ns)
-    trk = gps_track(gps) if gps else None
+    trk = gps_track(gps, SITL_ORIGIN if sitl else None) if gps else None
     if gps:
         msgs = [group_frame(r) for r in gps]
         for m in msgs:
@@ -485,10 +676,10 @@ def write_mcap(out, frames, gps, truth_meta, truth):
         if fc_q is not None:
             ents.append(scene_for("body_fc", (0.4, 1.0, 0.4, 0.35), M))
         scene_ch.log(M.SceneUpdate(entities=ents), log_time=first_ns)
-    elif frames and "imuQuaternion[0]" in frames[0]:
-        # a real-wing log: the FC's attitude, at the GPS position if there is one
+    elif frames and (sitl or "imuQuaternion[0]" in frames[0]):
+        # a real-wing log: the FC's attitude, at the GPS position if there is one (SITL: the true pose)
         ft = np.array([float(r["time"]) for r in frames])
-        fq = np.array([group_frame(r)["imuQuaternion"] for r in frames])
+        fq = sitl["quat"] if sitl else np.array([group_frame(r)["imuQuaternion"] for r in frames])
         keep, last = [], None
         for i, us in enumerate(ft):
             ns = ns_of_us(us)
@@ -496,9 +687,15 @@ def write_mcap(out, frames, gps, truth_meta, truth):
                 keep.append(i)
                 last = ns
         ft, fq = ft[keep], fq[keep]
-        pos = np.zeros((len(ft), 3))
-        ents = [scene_for("body_fc", (0.95, 0.95, 0.95, 1.0), M)]
-        if trk is not None:
+        pos = sitl["pos"][keep] if sitl else np.zeros((len(ft), 3))
+        model = model_scene(wing, M) if wing else None
+        if wing and model is None:
+            print(f"  no model for {wing}: build it with sim.foxglove_model; drawing the planform")
+        ents = model or [scene_for("body_fc", (0.95, 0.95, 0.95, 1.0), M)]
+        elevons = {}
+        if model and "servo[3]" in frames[0]:
+            elevons = elevon_tfs(wing, np.array([group_frame(frames[i])["servo"] for i in keep]))
+        if trk is not None and not sitl:
             # held at the first / last fix outside the track
             pos = np.stack([np.interp(ft, trk["t"], trk["enu"][:, i]) for i in range(3)], 1)
             yaw, agree = yaw_to_track(ft, fq, trk)
@@ -509,6 +706,7 @@ def write_mcap(out, frames, gps, truth_meta, truth):
                       f"(agreement {agree:.2f})")
             else:
                 print("  too little GPS motion to align the FC heading; left as logged")
+        if trk is not None:
             # world's origin on the globe, for the 3D panel's map layers:
             # repeated so it is there wherever playback starts
             lat0, lon0, alt0 = trk["origin"]
@@ -528,18 +726,35 @@ def write_mcap(out, frames, gps, truth_meta, truth):
                     pose=M.Pose(position=M.Vector3(), orientation=M.Quaternion(w=1.0)),
                     points=[M.Point3(x=x, y=y, z=z) for x, y, z in path],
                     color=M.Color(r=0.2, g=0.6, b=1.0, a=0.8))]))
-        for us, p, (w, x, y, z) in zip(ft, pos, fq):
-            ns = ns_of_us(us)
-            tf_ch.log(M.FrameTransforms(transforms=[M.FrameTransform(
-                timestamp=stamp(ns), parent_frame_id="world", child_frame_id="body_fc",
+        wps = sitl["mission"] if sitl else None
+        if plan and trk is not None:
+            wps = plan_waypoints(plan, trk["origin"], ground_alt)
+        elif plan:
+            print("  no GPS track: the mission is left out")
+        if wps:
+            SceneUpdateChannel("/mission", context=ctx).log(
+                M.SceneUpdate(entities=[mission_scene(wps, M)]), log_time=first_ns)
+        if sitl:
+            ch = foxglove.Channel("/sim/truth", schema=json_schema("wingsim.Truth", sitl["truth"][0]),
+                                  message_encoding="json", context=ctx)
+            for m in sitl["truth"]:
+                ch.log(m, log_time=ns_of_us(m["time"]))
+
+        def tf(ns, parent, child, p, q):
+            return M.FrameTransform(
+                timestamp=stamp(ns), parent_frame_id=parent, child_frame_id=child,
                 translation=M.Vector3(x=p[0], y=p[1], z=p[2]),
-                rotation=M.Quaternion(w=w, x=x, y=y, z=z))]),
+                rotation=M.Quaternion(w=q[0], x=q[1], y=q[2], z=q[3]))
+        for i, us in enumerate(ft):
+            ns = ns_of_us(us)
+            tf_ch.log(M.FrameTransforms(transforms=[tf(ns, "world", "body_fc", pos[i], fq[i])] + [
+                tf(ns, "body_fc", f"elevon_{side}", p, q[i]) for side, (p, q) in elevons.items()]),
                 log_time=ns)
         scene_ch.log(M.SceneUpdate(entities=ents), log_time=first_ns)
     writer.close()
 
 
-def convert(target, wait=False):
+def convert(target, wait=False, index=None, wing=None, plan=None, ground_alt=None, out_dir=None):
     if os.path.isdir(target):
         bbl, truth_path = os.path.join(target, "fc.bbl"), os.path.join(target, "truth.bin")
         if wait:
@@ -555,11 +770,21 @@ def convert(target, wait=False):
               f"{0 if truth is None else len(truth['t'])} truth rows")
         return [out]
     outs = []
-    logs = decode_bbl(target)
     stem = os.path.splitext(target)[0]
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+        stem = os.path.join(out_dir, os.path.basename(stem))
+    if target.endswith((".npz", ".csv")):
+        d, out = read_sitl(target), f"{stem}.mcap"
+        write_mcap(out, d["frames"], d["gps"], None, None, wing, plan, ground_alt, sitl=d)
+        print(f"wrote {out}: {len(d['frames'])} SITL frames")
+        return [out]
+    logs = decode_bbl(target)
     for i, (main, gps) in enumerate(logs, 1):
+        if index is not None and i != index:
+            continue
         out = f"{stem}.{i:02d}.mcap" if len(logs) > 1 else f"{stem}.mcap"
-        write_mcap(out, main, gps, None, None)
+        write_mcap(out, main, gps, None, None, wing, plan, ground_alt)
         print(f"wrote {out}: {len(main)} blackbox frames")
         outs.append(out)
     return outs
@@ -567,12 +792,23 @@ def convert(target, wait=False):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("target", help="sim flight folder, or a .bbl/.BFL file")
+    ap.add_argument("target", nargs="+", help="sim flight folder, a .bbl/.BFL file, or a SITL flight's .npz/.csv")
+    ap.add_argument("--out", help="logs and SITL flights: the folder for the MCAPs (default: beside the log)")
     ap.add_argument("--wait", action="store_true",
                     help="wait for Betaflight to finish writing fc.bbl")
+    ap.add_argument("--index", type=int, help="only this log of a .bbl (1 = the first)")
+    ap.add_argument("--wing", default="pod_abs_trim",
+                    help="real logs and SITL flights: the CAD model to draw, from sim/foxglove/models ('' = the planform)")
+    ap.add_argument("--plan", help="real logs and SITL flights: a QGroundControl .plan to draw")
+    ap.add_argument("--ground-alt", type=float,
+                    help="GPS altitude (m) the plan's heights are above: home when it was uploaded "
+                         "(default: the log's first fix)")
     args = ap.parse_args()
-    if not convert(os.path.expanduser(args.target), wait=args.wait):
-        sys.exit("nothing converted")
+    for target in args.target:
+        if not convert(os.path.expanduser(target), args.wait, args.index, args.wing,
+                       args.plan and os.path.expanduser(args.plan), args.ground_alt,
+                       args.out and os.path.expanduser(args.out)):
+            sys.exit(f"nothing converted: {target}")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,305 @@
+{
+  "configById": {
+    "3D!flight": {
+      "foxglovePanelTitle": "Wing (body_fc)",
+      "followTf": "body_fc",
+      "followMode": "follow-position",
+      "topics": {
+        "/scene": {
+          "visible": true
+        },
+        "/mission": {
+          "visible": true
+        }
+      },
+      "transforms": {
+        "frame:world": {
+          "visible": false
+        },
+        "frame:body_fc": {
+          "visible": false
+        },
+        "frame:elevon_left": {
+          "visible": false
+        },
+        "frame:elevon_right": {
+          "visible": false
+        }
+      },
+      "cameraState": {
+        "distance": 1.2,
+        "perspective": true,
+        "phi": 60,
+        "thetaOffset": 45,
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fovy": 45,
+        "near": 0.01,
+        "far": 5000
+      },
+      "scene": {
+        "enableStats": false,
+        "meshUpAxis": "y_up"
+      }
+    },
+    "3D!course": {
+      "foxglovePanelTitle": "Course (world)",
+      "followTf": "world",
+      "followMode": "follow-none",
+      "topics": {
+        "/scene": {
+          "visible": true
+        },
+        "/mission": {
+          "visible": true
+        }
+      },
+      "transforms": {
+        "frame:world": {
+          "visible": false
+        },
+        "frame:elevon_left": {
+          "visible": false
+        },
+        "frame:elevon_right": {
+          "visible": false
+        }
+      },
+      "cameraState": {
+        "distance": 130,
+        "perspective": true,
+        "phi": 60,
+        "thetaOffset": 45,
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "target": [
+          -20,
+          -20,
+          12
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fovy": 45,
+        "near": 0.01,
+        "far": 5000
+      },
+      "scene": {
+        "enableStats": false,
+        "meshUpAxis": "y_up"
+      }
+    },
+    "map!flight": {
+      "layer": "satellite",
+      "followTopic": "/fc/location",
+      "disabledTopics": [],
+      "topicColors": {},
+      "zoomLevel": 18,
+      "maxNativeZoom": 18,
+      "customTileUrl": ""
+    },
+    "StateTransitions!modes": {
+      "foxglovePanelTitle": "Policy mode (BOX54 = RNN ACRO)",
+      "isSynced": true,
+      "paths": [
+        {
+          "value": "/fc/blackbox.flightModeFlags2",
+          "timestampMethod": "receiveTime",
+          "label": "mode"
+        },
+        {
+          "value": "/fc/blackbox.debug[4]",
+          "timestampMethod": "receiveTime",
+          "label": "debug[4]"
+        }
+      ]
+    },
+    "Plot!track": {
+      "foxglovePanelTitle": "GPS speed (m/s), height above first fix (m)",
+      "paths": [
+        {
+          "value": "/fc/gps.GPS_speed",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "speed"
+        },
+        {
+          "value": "/fc/gps.enu[2]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "height"
+        }
+      ],
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp"
+    },
+    "Plot!gyro": {
+      "foxglovePanelTitle": "Body rates (deg/s, FLU)",
+      "paths": [
+        {
+          "value": "/fc/blackbox.gyroADC[0]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "roll"
+        },
+        {
+          "value": "/fc/blackbox.gyroADC[1]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "pitch"
+        },
+        {
+          "value": "/fc/blackbox.gyroADC[2]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "yaw"
+        }
+      ],
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp"
+    },
+    "Plot!motors": {
+      "foxglovePanelTitle": "Motors (DShot)",
+      "paths": [
+        {
+          "value": "/fc/blackbox.motor[0]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "right"
+        },
+        {
+          "value": "/fc/blackbox.motor[1]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "left"
+        }
+      ],
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp"
+    },
+    "Plot!elevons": {
+      "foxglovePanelTitle": "Elevon pulses (us)",
+      "paths": [
+        {
+          "value": "/fc/blackbox.servo[2]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "left"
+        },
+        {
+          "value": "/fc/blackbox.servo[3]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "right"
+        }
+      ],
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp"
+    },
+    "Plot!battery": {
+      "foxglovePanelTitle": "Battery (V, A)",
+      "paths": [
+        {
+          "value": "/fc/blackbox.vbatLatest",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "V"
+        },
+        {
+          "value": "/fc/blackbox.amperageLatest",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "A"
+        }
+      ],
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp"
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "playbackConfig": {
+    "speed": 1
+  },
+  "layout": {
+    "first": {
+      "first": "3D!flight",
+      "second": {
+        "first": "3D!course",
+        "second": "map!flight",
+        "direction": "row",
+        "splitPercentage": 55
+      },
+      "direction": "column",
+      "splitPercentage": 55
+    },
+    "second": {
+      "first": "StateTransitions!modes",
+      "second": {
+        "first": "Plot!track",
+        "second": {
+          "first": "Plot!gyro",
+          "second": {
+            "first": "Plot!motors",
+            "second": {
+              "first": "Plot!elevons",
+              "second": "Plot!battery",
+              "direction": "column",
+              "splitPercentage": 50
+            },
+            "direction": "column",
+            "splitPercentage": 33
+          },
+          "direction": "column",
+          "splitPercentage": 25
+        },
+        "direction": "column",
+        "splitPercentage": 20
+      },
+      "direction": "column",
+      "splitPercentage": 14
+    },
+    "direction": "row",
+    "splitPercentage": 55
+  }
+}

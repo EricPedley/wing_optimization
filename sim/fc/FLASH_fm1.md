@@ -1,5 +1,9 @@
 # Flash and test: `fm1` (2026-12-26)
 
+> **Superseded by `FLASH_fm3.md`. Don't fly fm1 in waypoint mode**: holding the finish it pulses the motors between
+> about 0.1 and full throttle (62 % of the time at full), and 16 ms more control delay than modelled made it crash on
+> 34 of 40 simulated laps. RNN ACRO is not affected.
+
 The joint policy retrained on airframes matched to the 12-25 flight log. Same firmware as the plane has
 now (`jF3-timing`): only the network weights, the build date and the config label differ. No config change.
 
