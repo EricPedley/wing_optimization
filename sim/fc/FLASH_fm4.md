@@ -5,7 +5,8 @@
 `fm3` trained further with the ground close under low gates, gates scored where the plane thinks it is, and a crash
 costing more. The firmware also changes: **return to home on AUX4 (where INDI was)**, and **laps start from anywhere**.
 
-Not tested on the real FC or in the air. Everything below "Simulation" is simulated.
+**On the real FC since 12-27**: flashed, configured, self-test passed (stack 1528 of 2048 B, slices p99 141 us of 150, the
+worst 365 of 375). Not flown. Everything below "Simulation" is simulated.
 
 ## 1. Flash (battery off, props off, Configurator closed)
 
@@ -16,6 +17,11 @@ Unplug USB, hold BOOT while plugging it back in, then:
     PYTHONPATH=. uv run --with pyusb python -m sim.fc.dfuse_flash sim/fc/firmware/betaflight_rnn-joint_fm4b_BETAFPVG473_WING.hex --protect 08004000:08006000
 
 ## 2. Config (CLI)
+
+**The first boot of this image resets the whole config to defaults** (`config reset: PG_MISSING 601`, from the new
+setting), although the flash leaves its pages alone; so does going back to jF3, perhaps. Paste the lines of the `diff all`
+from step 1 into the CLI (it starts with `defaults nosave`), with these in place of their old values, then `save`, and
+compare a new `diff all` with it:
 
     aux 3 104 3 1700 2100 0 0
     set gps_set_home_point_once = OFF
