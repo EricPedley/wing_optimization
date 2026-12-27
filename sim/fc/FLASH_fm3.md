@@ -1,5 +1,7 @@
 # Flash and test: `fm3` (2026-12-26)
 
+**Superseded by `fm4`** ([FLASH_fm4.md](FLASH_fm4.md)).
+
 `fm2` trained further on courses like the real one: gates 4-9 m apart and starts from a standing hover, which the
 earlier training hardly had. It keeps fm2's smooth hover and gets back nearly all of fm1's speed. Same firmware as
 `jF3-timing`: only the network weights, the build date and the config label differ. No config change.
@@ -35,7 +37,7 @@ Both checks were still open for jF3.
 2. **Waypoints (AUX2 high)**, only if acro was good. Every gate and the finish 20 m or higher, light wind, and
    nothing within 10 m of the course: in simulation it missed gates by up to 6.8 m and once
    sank from 12 m to 4.8 m on the way round.
-   At the finish it should hover with smooth throttle, about 2-3 m below the point.
+   At the finish it should hover with smooth throttle, off the point by the GPS's drift.
    If it stops and hovers in mid-course, take control back with AUX2 low (1 % of the randomized simulated laps).
    This firmware still stores GPS heights at upload, which was 11 m off on 12-25: upload right before flying and
    compare the heights it prints with what you expect.
@@ -47,6 +49,9 @@ Save the blackbox log whatever happens; it is the next system-identification dat
 (self-test recording `sim/fc/selftest/joint_lap_acro.bin`).
 
 ## Simulation: the real firmware code on the flight-matched airframe
+
+(Correction, 12-27: every one of these laps had the same simulated GPS drift, about 2-3 m low at the finish. The
+comparison between policies stands; the heights and misses themselves are one drift's, not typical ones.)
 
 23 laps at 12 m in 4 m/s wind. fm3 was picked using 12 of them; the other 11 were flown afterwards and agree.
 

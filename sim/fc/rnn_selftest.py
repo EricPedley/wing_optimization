@@ -30,7 +30,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REC = os.path.join(HERE, "selftest", "flight_hand_lap.bin")
 COURSE = os.path.join(HERE, "selftest", "flight_hand_lap_course.json")
 
-IN_FMT = "<fI3f3f2f2f3i3h4B2x3f3ff"   # rnnStepIn_t (naturally aligned, 100 B: + the RNN ACRO switch, up, the sticks)
+IN_FMTS = ("<fI3f3f2f2f3i3h6B3f3ff3i",   # rnnStepIn_t (naturally aligned, 112 B: + the RNN RTH switch, home)
+           "<fI3f3f2f2f3i3h4B2x3f3ff")   # (100 B: firmware up to fm3; its recordings have no "in_sz" in their json)
+IN_FMT = IN_FMTS[0]
 OUT_FMT = "<2h3f4f3f4f"               # rnnStepOut_t (60 B)
 IN_SZ, OUT_SZ = struct.calcsize(IN_FMT), struct.calcsize(OUT_FMT)
 SLICE_US_MAX = 150                    # p99 of a slice: with the PID loop's own (~80-120 us) inside its 312 us
@@ -72,6 +74,9 @@ def unit_name(k, n):
 
 
 def load_record(path=None):
+    global IN_FMT, IN_SZ
+    IN_SZ = json.load(open(COURSE)).get("in_sz", 100)
+    IN_FMT = next(f for f in IN_FMTS if struct.calcsize(f) == IN_SZ)
     raw = open(path or REC, "rb").read()
     n = len(raw) // (IN_SZ + OUT_SZ)
     ins, outs = [], []
@@ -103,6 +108,12 @@ def record(a):
         extra = ACRO_SWITCH
         plan = plan[:-2] + [(te + T, st[0], st[1], st[2], 2, a.seed), (te + T + a.then_acro, st[0], st[1], st[2], 0),
                             (te + T + a.then_acro + 3, st[0], st[1], st[2], 0)]
+    if a.then_rth > 0:
+        # last, RNN RTH (AUX4, over the others), 30 m off home
+        extra = list(extra) + ["aux 3 104 3 1700 2100 0 0"]
+        t1 = plan[-1][0]
+        plan = plan[:-1] + [(t1, 25, 15, 20, 0), (t1 + 15, 25, 15, 20, 4), (t1 + 15 + a.then_rth, st[0], st[1], st[2], 0),
+                            (t1 + 18 + a.then_rth, st[0], st[1], st[2], 0)]
     if os.path.exists(REC):
         os.remove(REC)
     os.environ["RNN_RECORD"] = REC
@@ -113,7 +124,7 @@ def record(a):
     cos0 = np.cos(np.radians(F.LAT0 * 1e-7))
     geo = [[int(F.LAT0 + round(z / F.M_PER_E7)), int(F.LON0 + round(-x / (F.M_PER_E7 * cos0))),
             int(round(F.ALT0 + 100 * y))] for x, y, z in W]
-    json.dump({"course_lat_lon_altcm": geo, "servo_mid": [1500.0, 1500.0]}, open(COURSE, "w"))
+    json.dump({"course_lat_lon_altcm": geo, "servo_mid": [1500.0, 1500.0], "in_sz": struct.calcsize(IN_FMTS[0])}, open(COURSE, "w"))
     ins, outs = load_record()
     st_ = outs[:, 0].astype(int)
     print(f"recorded {len(ins)} steps ({len(ins) * 0.004:.0f} s) to {REC}; states {sorted(set(st_.tolist()))}")
@@ -329,7 +340,14 @@ def run(a):
     # airframe never answers the policy) a hover policy can settle on another solution from a rounding
     # difference -- gate_SW21: SITL itself with one gyro input changed by 1e-6 goes to the same other
     # outputs as the FC, 2 s into the hold (elevons 13-34 deg apart); closed loop it holds
-    hold = both & (ref[:n, 1] == ref[:n, 1].max()) & (ref[:n, 1].max() > ref[:n, 1][both].min())
+    # (each engagement's own last gate: the lap's, the way home's; RNN ACRO's gate never changes)
+    gt = ref[:n, 1].astype(int)
+    hold = np.zeros(n, bool)
+    cut = np.r_[0, np.flatnonzero(np.diff(gt >= 0)) + 1, n]
+    for i0, i1 in zip(cut[:-1], cut[1:]):
+        if gt[i0] >= 0 and gt[i0:i1].max() > gt[i0:i1].min():
+            hold[i0:i1] = gt[i0:i1] == gt[i0:i1].max()
+    hold &= both
     if hold.any():
         dh = np.abs(outs[hold, 12:14] - ref[:n][hold, 12:14])
         print(f"[ -- ] held finish (open loop, not checked): elevon rms {np.sqrt((dh ** 2).mean()):.3g} deg over {hold.sum()} steps")
@@ -352,6 +370,7 @@ def main():
     r = sub.add_parser("record")
     r.add_argument("--seed", type=int, default=3)
     r.add_argument("--then-acro", type=float, default=0.0, help="(joint firmware) s of RNN ACRO after the lap")
+    r.add_argument("--then-rth", type=float, default=0.0, help="(firmware with it) then s of RNN RTH")
     u = sub.add_parser("run")
     u.add_argument("--sitl", action="store_true", help="against SITL (its CLI websocket) instead of the FC")
     u.add_argument("--port", default=os.environ.get("FC_PORT", "/dev/ttyACM0"))
