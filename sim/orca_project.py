@@ -193,6 +193,8 @@ PARTS = {
     "nose_pin_right": (4, None, HARDWARE, False), "nose_pin_left": (4, None, HARDWARE, False),
     # the FPV payload's (sim.wing_cad payload)
     "vtx_cover": (4, None, HARDWARE, False),
+    "antenna_cover": (4, None, HARDWARE, False), "dipole_plug": (4, None, HARDWARE, False),
+    "gps_cover": (4, None, HARDWARE, False),
 }
 # Support blockers over the cavities sim.wing_cad lists in cavities.json (the
 # joint keys' slots, the elevon's horn pocket, the motor mount's socket, the

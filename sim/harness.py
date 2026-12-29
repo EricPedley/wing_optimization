@@ -48,11 +48,12 @@ SQUEEZE = 6.0             # ...and this much higher where its lead has no room p
 SNAP = 3.0                # mm a point end may move to find room for its lead
 REACH = 0.8               # mm from a component's surface a lead may leave it
 STRUCTURE = ("body", "nose", "fuselage", "wing_left", "wing_right", "bay_cover", "fc_plate",
-             "servo_cover_left", "servo_cover_right", "vtx_cover")
+             "servo_cover_left", "servo_cover_right", "vtx_cover", "antenna_cover", "dipole_plug", "gps_cover")
 COMPONENTS = ("battery", "fc", "vtx", "camera", "camera_down", "gps", "lollipop",
+              "vtx_coax", "dipole",
               "servo_left", "servo_right", "servo_horn_left", "servo_horn_right")
 COLORS = {"battery": "#F5B041", "fc": "#1E8449", "vtx": "#8E44AD", "camera": "#2C3E50",
-          "gps": "#C0392B", "lollipop": "#E74C3C", "servo_left": "#2471A3",
+          "gps": "#C0392B", "lollipop": "#E74C3C", "vtx_coax": "#7B241C", "dipole": "#D35400", "servo_left": "#2471A3",
           "servo_right": "#2471A3", "motor_left": "#333333", "motor_right": "#333333"}
 # The leads: (name, from, to, diameter mm).  An end is a point named in
 # ends(), or (component, face): anywhere on that component (on that face of
@@ -72,6 +73,15 @@ LEADS = (
     ("servo right", "servo_right.exit", ("fc", None), 0.7),   # a flat ribbon (wing_cad.SERVO_SLOT)
     ("servo left", "servo_left.exit", ("fc", None), 0.7),
 )
+# With the antennas as they are (sim.antenna_cad): a digital VTX, whose camera
+# plugs into it; the VTX antenna's coax is modelled in the CAD, not routed.
+# The board's u.FL is on its left arm, across from the battery's pads (the photo).
+LEADS_ANTENNAS = (
+    ("camera", ("camera", "-x"), ("vtx", "+x"), 2.6),
+    ("vtx", ("vtx", "-y"), ("fc", None), 2.2),               # 4 wires: 5 V, ground, serial both ways
+    ("gps", ("gps", None), ("fc", None), 1.6),
+    ("receiver antenna", "dipole.leg", ("fc", "+y"), 1.05),
+) + tuple(l for l in LEADS if l[0] in ("battery", "servo right", "servo left"))
 
 
 def _box(m):
@@ -106,6 +116,10 @@ def ends(d, L, meshes):
         g, gm = b["gps"], mid("gps")
         e["gps.near"] = np.array([g[1, 0], gm[1], gm[2]])
     # the dipole's middle, where its arms' grooves leave the cavity
+    from sim import antenna_cad as ac
+    if ac.config(d):
+        x, z, _ = ac.dipole_axis(d)
+        e["dipole.leg"] = np.array([x + ac.DIPOLE_LEG[0] + 0.7, ac.dipole_y(d), z])
     xd = L["vtx"]["xAft"] - wc.VTX_CLEAR + wc.DIPOLE_AFT
     e["dipole.centre"] = np.array([xd, 0.0, wc._belly_z(d) + 1.0])
     bt, bm = b["battery"], mid("battery")
@@ -308,7 +322,9 @@ def main(argv):
     os.remove(env_path)
     wc._SURF = (d, wing)
     E = ends(d, L, comps)
-    pts = np.array([E[e] for _, a, b, _ in LEADS for e in (a, b) if isinstance(e, str)])
+    from sim import antenna_cad as ac
+    leads = LEADS_ANTENNAS if ac.config(d) else LEADS
+    pts = np.array([E[e] for _, a, b, _ in leads for e in (a, b) if isinstance(e, str)])
     boxes = np.vstack([_box(m) for k, m in comps.items()] + [pts.min(0, keepdims=True),
                                                              pts.max(0, keepdims=True)])
     lo, hi = boxes.min(0) - MARGIN, boxes.max(0) + MARGIN
@@ -318,7 +334,7 @@ def main(argv):
     from scipy import ndimage
     report = {"pitch_mm": PITCH, "leads": []}
     paths = {}
-    for lead, a, b, dia in LEADS:
+    for lead, a, b, dia in leads:
         path, info = route(lab, dist, lo, E, masks, a, b, dia)
         row = {"lead": lead, "from": a if isinstance(a, str) else a[0],
                "to": b if isinstance(b, str) else b[0], "diameter_mm": dia, **(info or {})}

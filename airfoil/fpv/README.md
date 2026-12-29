@@ -422,3 +422,31 @@ fixed, not re-solved for it:
   hinge-servo wing), and the props clear the wing by 9 mm (v5: 0.7). `sim.wing_cad` needs
   `--fillet 1`: the shoulders are too narrow for its 10 mm rounding. The full solids are not built
   (over 4 GB), nor flown in the simulator.
+
+## The build in detail: `sim/wings/fpv_clean_hinge.json` (2026-12-26)
+
+`saved/clean_hinge_servos` with its antennas, GPS and cables as they are (`sim/antenna_cad.py`,
+switched on by the config's `components.antennas`; off in the older wings). 7 min, ~6 GB:
+
+    uv run --with build123d==0.15.0 --with shapely python -m sim.wing_cad sim/wings/fpv_clean_hinge.json \
+        sim/cad_out/fpv_clean_hinge --fillet 1
+
+- **VTX antenna** (TrueRC stub, 11.8 mm across): inside the left wing root, its axis across the
+  span, 15 mm clear of the VTX and inboard of the panel's joint; the VTX sits 2 mm right of centre
+  for that. The coax is straight to 2.5 mm past the heat-shrink and turns at 5.5 mm in the bare
+  part, 3 mm to spare. A cover split on its axis clamps it: one screw beside the coax, the inboard
+  end over the bay cover's. The belly bulges 2.3 mm over the head. Weakest side-on.
+- **Receiver T**: across the span behind the board, 8 mm left of centre, so its leg points past the
+  latch straight at the board's left arm. Arms snapped into a slot, the middle under a plug. The
+  coax has ~37 mm more than it needs: one ~10 mm coil in the pocket beside the board.
+- **GPS**: right wing root, under the skin on its own cover (one screw, ahead of it), wires straight
+  into the VTX's room. 8 mm from the VTX: check its fix with the VTX transmitting.
+- **VTX**: antenna edge aft, power to the right. The camera's cable has the 12 mm between them.
+- **Sizes**: the T, the coaxes and the head's diameter are measured, the rest of the VTX antenna
+  scaled off a photo. ASSUMED in `antenna_cad.py`: the camera's cable, a u.FL plug's 3.2 mm hole.
+- **Balance**: the optimizer has GPS and antennas on the board. Where they are, the CG is 1.6 mm
+  further forward (68.3 mm) and the static margin ~3.0%, not 1.3%. The sim config has the CG as built. Change it
+  with `antenna_cad.move_cg`: the hinge is stored from the CG, so editing `cgX` alone moves the hinge.
+- `wing_cad` now splits the wing before cutting it, cuts the plainest shapes first and keeps one ray
+  intersector: the build used to run out of memory. `Solid.volume` is wrong on these lofts (205
+  against 273 cm3 from the mesh, watertight): measure the STL.

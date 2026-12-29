@@ -1446,6 +1446,30 @@ def _lip_sides(mouth, n3, up=None):
 _SURF = None              # (config, wing solid) for _surfaces, set by build()
 
 
+_RAYS = (None, None)      # _ray_hits' intersector and the solid it is of
+
+
+def _ray_hits(solid, p, v):
+    """Where the line through p along v meets ``solid``, (n, 3) mm.  One
+    intersector is loaded per solid and kept: a channel asks for thousands of
+    rays, and find_intersection_points starts from nothing at each."""
+    global _RAYS
+    try:
+        from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
+        from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+    except ModuleNotFoundError:                    # build123d's newer kernel bindings
+        from nanocct.gp import gp_Dir, gp_Lin, gp_Pnt
+        from nanocct.IntCurvesFace import IntCurvesFace_ShapeIntersector
+    if _RAYS[0] is not solid:
+        it = IntCurvesFace_ShapeIntersector()
+        it.Load(solid.wrapped, 1e-6)
+        _RAYS = (solid, it)
+    it = _RAYS[1]
+    it.Perform(gp_Lin(gp_Pnt(*map(float, p)), gp_Dir(*map(float, v))), -1e4, 1e4)
+    q = [it.Pnt(i) for i in range(1, it.NbPnt() + 1)] if it.IsDone() else []
+    return np.array([(a.X(), a.Y(), a.Z()) for a in q]).reshape(-1, 3)
+
+
 def _surfaces(d, x, y):
     """(lower, upper) surface heights, mm, at CAD points (x, y): the wing
     solid's own, filleted where the lofts meet, when build() has made it for
@@ -1457,11 +1481,9 @@ def _surfaces(d, x, y):
     lo, up = surface_z(d, x, y)
     if _SURF is None or _SURF[0] is not d:
         return lo, up
-    bd = _bd()
     for i, (xi, yi) in enumerate(zip(x.ravel(), y.ravel())):
-        hits = _SURF[1].find_intersection_points(bd.Axis((float(xi), float(yi), -200.0), (0, 0, 1)))
-        zs = [(h[0] if isinstance(h, tuple) else h).Z for h in hits]
-        if zs:
+        zs = _ray_hits(_SURF[1], (xi, yi, -200.0), (0, 0, 1))[:, 2]
+        if len(zs):
             lo.flat[i], up.flat[i] = min(zs), max(zs)
     return lo, up
 
@@ -1639,11 +1661,8 @@ def _through(d, P, n):
     if _SURF is None or _SURF[0] is not d:
         lo, up = surface_z(d, P[:, 0], P[:, 1])
         return (up - lo) / np.maximum(np.abs(n[:, 2]), 0.2)
-    bd = _bd()
     for i, (p, v) in enumerate(zip(P, n)):
-        hits = _SURF[1].find_intersection_points(bd.Axis(tuple(map(float, p - 0.3 * v)), tuple(map(float, v))))
-        hv = [h[0] if isinstance(h, tuple) else h for h in hits]
-        ds = sorted(float(np.dot(np.array([q.X, q.Y, q.Z]) - p, v)) for q in hv)
+        ds = sorted((_ray_hits(_SURF[1], p - 0.3 * v, v) - p) @ v)
         ds = [x for x in ds if x > 0.3]
         out[i] = ds[0] if ds else 50.0
     return out
@@ -1992,6 +2011,11 @@ def bay_cover_tools(d, L, T, boxes=None):
     outline, lid_bottom, _, _ = fc_pocket_outline(L, T)
     region = region + _pitched(bd, _prism(bd, bd.Plane.XY.offset(deep), outline, lid_bottom - deep,
                                           grow=CLEAR - g), pv["fc"], fc["pitchDeg"])
+    # widened over the VTX and the room round it
+    from sim import antenna_cad as ac
+    for x0, x1, y0, y1 in (ac.bay_room(d, L) if ac.config(d) else ()):
+        region = region + bd.Pos(0.5 * (x0 + x1), 0.5 * (y0 + y1), 0.5 * (deep + L["vtx"]["zFloor"])) * bd.Box(
+            x1 - x0 - 2 * g, y1 - y0 - 2 * g, L["vtx"]["zFloor"] - deep)
     cell = _pitched(bd, bd.Pos(0.5 * (b["xFwd"] + b["xAft"]), 0.0, b["zFloor"] - CLEAR) * bd.Box(
         b["xFwd"] - b["xAft"] + 2 * CLEAR, 2 * bw, am.BATTERY_THICKNESS * 1e3 + 2 * CLEAR,
         align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN)), pv["battery"], b["pitchDeg"])
@@ -3845,7 +3869,9 @@ def payload(d, L, wing, others=()):
     vx0, vx1 = v["xAft"] - VTX_CLEAR, v["xFwd"] + VTX_CLEAR
     vy = 0.5 * vs[1] + VTX_CLEAR
     vtop = v["zFloor"] + vs[2] + VTX_CLEAR
-    cuts.append(bd.Pos(0.5 * (vx0 + vx1), 0, 0.5 * (belly + vtop))
+    from sim import antenna_cad as ac
+    y_v = ac.vtx_y(d)
+    cuts.append(bd.Pos(0.5 * (vx0 + vx1), y_v, 0.5 * (belly + vtop))
                 * bd.Box(vx1 - vx0, 2 * vy, vtop - belly))
     bay_fwd = b["xFwd"] + BAY_FWD
     for x0_, x1_, hw in ((bay_fwd - 1.0, vx0 + 1.0, min(vy, 0.5 * am.BATTERY_WIDTH * 1e3 + CLEAR)),
@@ -3866,6 +3892,14 @@ def payload(d, L, wing, others=()):
         ch = bd.Pos(0.5 * (x0_ + x1_), 0.0, top_b - 0.01) * bd.Box(
             x1_ - x0_, hw_, hh_ + 0.01, align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN))
         cuts.append(_pitched(bd, ch, _pivots(L)["battery"], b["pitchDeg"]))
+    ant = ac.mounts(bd, d, L, wing, up=print_up(d, L)) if ac.config(d) else None
+    if ant is not None:
+        cuts += ant["cuts"]
+        parts.update(ant["parts"])
+        ref.update(ant["reference"])
+        ref.update(_payload_ref(bd, d, L, cf))
+        report = {"camera_pivot": [round(px, 2), round(pz, 2)], **ant["report"]}
+        return {"cuts": cuts, "adds": adds, "parts": parts, "report": report, "reference": ref}
     g = VTX_COVER_GAP
     if v.get("onCell", 0.0) < 0.5:        # on the cell, the bay's cover is under it
         parts["vtx_cover"] = wing & (bd.Pos(0.5 * (vx0 + vx1), 0, 0.5 * (belly + v["zFloor"]))
@@ -3900,16 +3934,7 @@ def payload(d, L, wing, others=()):
                                   LEAD_SLOT[1] + SLOT_HOLD_GPS, mouth=SLOT_MOUTH["gps"], up=up))
         ref["gps"] = gref[0] + gref[1]
     # --- what goes in, for the sections
-    # the camera as it is: its body a box, its lens barrel round
-    import airfoil.airfoil_model as am_
-    lb = np.array(cf["level_body"])
-    cam = _xz_prism(bd, Polygon(lb), 0.5 * cf["width"])
-    (xa, za), (xb, zb) = cf["barrel"][0]
-    fp_ = am_.CAMERA_PIVOT * 1e3
-    cam = cam + _between(bd, (xa, 0.0, za), (px + fp_, 0.0, pz), 1e3 * am_.CAMERA_BARREL[1])
-    ref["camera"] = cam
-    ref["camera_down"] = _pitched(bd, cam, (px, 0.0, pz), am.CAMERA_TILT[1])
-    ref["vtx"] = bd.Pos(0.5 * (v["xAft"] + v["xFwd"]), 0, v["zFloor"] + 0.5 * vs[2]) * bd.Box(*vs)
+    ref.update(_payload_ref(bd, d, L, cf))
     _, up = surface_z(d, [p[0] for p in cf["sweep"]], 0.0)
     report = {"camera_pivot": [round(px, 2), round(pz, 2)],
               "camera_skin_left": round(float(np.min(up - SKIN_MIN_MM - np.array([p[1] for p in cf["sweep"]]))), 2),
@@ -3917,6 +3942,21 @@ def payload(d, L, wing, others=()):
               "gps": None if spot is None else [round(spot[0], 2), round(spot[1], 2)],
               "lollipop": [round(xl, 2), round(yl, 2)]}
     return {"cuts": cuts, "adds": adds, "parts": parts, "report": report, "reference": ref}
+
+
+def _payload_ref(bd, d, L, cf):
+    """The camera, level and at its lowest tilt, and the VTX where they sit."""
+    from shapely.geometry import Polygon
+    import airfoil.airfoil_model as am
+    from sim import antenna_cad as ac
+    v, vs = L["vtx"], vtx_size_mm()
+    px, pz = cf["pivot"]
+    # the camera as it is: its body a box, its lens barrel round
+    cam = _xz_prism(bd, Polygon(np.array(cf["level_body"])), 0.5 * cf["width"])
+    (xa, za), _ = cf["barrel"][0]
+    cam = cam + _between(bd, (xa, 0.0, za), (px + am.CAMERA_PIVOT * 1e3, 0.0, pz), 1e3 * am.CAMERA_BARREL[1])
+    return {"camera": cam, "camera_down": _pitched(bd, cam, (px, 0.0, pz), am.CAMERA_TILT[1]),
+            "vtx": bd.Pos(0.5 * (v["xAft"] + v["xFwd"]), ac.vtx_y(d), v["zFloor"] + 0.5 * vs[2]) * bd.Box(*vs)}
 
 
 def am_const(name):
@@ -3927,6 +3967,25 @@ def am_const(name):
 def vtx_size_mm():
     """airfoil_model.VTX_SIZE, mm."""
     return tuple(1e3 * v for v in am_const("VTX_SIZE"))
+
+
+def _cut_pieces(pieces, cuts):
+    """Each piece less the cuts whose boxes reach it, the pieces side by side
+    in threads.  The plainest cuts first: OCC hung on a servo notch once the
+    motor leads' channels (~850 faces each) had been cut beside it."""
+    from concurrent.futures import ThreadPoolExecutor
+    cuts = sorted(cuts, key=lambda c: len(c.faces()))
+    boxes = [c.bounding_box() for c in cuts]
+
+    def one(piece):
+        for c, k in zip(cuts, boxes):
+            p = piece.bounding_box()
+            if (k.min.X < p.max.X and k.max.X > p.min.X and k.min.Y < p.max.Y and k.max.Y > p.min.Y
+                    and k.min.Z < p.max.Z and k.max.Z > p.min.Z):
+                piece = piece - c
+        return piece
+    with ThreadPoolExecutor(len(pieces)) as ex:
+        return dict(zip(pieces, ex.map(one, pieces.values())))
 
 
 def build(d, L=None, R=None, cavities=None):
@@ -3983,8 +4042,19 @@ def build(d, L=None, R=None, cavities=None):
         for n_ in horn_notch(d, side, s_tab, L["horn"]["x"], L["horn"]["y"], d["elevonMaxDeg"],
                              -np.sign(s_run - s_tab) * (ROD_STUB + ROD_R + 0.2)):
             body = body - n_
-    for c in cuts:
-        body = body - c
+    nose = nose_split(d)
+    yj = joint_y(d, L)
+    big = 1000.0
+    if nose:
+        for c in cuts:
+            body = body - c
+    else:
+        # split first, each piece cut only by what reaches it: on the whole
+        # wing every cut meets every face the others left (minutes and
+        # gigabytes)
+        spans = {"fuselage": (-yj, yj), "wing_right": (-big, -yj), "wing_left": (yj, big)}
+        split = _cut_pieces({k: body & (bd.Pos(0, 0.5 * (y0 + y1), 0) * bd.Box(2 * big, y1 - y0, 2 * big))
+                             for k, (y0, y1) in spans.items()}, cuts)
     # the panels over the servos, with the channels that pass under them
     for name, side in (("servo_cover_right", 1), ("servo_cover_left", -1)):
         if dd:
@@ -4002,9 +4072,6 @@ def build(d, L=None, R=None, cavities=None):
     # the pieces: the centre, a panel either side, and with tip_split a tip
     # beyond each panel; or with nose_split the nose, the rest (the centre
     # and both panels in one: "body") and the tips
-    nose = nose_split(d)
-    yj = joint_y(d, L)
-    big = 1000.0
     if nose:
         x0 = nose_x(L)
         ahead = bd.Pos(x0 + 0.5 * big, 0, 0) * bd.Box(big, big, big)
@@ -4016,7 +4083,7 @@ def build(d, L=None, R=None, cavities=None):
             hold("body", b_rest)
             hold("nose", b_nose)
     else:
-        parts["fuselage"] = body & bd.Box(big, 2 * yj, big)
+        parts["fuselage"] = split["fuselage"]
     parts["bay_cover"] = bay_cover(d, L, T, wing)
     if L.get("gps", {}).get("onFc"):
         parts["fc_plate"] = fc_plate_part(d, L, T)
@@ -4056,7 +4123,7 @@ def build(d, L=None, R=None, cavities=None):
         if nose:
             name, panel = "body", rest
         else:
-            panel = body & (bd.Pos(0, -sgn * (yj + 0.5 * big), 0) * bd.Box(big, big, big))
+            panel = split[name]
             key, slot, box = joint_key(bd, d, L, side, R)
             if key is not None:
                 panel = panel - slot
@@ -4680,6 +4747,12 @@ def mount_tests(d, L, parts, fit):
     cam_back = min(p[0] for p in cf["sweep"])
     hw = cf["half"] + CAMERA_SCREW_WALL + 8.0
     out["camera"] = {"camera_nose": body & box(cam_back - m, 10.0, -hw, hw)}
+    if "antennas" in pl:
+        for k, (x0, x1, y0, y1) in pl["tests"].items():
+            out[k] = {f"{k}_body": body & box(x0, x1, y0, y1),
+                      **{n: parts[n] for n in {"antenna": ("antenna_cover",), "dipole": ("dipole_plug",), "gps": ("gps_cover",)}.get(k, ())}}
+        out["channels"] = channel_coupons()
+        return out
     vs = vtx_size_mm()
     out["vtx"] = {"vtx_body": body & box(v["xAft"] - VTX_CLEAR - m, v["xFwd"] + VTX_CLEAR + m,
                                          -DIPOLE_HALF - m, DIPOLE_HALF + m),
