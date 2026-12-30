@@ -50,10 +50,10 @@ REACH = 0.8               # mm from a component's surface a lead may leave it
 STRUCTURE = ("body", "nose", "fuselage", "wing_left", "wing_right", "bay_cover", "fc_plate",
              "servo_cover_left", "servo_cover_right", "vtx_cover", "antenna_cover", "dipole_plug", "gps_cover")
 COMPONENTS = ("battery", "fc", "vtx", "camera", "camera_down", "gps", "lollipop",
-              "vtx_coax", "dipole",
+              "vtx_coax", "dipole", "rx_coax",
               "servo_left", "servo_right", "servo_horn_left", "servo_horn_right")
 COLORS = {"battery": "#F5B041", "fc": "#1E8449", "vtx": "#8E44AD", "camera": "#2C3E50",
-          "gps": "#C0392B", "lollipop": "#E74C3C", "vtx_coax": "#7B241C", "dipole": "#D35400", "servo_left": "#2471A3",
+          "gps": "#C0392B", "lollipop": "#E74C3C", "vtx_coax": "#7B241C", "dipole": "#D35400", "rx_coax": "#1A1A1A", "servo_left": "#2471A3",
           "servo_right": "#2471A3", "motor_left": "#333333", "motor_right": "#333333"}
 # The leads: (name, from, to, diameter mm).  An end is a point named in
 # ends(), or (component, face): anywhere on that component (on that face of
@@ -74,13 +74,11 @@ LEADS = (
     ("servo left", "servo_left.exit", ("fc", None), 0.7),
 )
 # With the antennas as they are (sim.antenna_cad): a digital VTX, whose camera
-# plugs into it; the VTX antenna's coax is modelled in the CAD, not routed.
-# The board's u.FL is on its left arm, across from the battery's pads (the photo).
+# plugs into it; both antennas' coaxes are modelled in the CAD, not routed.
 LEADS_ANTENNAS = (
     ("camera", ("camera", "-x"), ("vtx", "+x"), 2.6),
     ("vtx", ("vtx", "-y"), ("fc", None), 2.2),               # 4 wires: 5 V, ground, serial both ways
     ("gps", ("gps", None), ("fc", None), 1.6),
-    ("receiver antenna", "dipole.leg", ("fc", "+y"), 1.05),
 ) + tuple(l for l in LEADS if l[0] in ("battery", "servo right", "servo left"))
 
 
@@ -116,10 +114,6 @@ def ends(d, L, meshes):
         g, gm = b["gps"], mid("gps")
         e["gps.near"] = np.array([g[1, 0], gm[1], gm[2]])
     # the dipole's middle, where its arms' grooves leave the cavity
-    from sim import antenna_cad as ac
-    if ac.config(d):
-        x, z, _ = ac.dipole_axis(d)
-        e["dipole.leg"] = np.array([x + ac.DIPOLE_LEG[0] + 0.7, ac.dipole_y(d), z])
     xd = L["vtx"]["xAft"] - wc.VTX_CLEAR + wc.DIPOLE_AFT
     e["dipole.centre"] = np.array([xd, 0.0, wc._belly_z(d) + 1.0])
     bt, bm = b["battery"], mid("battery")

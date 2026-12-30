@@ -431,19 +431,25 @@ switched on by the config's `components.antennas`; off in the older wings). 7 mi
     uv run --with build123d==0.15.0 --with shapely python -m sim.wing_cad sim/wings/fpv_clean_hinge.json \
         sim/cad_out/fpv_clean_hinge --fillet 1
 
-- **VTX antenna** (TrueRC stub, 11.8 mm across): inside the left wing root, its axis across the
-  span, 15 mm clear of the VTX and inboard of the panel's joint; the VTX sits 2 mm right of centre
-  for that. The coax is straight to 2.5 mm past the heat-shrink and turns at 5.5 mm in the bare
-  part, 3 mm to spare. A cover split on its axis clamps it: one screw beside the coax, the inboard
-  end over the bay cover's. The belly bulges 2.3 mm over the head. Weakest side-on.
-- **Receiver T**: across the span behind the board, 8 mm left of centre, so its leg points past the
-  latch straight at the board's left arm. Arms snapped into a slot, the middle under a plug. The
-  coax has ~37 mm more than it needs: one ~10 mm coil in the pocket beside the board.
+- **VTX antenna** (TrueRC stub, 11.8 mm across): inside the left wing root where it is deepest, its
+  axis across the span and 8 deg forward; its cover stands 0.6 mm proud of the belly. The coax is
+  straight to 2 mm past the heat-shrink and turns 98 deg at 7.5 mm in the bare part, 3 mm to spare
+  (it was 118 deg at 5.5 mm, the cover 2.3 mm proud). For that the VTX sits 4 mm further forward and
+  3.5 mm right of centre, and the left motor's leads go round ahead of the head (23 mm longer than
+  the right's) and cross the neck of its cover: lift them out to take it off. One screw.
+- **Receiver T**: across the span behind the board, 8 mm right of centre. The coax leaves the board's
+  right end (plug to the right, or the VTX's cables do not reach) straight out to starboard into a pocket beside the board at the height of its ventral face,
+  open to the FC bay, floor closed; ~20 mm of slack lies there. The way from the bay into the T's
+  slot is open to the skin, so nothing is threaded; one plug closes both. The arms' slot is 1.9 mm
+  wide with a 1.1 mm neck (1.4 and 0.8 did not take the 1.2 mm arms).
 - **GPS**: right wing root, under the skin on its own cover (one screw, ahead of it), wires straight
-  into the VTX's room. 8 mm from the VTX: check its fix with the VTX transmitting.
-- **VTX**: antenna edge aft, power to the right. The camera's cable has the 12 mm between them.
+  into the VTX's room. 6.6 mm from the VTX: check its fix with the VTX transmitting.
+- **VTX**: antenna edge aft, power to the right. The camera's cable has the 8 mm between them.
+- **Servo leads**: at the height they leave the servo, straight into the FC bay, over the servo's
+  cover, whose tongue closes the slot; no channel along the skin or the cell. **Motor leads**: 1.2 mm channels with 0.75 mm mouths
+  (1.0 and 0.55 were too narrow to press the 0.85 mm wires into), on every wing built from now on.
 - **Sizes**: the T, the coaxes and the head's diameter are measured, the rest of the VTX antenna
-  scaled off a photo. ASSUMED in `antenna_cad.py`: the camera's cable, a u.FL plug's 3.2 mm hole.
+  scaled off a photo. ASSUMED in `antenna_cad.py`: the camera's cable.
 - **Balance**: the optimizer has GPS and antennas on the board. Where they are, the CG is 1.6 mm
   further forward (68.3 mm) and the static margin ~3.0%, not 1.3%. The sim config has the CG as built. Change it
   with `antenna_cad.move_cg`: the hinge is stored from the CG, so editing `cgX` alone moves the hinge.

@@ -10,13 +10,19 @@ their coaxes take, for a wing whose config has "components": "antennas"
                 lower half in a cover (antenna_cover) let into the belly,
                 split on its axis, that clamps head and coax: a screw beside
                 the coax, the inboard end over the bay's cover.  All of it
-                inboard of the panels' joint.
+                inboard of the panels' joint, where the root is deepest, so
+                the cover is all but flush: the left motor's leads go round
+                ahead of it ("motorViaLeft") and cross the cover's neck.
   dipole        the receiver's T, across the span behind the board and cell,
-                its arms snapped up past a neck into a straight seat, its
-                middle in a pocket closed by a plug (dipole_plug).  Off centre
-                to the left, so its leg points past the latch straight at the
-                board's left arm; the coax's slack is coiled in a pocket
-                between (COIL), open to the board's pocket.
+                its arms pressed up past a slight neck into a straight seat,
+                its middle in a pocket.  Off centre to the right, so its leg
+                points past the latch.  Its coax leaves the board's right end
+                (the user: turned so the VTX's cables reach it), straight
+                out to starboard, and turns in a pocket punched out beside
+                the board at the height of its ventral face (COAX_POCKET),
+                closed below, open to the board's all along; the way from
+                there into the T's slot is cut the full height to the skin,
+                nothing to thread.  One plug (dipole_plug) closes both.
   GPS           in the right wing root, under the skin, its pads inboard and
                 their wires straight into the room beside the VTX; held up by
                 a cover (gps_cover) with one screw ahead of it and its inboard
@@ -40,34 +46,42 @@ BOOT = (4.5, 4.8)         # diameter at its fat end, length
 SHRINK = (2.4, 10.1)      # the heat-shrink: diameter, length
 COAX = 1.7                # the bare coax, diameter
 COAX_BARE = 18.9          # its length, the heat-shrink's end to the VTX's edge
-STRAIGHT_PAST = 2.5       # kept straight past the heat-shrink's end
+STRAIGHT_PAST = 2.0       # kept straight past the heat-shrink's end
 # the receiver's T (measured)
 DIPOLE_HALF = 28.35       # its arms, out from its middle: 56.7 end to end
 DIPOLE_ARM = 1.2          # their diameter
 DIPOLE_TEE = (16.0, 3.65) # the moulded middle: along the arms, diameter
 DIPOLE_LEG = (7.9 - 0.5 * 3.65, 3.65)   # its leg: length from the arms' axis (7.9 over all), diameter
 DIPOLE_COAX = (1.05, 60.0) # the coax: diameter, length to the board
-UFL_HOLE = 3.2            # ASSUMED: a way a u.FL plug threads through, diameter
 CAMERA_CABLE = 2.6        # ASSUMED: the camera's cable, diameter
 
 CLEAR = 0.2               # round the head and its coax (the cover clamps them)
 WALL = 0.8                # skin over the head
+WALL_BELLY = 0.6          # ...and the cover's under it
 SIDES = 0.4               # ...and beside it, at the split (none left edges of no thickness)
 ENDS = (1.2, 0.6)         # the cover's walls past its head's pocket: inboard, outboard
 GAP = 0.15                # round the cover and the plug
-NECK = (0.4, 0.6)         # the dipole's seat: its mouth narrower than an arm by, height
-GALLERY = 8.9             # the room aft of the VTX for its coax to turn in
+NECK = (0.1, 0.6)         # the dipole's seat: its mouth narrower than an arm by, height
+ARM_CLEAR = (0.2, 0.35)   # round an arm in its seat, and in the slot up to it (0.1 in
+                          # both, the neck 0.4 narrower, would not take it: 2026-12-29)
+TEE_CLEAR = 0.25          # round the T's middle and its leg
+GALLERY = 10.5            # the room aft of the VTX for its coax to turn in
 CABLE_ROOM = 11.5         # half width of the room between camera and VTX
 POWER_ROOM = 4.0          # sideways past the VTX's right edge for its power plug's wires
 LIP = 1.3                 # the cover's inboard lip, over the bay cover's edge
-SCREW_AT = (11.5, 5.4)    # the antenna cover's screw: inboard of the head's middle, ahead of the coax
+SCREW_AT = (11.0, -5.6)   # the antenna cover's screw: inboard of the head's middle, aft of the coax
 SCREW_PAD = 2.4           # cover round a screw
 JOINT_WALL = 1.0          # the least left between a pocket and the panels' joint
 GPS_SCREW = 2.6           # the GPS cover's screw, ahead of its pocket
 GPS_WIRES = 9.0           # width of the way its wires take inboard (wing_cad.GPS_PAD_GAP)
-COIL = (-105.0, -92.5, 5.0, 18.5)   # the receiver coax's slack: x and y of its pocket
-COIL_BEND = 5.0           # the radius it is coiled at
-
+# the receiver's coax beside the board: the pocket in plan (x, y), its floor
+# and roof (the board's ventral face is at 2.6), and the straight out past the
+# board's end and the bend it has room for.  On the T's own side (dipoleY's
+# sign), y outboard
+COAX_POCKET = ((-79.5, 14.0), (-82.2, 26.3), (-84.2, 28.3), (-92.5, 28.3), (-96.5, 24.0),
+               (-104.5, 10.2), (-104.5, 8.0), (-95.0, 8.0))
+COAX_POCKET_Z = (1.1, 5.4)
+COAX_OUT, COAX_BEND = 2.0, 4.0
 
 def config(d):
     return d.get("components", {}).get("antennas")
@@ -126,7 +140,7 @@ def head_pose(d, a=None):
     q = c + s[:, None] * u + (r * np.cos(p))[:, None] * n
     lo, up = wc.surface_z(d, q[:, 0], q[:, 1])
     z = float(np.min(up - WALL - r * np.sin(p) - s * u[2]))
-    proud = float(np.max(lo - (z + s * u[2] - (r + WALL) * np.sin(p))))
+    proud = float(np.max(lo - (z + s * u[2] - (r + WALL_BELLY) * np.sin(p))))
     return c + (0.0, 0.0, z), u, n, proud
 
 
@@ -144,7 +158,7 @@ def coax_path(d, L):
     t = np.arctan2(u[1], u[0])                          # u's heading; aft is pi
     turn = np.pi - t
     zc = lambda k: (1 - k) * (v["zFloor"] + 2.5) + k * p1[2]
-    r = config(d)["vtxHead"].get("bend", 5.5)
+    r = config(d)["vtxHead"]["bend"]
     k = np.linspace(0.0, 1.0, 25)
     left = np.array([np.sin(turn * k), 1.0 - np.cos(turn * k)]).T * r
     start = p1[:2] - (-left[-1, 0], left[-1, 1])
@@ -180,15 +194,6 @@ def _plan(bd, poly, z0, z1):
     return wc._prism(bd, bd.Plane.XY.offset(z0), np.asarray(poly.exterior.coords)[:-1], z1 - z0)
 
 
-def _duct(bd, pts, r):
-    """A level way 2r square along pts, for cutting: _tube's balls, tangent to
-    its cylinders, leave slivers that a cut part's mesh is open at."""
-    from shapely.geometry import LineString
-    pts = np.asarray(pts, float)
-    assert np.ptp(pts[:, 2]) < 1e-9
-    return _plan(bd, LineString(pts[:, :2]).buffer(r, quad_segs=4, cap_style="square"), pts[0, 2] - r, pts[0, 2] + r)
-
-
 def _tube(bd, pts, r):
     """Cylinders along pts with balls at the turns."""
     wc = _wc()
@@ -217,21 +222,37 @@ def dipole_y(d):
     return float(config(d).get("dipoleY", 0.0))
 
 
-def coax_tunnel(d, L):
-    """The receiver coax's way from the T's leg straight into its coil's
-    pocket: points."""
-    x, z, _ = dipole_axis(d)
-    y = dipole_y(d)
-    return np.array([(x, y, z), (COIL[0] + 1.0, y, z)])
+def coax_side(d):
+    """The side the receiver's coax leaves the board on: 1 left, -1 right."""
+    return 1.0 if dipole_y(d) > 0 else -1.0
 
 
-def coil_room(d, L):
-    """The receiver coax beyond its way to the board, and what one turn at
-    COIL_BEND in its pocket takes up: mm."""
-    p = coax_tunnel(d, L)
-    leg = np.array([p[0][0] + DIPOLE_LEG[0], p[0][1]])
-    way = float(np.linalg.norm(leg - [L["fc"]["x"], 17.0]))   # the u.FL inboard of the left grommet (the user)
-    return DIPOLE_COAX[1] - way, 2 * np.pi * COIL_BEND
+def coax_pocket(d):
+    """COAX_POCKET on its side, in plan (shapely)."""
+    from shapely.geometry import Polygon
+    return Polygon([(x, coax_side(d) * y) for x, y in COAX_POCKET])
+
+
+def coax_route(d, L):
+    """The receiver's coax in plan by the shortest way it can lie, from the
+    board's end by its u.FL: straight out to that side, round and across to
+    the T's leg."""
+    wc = _wc()
+    s = coax_side(d)
+    x, y = dipole_axis(d)[0] + DIPOLE_LEG[0], dipole_y(d)
+    b = wc.fc_pocket_plan(L, wc.placements(d, L)).bounds
+    y0 = max(s * b[1], s * b[3])
+    xf, y1 = L["fc"]["x"], y0 + COAX_OUT + COAX_BEND
+    p = [np.array(q, float) for q in ((xf, s * (y0 - 3.5)), (xf, s * y1), (xf - 6.5, s * y1), (x + 7.0, y), (x, y))]
+    out = [p[0]]
+    for a, b, c in zip(p[:-2], p[1:-1], p[2:]):
+        out += wc._fillet(a, b, c, COAX_BEND, 10.0)
+    return np.array(out + [p[-1]])
+
+
+def coax_slack(d, L):
+    """The receiver coax beyond its route, mm."""
+    return DIPOLE_COAX[1] - float(np.linalg.norm(np.diff(coax_route(d, L), axis=0), axis=1).sum())
 
 
 def gps_pose(d):
@@ -313,7 +334,7 @@ def mounts(bd, d, L, wing, up=None):
     region = _plan(bd, cover_outline(d, L), belly, c[2] - 0.05)
     # the fairing under the head: round it, ramped down to the belly fore and aft
     ph = np.linspace(np.pi, 2 * np.pi, 25)
-    sec = [(np.cos(p) * (r + WALL), np.sin(p) * (r + WALL)) for p in ph]
+    sec = [(np.cos(p) * (r + WALL_BELLY), np.sin(p) * (r + WALL_BELLY)) for p in ph]
     lo0 = float(wc.surface_z(d, c[0], c[1])[0][0]) - c[2]
     sec = np.asarray(Polygon(sec + [(-r - 3.0, lo0 + 1.0), (r + 3.0, lo0 + 1.0)]).convex_hull.exterior.coords)[:-1]
     plane = bd.Plane(origin=back(hl + SHOULDER + ENDS[0]), x_dir=tuple(n), z_dir=tuple(u))
@@ -336,34 +357,48 @@ def mounts(bd, d, L, wing, up=None):
     x, z, skin = dipole_axis(d)
     yd = dipole_y(d)
     y0, y1 = yd - DIPOLE_HALF - 0.6, yd + DIPOLE_HALF + 0.6
-    ra = 0.5 * DIPOLE_ARM + 0.1
+    ra, rs = (0.5 * DIPOLE_ARM + c_ for c_ in ARM_CLEAR)
     cuts.append(wc._between(bd, (x, y0, z), (x, y1, z), ra))
     nk = 0.5 * (DIPOLE_ARM - NECK[0])
     cuts.append(box(x - nk, x + nk, y0, y1, belly, z))
     # below the neck wide enough to pass an arm: the centre section is deep there
-    cuts.append(box(x - ra, x + ra, y0, y1, belly, z - 0.5 * DIPOLE_ARM - NECK[1] + 0.25))
+    cuts.append(box(x - rs, x + rs, y0, y1, belly, z - 0.5 * DIPOLE_ARM - NECK[1] + 0.25))
     tl, td = DIPOLE_TEE
-    ht = 0.5 * td + GAP
+    ht = 0.5 * td + TEE_CLEAR
     t0, t1 = yd - 0.5 * tl, yd + 0.5 * tl
-    lx, lh = x + DIPOLE_LEG[0] + 0.3, 0.5 * DIPOLE_LEG[1] + GAP
+    lx, lh = x + DIPOLE_LEG[0] + 0.3, 0.5 * DIPOLE_LEG[1] + TEE_CLEAR
     cuts.append(box(x - ht, x + ht, t0 - 0.3, t1 + 0.3, belly, z + ht))
     cuts.append(box(x, lx, yd - lh, yd + lh, belly, z + ht))
-    cuts.append(_duct(bd, coax_tunnel(d, L), 0.5 * UFL_HOLE))
-    cuts.append(box(*COIL, z - 0.5 * UFL_HOLE, z + 0.5 * UFL_HOLE))
+    # the coax's pocket beside the board, and the way from it into the T's
+    # slot, full height
+    cuts.append(_plan(bd, coax_pocket(d), *COAX_POCKET_Z))
+    x_way = -96.0
+    cuts.append(box(lx - 0.5, x_way, yd - lh, yd + lh, belly, z + ht))
     zt = z - ht - 0.1                                   # under the T's middle
     # blades up the arms' grooves as far as the centre section is deep
     yb, zb = 1e3 * d["rootHalfWidth"] + 6.0, z - 0.5 * DIPOLE_ARM - NECK[1]
+    bl = rs - GAP
     plug = (box(x - ht + GAP, x + ht - GAP, t0, t1, belly, zt)
             + box(x, lx - GAP, yd - lh + GAP, yd + lh - GAP, belly, zt)
-            + box(x - ra + 0.1, x + ra - 0.1, -yb, t0 - 0.3, belly, zb)
-            + box(x - ra + 0.1, x + ra - 0.1, t1 + 0.3, yb, belly, zb)
+            + box(x - bl, x + bl, -yb, t0 - 0.3, belly, zb)
+            + box(x - bl, x + bl, t1 + 0.3, yb, belly, zb)
             # joined to the middle under the T
-            + box(x - ra + 0.1, x + ra - 0.1, t0 - 1.0, t1 + 1.0, belly, zt))
+            + box(x - bl, x + bl, t0 - 1.0, t1 + 1.0, belly, zt))
+    # ...and on under the way, beside the bay's cover to the board's
+    xb = L["battery"]["xAft"] - wc.BAY_AFT
+    zw = COAX_POCKET_Z[0] + 1.0
+    plug = (plug + box(lx - 0.5, xb - GAP, yd - lh + GAP, yd + lh - GAP, belly, zw)
+            + box(lx - 0.5, x_way, *sorted(coax_side(d) * q for q in (0.5 * wc.BAY_W + GAP, abs(yd) + lh - GAP)), belly, zw))
+    plug = plug - _plan(bd, wc.fc_pocket_plan(L, wc.placements(d, L)).buffer(wc.CLEAR + GAP), belly - 1.0, 20.0)
     parts["dipole_plug"] = wing & plug
     ref["dipole"] = (wc._between(bd, (x, yd - DIPOLE_HALF, z), (x, yd + DIPOLE_HALF, z), 0.5 * DIPOLE_ARM)
                      + wc._between(bd, (x, t0, z), (x, t1, z), 0.5 * td)
                      + wc._between(bd, (x, yd, z), (x + DIPOLE_LEG[0], yd, z), 0.5 * DIPOLE_LEG[1]))
-    tests["dipole"] = (x - 6.0, COIL[1] + 3.0, y0 - 3.4, y1 + 1.2)
+    route = coax_route(d, L)
+    s_ = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(route, axis=0), axis=1))]
+    zr = 1.9 + (z - 1.9) * np.clip((s_ - 12.0) / (s_[-1] - 18.0), 0.0, 1.0)   # under the board's face, up to the leg
+    ref["rx_coax"] = _tube(bd, np.c_[route, zr], 0.5 * DIPOLE_COAX[0])
+    tests["dipole"] = (x - 6.0, L["fc"]["x"] + 4.0, y0 - 3.4, y1 + 1.2)
 
     # --- the GPS, its pads inboard
     xg, yg, roof, tg, zc = gps_pose(d)
@@ -384,14 +419,13 @@ def mounts(bd, d, L, wing, up=None):
     tests["gps"] = (b[0] - 3.0, b[2] + 3.0, b[1] - JOINT_WALL, yr + 2.0)
 
     length = float(np.linalg.norm(np.diff(path, axis=0), axis=1).sum())
-    slack, coil = coil_room(d, L)
     report = {"antennas": {
         "vtx_head": np.round(c, 2).tolist(), "vtx_head_proud_mm": round(proud, 2),
         "vtx_head_to_vtx_mm": round(float((c - u * 0.5 * HEAD[1])[1] - vy + wc.VTX_CLEAR), 1),
         "vtx_coax_slack_mm": round(straight() - STRAIGHT_PAST + COAX_BARE - length, 1),
         "vtx_coax_bend_mm": round(bend, 1), "vtx_connector_off_mm": round(float(path[0][1] - vtx_y(d)), 2),
         "dipole": [round(x, 2), round(yd, 2), round(z, 2)], "dipole_skin_over_mm": round(skin, 2),
-        "receiver_coax_slack_mm": round(slack, 1), "receiver_coil_turn_mm": round(coil, 1)},
+        "receiver_coax_slack_mm": round(coax_slack(d, L), 1)},
         "gps": [round(xg, 2), round(yg, 2)], "gps_to_vtx_mm": round(yr + wc.VTX_CLEAR - yg - 0.5 * gy, 1),
         "tests": tests}
     return {"cuts": cuts, "parts": parts, "reference": ref, "report": report}

@@ -342,9 +342,11 @@ MOTOR_SLOT = (2.5, 0.7)   # three motor wires, side by side, lying flat: measure
 # stands on the layers under it (_lip_sides).
 MOTOR_WIRE = 0.85         # one lead, mm across (three measured 2.5 side by side)
 MOTOR_WIRES = 3
-MOTOR_CHANNEL = (1.0, 1.85)   # each wire's channel: width, and the channels' pitch
+MOTOR_CHANNEL = (1.2, 2.05)   # each wire's channel: width, and the channels' pitch
+                          # (1.0 wide with a 0.55 mouth was too narrow to press the
+                          # wires into, 2026-12-29)
                           # (a 0.85 mm rib between them: two lines)
-MOTOR_MOUTH = 0.45        # the mouth this much narrower than the channel: 0.55 mm
+MOTOR_MOUTH = 0.45        # the mouth this much narrower than the channel: 0.75 mm
                           # against the 0.85 mm wire; tune on the coupons
                           # (channel_coupons "motor_comb_*")
 MOTOR_LIP = 0.6           # the lip's height up from the skin (SLOT_LIP)
@@ -379,6 +381,11 @@ SERVO_LEAD_RUNOUT = 5.0   # straight out of the servo's end face before it turns
 # SERVO_SLOT[1]) for sw / (2 tan(turn/2)) either side of the corner.  There the
 # slot is one ribbon deeper, its lips kept (servo_folds); so is the corner where
 # it leaves the bay's side channel for the notch in the wall (body_cuts_and_adds).
+# With sim.antenna_cad's payload the lead instead stays at the height it leaves
+# the servo at, straight out into the FC pocket (servo_deep): its slot's
+# width, how far into the pocket it is carried, and the thickness of the
+# servo cover's tongue that closes it from below (servo_tongue).
+SERVO_DEEP = (3.2, 1.5, 1.5)
 SERVO_FOLD_MARGIN = 0.5   # the deeper slot this much past where it lies double, no
                           # more: a single ribbon in a slot that deep can turn and
                           # slip out past a lip (sim.wire_views)
@@ -479,6 +486,9 @@ COVER_SOCKET_WALL = 0.8   # wall between the panel's recess and the hinge socket
 # up into the body beside the servo at its corners, as the linkage's is
 DD_COVER_XY = ((-12.5, 12.5), (-25.0, 0.0))
 DD_COVER_SCREWS = ((-10.5, -23.0), (10.5, -19.5), (-10.5, -2.5), (10.5, -2.5))
+# ...the first of them the other side of the lead's slot with servo_deep: the
+# receiver's coax turns where it was (sim.antenna_cad)
+DD_DEEP_SCREW = (-1.6, -23.4)
 HORN_SLOT_CLEAR = 0.4     # round the horn's arm in the panel's slot
 ROD_R = 0.4               # the control rod
 ROD_FACE_CLEAR = 0.3      # between its run and the face of a horn it passes
@@ -1210,9 +1220,13 @@ def dd_parts(d, L, T, side):
     g = COVER_CLEAR
     cover = [_dd_box(bd, Ts, (cx0, cx1), (cy0, cy1), zb, zb, down, 40.0)]
     recess = _dd_box(bd, Ts, (cx0 - g, cx1 + g), (cy0 - g, cy1 + g), zb, zb, down, 40.0)
+    if sgn < 0 and servo_deep(d, L):
+        # its front edge trimmed clear of the VTX antenna's cover
+        from sim import antenna_cad as ac
+        cover = [cover[0] - ac._plan(bd, ac.cover_outline(d, L, 3 * ac.GAP), _belly_z(d) - 10.0, 30.0)]
     sz = 1.0 if np.dot(ez, down) > 0 else -1.0        # servo z toward the belly
     holes, pilots = [], []
-    for sx, sy in DD_COVER_SCREWS:
+    for sx, sy in ((DD_DEEP_SCREW,) + DD_COVER_SCREWS[1:] if servo_deep(d, L) else DD_COVER_SCREWS):
         at = lambda z0_, z1_, r: _between(bd, _servo_point(Ts, (sx, sy, zb + sz * z0_)),
                                           _servo_point(Ts, (sx, sy, zb + sz * z1_)), r)
         holes.append(at(30.0, -0.1, RADIAL_HOLE[0]))
@@ -1989,6 +2003,24 @@ def latch_profile(d, L):
             "heel": (xh, lo(xh))}
 
 
+def _clear_of_leads(d, L, T, seg, s0, s1):
+    """The longest stretch of s0..s1, a front lip of the bay cover along the
+    plan segment ``seg``, that no lead comes through the pocket's wall in."""
+    from shapely.geometry import LineString
+    from shapely.ops import unary_union
+    leads = [LineString(motor_lead_path(d, L, sg)).buffer(0.5 * motor_comb_width() + 0.5) for sg in (1.0, -1.0)]
+    leads += [LineString(servo_deep_plan(d, L, sg, T)[:2]).buffer(0.5 * SERVO_DEEP[0] + 0.5, cap_style=2)
+              for sg in (1.0, -1.0)]
+    line = LineString(seg)
+    free = line.difference(unary_union(leads))
+    free = [g for g in getattr(free, "geoms", [free]) if not g.is_empty]
+    if not free:
+        return s0, s0
+    g = max(free, key=lambda g_: g_.length)
+    k = (s1 - s0) / line.length
+    return tuple(s0 + k * line.project(q) for q in (g.interpolate(0.0), g.interpolate(g.length)))
+
+
 def bay_cover_tools(d, L, T, boxes=None):
     """The bay cover's pieces, CAD mm: {"region": the opening it fills (the
     bay's box and the FC pocket's outline, COVER_GAP in), "adds": its front
@@ -2034,6 +2066,10 @@ def bay_cover_tools(d, L, T, boxes=None):
         if nrm[0] < 0.3 or le < sum(HOOK_END) + 4.0:
             continue
         s0, s1 = (HOOK_END[1], le - HOOK_END[0]) if p1[0] > p0[0] else (HOOK_END[0], le - HOOK_END[1])
+        if servo_deep(d, L):
+            s0, s1 = _clear_of_leads(d, L, T, [(P @ [*(p0 + t * s_), 0.0, 1.0])[:2] for s_ in (s0, s1)], s0, s1)
+            if s1 - s0 < 4.0:
+                continue
         ss = np.linspace(s0, s1, 7)
         world = np.array([(P @ [*(p0 + t * s_ - nrm * (g + hw)), 0.0, 1.0])[:3] for s_ in ss])
         lo, _ = surface_z(d, world[:, 0], world[:, 1])
@@ -2348,7 +2384,7 @@ def body_cuts_and_adds(d, L, T, boxes=None):
             (min(x_servo, fc["x"]), max(x_servo, fc["x"]), SERVO_SLOT[0], SERVO_SLOT[1] + SERVO_LIP,
              SLOT_MOUTH["servo"], SERVO_LIP),)
     ch_h = lead_h + SLOT_HOLD
-    for sgn_ in (1.0, -1.0):
+    for sgn_ in () if servo_deep(d, L) else (1.0, -1.0):
         for x0, x1, cw, chh, mouth, lip_h in runs:
             yc = sgn_ * (bw - 0.5 * cw)
             ch = bd.Pos(0.5 * (x0 + x1), yc, top_b) * bd.Box(
@@ -2485,6 +2521,60 @@ def servo_lead_plan(d, L, sgn, bw=None, Ts=None):
     return [a, side, out_, b]
 
 
+def servo_deep(d, L):
+    """Whether the servo's lead runs deep, straight into the FC pocket."""
+    from sim import antenna_cad as ac
+    return bool(direct_drive(L) and ac.config(d))
+
+
+def fc_pocket_plan(L, T):
+    """The FC pocket's outline in plan as it sits (shapely), without CLEAR."""
+    from shapely.geometry import Polygon
+    P = _pitch(_pivots(L)["fc"], L["fc"]["pitchDeg"])
+    return Polygon([tuple((P @ [x, y, L["fc"]["zFloor"], 1.0])[:2]) for x, y in fc_pocket_outline(L, T)[0]])
+
+
+def servo_deep_plan(d, L, sgn, T=None):
+    """The deep slot in plan: (its end in the FC pocket, the servo's exit),
+    square to the servo's end face all the way; and the lead's height."""
+    from shapely.geometry import LineString
+    from sim import components as comp
+    T = placements(d, L) if T is None else T
+    Ts = np.diag([1.0, sgn, 1.0, 1.0]) @ T["servo"]
+    ex, ey = comp.SERVO_WIRE_EXIT
+    b = _servo_point(Ts, (ex, ey, 0.0))
+    u = _servo_point(Ts, (ex, ey - 1.0, 0.0)) - b
+    u = u[:2] / np.linalg.norm(u[:2])
+    hit = LineString([b[:2], b[:2] + 60.0 * u]).intersection(fc_pocket_plan(L, T).buffer(CLEAR))
+    reach = min(float(np.linalg.norm(np.asarray(q) - b[:2])) for q in hit.coords)
+    return b[:2] + u * (reach + SERVO_DEEP[1]), b[:2], float(b[2])
+
+
+def servo_tongue(d, L, sgn, T=None):
+    """The servo cover's tongue in plan (shapely): the deep slot from 2 mm
+    inside the panel to short of the bay's cover and of the motor leads."""
+    from shapely.geometry import LineString
+    T = placements(d, L) if T is None else T
+    a, b, _ = servo_deep_plan(d, L, sgn, T)
+    Ts = np.diag([1.0, sgn, 1.0, 1.0]) @ T["servo"]
+    y_edge = DD_COVER_XY[1][0]                        # the panel's inboard edge, servo frame
+    s = float(np.linalg.norm(_servo_point(Ts, (0.0, y_edge, 0.0)) - _servo_point(Ts, (0.0, 0.0, 0.0))))
+    ey = _comp_exit_y()
+    u = (a - b) / np.linalg.norm(a - b)
+    start = b + u * (s - abs(ey) - 2.0)
+    g = LineString([start, a]).buffer(0.5 * SERVO_DEEP[0] - COVER_GAP, cap_style=2)
+    g = g.difference(fc_pocket_plan(L, T).buffer(CLEAR + COVER_GAP))
+    for path in motor_channel_paths(d, L, sgn):
+        g = g.difference(LineString(path).buffer(0.5 * MOTOR_CHANNEL[0] + 0.3))
+    parts = list(getattr(g, "geoms", [g]))
+    return min(parts, key=lambda q: np.linalg.norm(np.asarray(q.centroid.coords[0]) - start))
+
+
+def _comp_exit_y():
+    from sim import components as comp
+    return comp.SERVO_WIRE_EXIT[1]
+
+
 def servo_folds(d, L, sgn, bw=None, Ts=None):
     """Where the servo's ribbon is folded flat in its slot, at each corner of
     servo_lead_plan: [(corner, half reach, extra depth)] for _dip.  A crease
@@ -2510,6 +2600,8 @@ def motor_dips(d, L, sgn, path, bw=None, Ts=None):
     channel dips there under the servo's slot, and the servo's ribbon lies
     flat over the motor leads, holding them in."""
     from shapely.geometry import LineString
+    if servo_deep(d, L):
+        return []
     hit = LineString([tuple(map(float, q)) for q in path]).intersection(
         LineString([tuple(map(float, q)) for q in servo_lead_plan(d, L, sgn, bw, Ts)]))
     pts = [] if hit.is_empty else [hit] if hit.geom_type == "Point" else list(getattr(hit, "geoms", []))
@@ -2535,18 +2627,8 @@ def _dip(P, dips):
     return extra
 
 
-def lead_channels(bd, d, L, T, sgn, deep, fc_top, lead_top, bw, Ts, boxes=None):
-    """One side's lead channels (sgn = 1: y < 0).  The motor's leaves the FC
-    pocket and runs straight to the nacelle's base, out through the leading
-    edge just inboard of it.  The servo's starts
-    from the bay's lead channel (_servo_lead_join) and runs to the corner of
-    the body's end face the lead leaves from, the last SERVO_LEAD_RUNOUT
-    square to that face, at the servo's mid-depth, where the lead leaves it,
-    along that run-out.  Otherwise it follows the skin at the slot's own depth all
-    the way, from the foot of the notch in the bay's side wall the lead
-    comes straight down from its side channel in (body_cuts_and_adds).
-    ``lead_top`` is unused."""
-    from sim import components as comp
+def motor_channels(bd, d, L, T, sgn, deep, fc_top, bw, Ts, boxes=None):
+    """One side's motor leads' channels (sgn = 1: y < 0): lead_channels'."""
     up = print_up(d, L)
     # each wire in its own channel (MOTOR_CHANNEL), at the board's height
     # until it is out through the FC pocket's wall, then straight down to the
@@ -2572,6 +2654,28 @@ def lead_channels(bd, d, L, T, sgn, deep, fc_top, lead_top, bw, Ts, boxes=None):
                                  MOTOR_MOUTH, MOTOR_LIP, up=up, max_x=nacelle_front(L) - 0.2,
                                  near=nacelle_face(L, sgn), boxes=boxes, skip=hold - 0.5 * MOTOR_CHANNEL[0],
                                  dips=motor_dips(d, L, sgn, path, bw, Ts)))
+    return out
+
+
+def lead_channels(bd, d, L, T, sgn, deep, fc_top, lead_top, bw, Ts, boxes=None):
+    """One side's lead channels (sgn = 1: y < 0).  The motor's leaves the FC
+    pocket and runs straight to the nacelle's base, out through the leading
+    edge just inboard of it.  The servo's starts
+    from the bay's lead channel (_servo_lead_join) and runs to the corner of
+    the body's end face the lead leaves from, the last SERVO_LEAD_RUNOUT
+    square to that face, at the servo's mid-depth, where the lead leaves it,
+    along that run-out.  Otherwise it follows the skin at the slot's own depth all
+    the way, from the foot of the notch in the bay's side wall the lead
+    comes straight down from its side channel in (body_cuts_and_adds).
+    ``lead_top`` is unused."""
+    from sim import components as comp
+    up = print_up(d, L)
+    out = motor_channels(bd, d, L, T, sgn, deep, fc_top, bw, Ts, boxes)
+    if servo_deep(d, L):
+        a, b, z = servo_deep_plan(d, L, sgn, T)
+        top = z + 0.5 * SERVO_SLOT[1] + SERVO_LIP
+        return out + _wire(bd, d, [a, b], deep, SERVO_DEEP[0], SERVO_SLOT[1], top, boxes=boxes,
+                           hold=1e3, ramp_len=0.0)
     # from the foot of the notch the lead comes down the bay's wall in
     # (body_cuts_and_adds), square out from the wall, then for the servo, at
     # the slot's own depth along the skin
@@ -2701,7 +2805,8 @@ def _motor_route(d, L, k, via=None):
     pad = np.array([fc["x"] - ps * am.FC_MOTOR_PAD[1] * 1e3, am.FC_MOTOR_PAD[0] * 1e3])
     xf, ym, R = nacelle_front(L), abs(m["y"]), MOTOR_TURN_R
     C = np.array([xf - k, ym - R])
-    aim = pad if via is None else np.asarray(via, float)
+    vias = [] if via is None else [np.asarray(q, float) for q in np.atleast_2d(np.asarray(via, float))]
+    aim = vias[-1] if vias else pad
     v = aim - C
     D = float(np.linalg.norm(v))
     # leaving the keel aft, it turns anticlockwise (x, |y|) about C, inboard,
@@ -2712,7 +2817,10 @@ def _motor_route(d, L, k, via=None):
     turn = th - 0.5 * np.pi
     qs = np.linspace(0.5 * np.pi, th, max(2, int(np.ceil(np.degrees(turn) / MOTOR_TURN_STEP)) + 1))
     arc = [C + R * np.array([np.cos(q), np.sin(q)]) for q in qs]
-    mid = [] if via is None else _fillet(pad, aim, arc[-1], R, MOTOR_TURN_STEP)
+    mid, last = [], pad
+    for w, nxt in zip(vias, vias[1:] + [arc[-1]]):
+        mid += _fillet(last, w, nxt, R, MOTOR_TURN_STEP)
+        last = w
     pts = [pad] + mid + arc[::-1] + [np.array([xf + 1.0, ym])]
     return pts, C, turn
 
@@ -2792,7 +2900,7 @@ def _motor_route_ok(d, L, pts, keepout=None, le=None):
 _ROUTES = {}
 
 
-def motor_route(d, L):
+def motor_route(d, L, sgn=1.0):
     """The motor leads' route, |y| positive: (plan points, inboard end first;
     the turn's centre; the keel leg's length; the angle it turns through):
     the shortest whose channels all lie on the nacelle's underside or far
@@ -2802,8 +2910,11 @@ def motor_route(d, L):
     twice the way to where the keel merges into the belly, motor_keel_turn);
     else by way of one waypoint (a MOTOR_VIA_STEP grid round the keep-out);
     else turning where the keel merges, as pod_abs_v4 first did, and saying
-    so."""
-    key = (id(d), json.dumps(L["motor"], sort_keys=True, default=float),
+    so.  On the left (sgn < 0) by way of the waypoints a config's antennas
+    give, "motorViaLeft": round its VTX antenna."""
+    from sim import antenna_cad as ac
+    via = (ac.config(d) or {}).get("motorViaLeft") if sgn < 0 else None
+    key = (id(d), json.dumps(via), json.dumps(L["motor"], sort_keys=True, default=float),
            json.dumps(L["fc"], sort_keys=True, default=float))
     if key in _ROUTES:
         return _ROUTES[key]
@@ -2814,10 +2925,11 @@ def motor_route(d, L):
     ks = np.arange(MOTOR_KEEL_MIN, 2.0 * k_merge + 1e-9, 0.5)
     out = None
     for k in ks:
-        pts, C, turn = _motor_route(d, L, k)
+        pts, C, turn = _motor_route(d, L, k, via=via)
         if _motor_route_ok(d, L, pts, keep, le):
             out = (pts, C, float(k), turn)
             break
+    assert via is None or out is not None, "the motor leads' waypoints on the left do not clear the wing"
     if out is None:
         from shapely.geometry import Point
         length = lambda p: float(np.sum(np.linalg.norm(np.diff(np.asarray(p), axis=0), axis=1)))
@@ -2867,7 +2979,7 @@ def motor_lead_path(d, L, sgn):
     is as far forward as leaves the channels on the nacelle's underside or
     behind the leading edge (motor_route).  (airfoil_model.motor_lead_route
     still goes by the leading edge.)"""
-    pts = motor_route(d, L)[0]
+    pts = motor_route(d, L, sgn)[0]
     return [(float(x), float(-sgn * s)) for x, s in pts]
 
 
@@ -2958,6 +3070,7 @@ def servo_wires(d, L, sgn):
     the second layer one ribbon (SERVO_SLOT[1]) into the part from it)."""
     import airfoil.airfoil_model as am
     from sim import components as comp
+    assert not servo_deep(d, L), "servo_wires models the lead along the bay, not the deep slot"
     b, fc = L["battery"], L["fc"]
     P = _pitch(_pivots(L)["battery"], b["pitchDeg"])
     to_wing = lambda q: (P @ [q[0], q[1], q[2], 1.0])[:3]
@@ -3390,7 +3503,7 @@ def joint_key(bd, d, L, side, R):
     if abs(abs(L["motor"]["y"]) - yj) > nacelle_max_radius() + dp + TONGUE_SOCKET_WALL + c:
         x_mount = x_le                                # the nacelle is not at the joint
     x_fwd = min(x_mount, x_le) - TONGUE_SOCKET_WALL - c - 0.5 * ln
-    path = np.array(motor_lead_path(d, L, sgn))
+    path = np.array(motor_lead_path(d, L, 1.0))     # (the left's may go round: the keys stay alike)
     for (xa, ya), (xb, yb) in zip(path[:-1], path[1:]):
         if min(abs(ya), abs(yb)) <= yj <= max(abs(ya), abs(yb)) and abs(yb - ya) > 1e-9:
             x_ch = xa + (xb - xa) * (yj - abs(ya)) / (abs(yb) - abs(ya))
@@ -3974,6 +4087,7 @@ def _cut_pieces(pieces, cuts):
     in threads.  The plainest cuts first: OCC hung on a servo notch once the
     motor leads' channels (~850 faces each) had been cut beside it."""
     from concurrent.futures import ThreadPoolExecutor
+    bd = _bd()
     cuts = sorted(cuts, key=lambda c: len(c.faces()))
     boxes = [c.bounding_box() for c in cuts]
 
@@ -3983,6 +4097,10 @@ def _cut_pieces(pieces, cuts):
             if (k.min.X < p.max.X and k.max.X > p.min.X and k.min.Y < p.max.Y and k.max.Y > p.min.Y
                     and k.min.Z < p.max.Z and k.max.Z > p.min.Z):
                 piece = piece - c
+        # crumbs cut loose where two leads' slots cross
+        whole = [s for s in piece.solids() if s.volume > 1.0]
+        if len(whole) < len(piece.solids()):
+            piece = whole[0] if len(whole) == 1 else bd.Compound(whole)
         return piece
     with ThreadPoolExecutor(len(pieces)) as ex:
         return dict(zip(pieces, ex.map(one, pieces.values())))
@@ -4063,6 +4181,10 @@ def build(d, L=None, R=None, cavities=None):
             for c_ in cov[1:]:
                 region = region + c_
             panel = wing & region
+            if servo_deep(d, L):
+                from sim import antenna_cad as ac
+                plan = ac._plan(bd, servo_tongue(d, L, side, T), _belly_z(d) - 3.0, 15.0)
+                panel = panel + ((wing & plan) - bd.Pos(0, 0, SERVO_DEEP[2]) * wing)
             for c_ in _covers_slots(d, L, T, side) + dd_parts(d, L, T, side)["holes"]:
                 panel = panel - c_
             parts[name] = panel
@@ -4161,6 +4283,9 @@ def build(d, L=None, R=None, cavities=None):
         parts["body"] = rest
     if pl is not None:
         parts.update(pl["parts"])
+        if "antenna_cover" in parts:                # the left motor's leads cross it
+            for c_ in _covers_slots(d, L, T, -1):
+                parts["antenna_cover"] = parts["antenna_cover"] - c_
     return parts
 
 
@@ -4189,6 +4314,8 @@ def _covers_slots(d, L, T, side):
     bw = 0.5 * BAY_W
     top = (L["battery"]["zFloor"] + am.BATTERY_THICKNESS * 1e3 + CLEAR + am.BATTERY_LEAD_HEIGHT * 1e3
            + SLOT_HOLD)
+    if servo_deep(d, L):                              # the servo's passes over the panel
+        return motor_channels(bd, d, L, T, sgn, _belly_z(d) - 3.0, top, bw, Ts)
     return lead_channels(bd, d, L, T, sgn, _belly_z(d) - 3.0, top, top, bw, Ts)
 
 
