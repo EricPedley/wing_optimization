@@ -170,6 +170,7 @@ def main():
     ap.add_argument("--wind-dir", type=float, default=0.0)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--engage", type=float, default=40.0, help="when the pilot flips the RNN switch (s from arming)")
+    ap.add_argument("--stay", type=float, default=3.0, help="s in RNN mode after the lap's nominal time (a slower policy's hover)")
     ap.add_argument("--hand-tilt", type=float, default=60.0, help="hand launch: held up to this far from nose-up (deg)")
     ap.add_argument("--ground", action="store_true", help="take off from the ground (nose up) instead of a hand launch")
     ap.add_argument("--then-acro", type=float, default=0.0, help="(joint firmware) after the lap, s of RNN ACRO "
@@ -189,7 +190,7 @@ def main():
     te = a.engage
     plan = [(0, 0, 0, 0, 0), (1, 0, 4, 0, 0), (7, 3, 5, 3, 0), (12, -3, 6, 0, 0), (17, 0, 6, -3, 0),
             (20, st[0], st[1], st[2], 0), (te, st[0], st[1], st[2], 1),
-            (te + T + 3, st[0], st[1], st[2], 0), (te + T + 9, st[0], st[1], st[2], 0)]
+            (te + T + a.stay, st[0], st[1], st[2], 0), (te + T + a.stay + 6, st[0], st[1], st[2], 0)]
     extra = []
     if a.then_acro > 0:
         # the switch straight from the waypoints (high) to RNN ACRO (mid; the joint firmware), an acro
