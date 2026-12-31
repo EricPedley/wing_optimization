@@ -224,12 +224,13 @@ struct RnnCourse {
       DrawModel(ball, wp[i], (int)i == next ? 0.6f : 0.3f,
                 (int)i == next ? Color{255, 60, 40, 255} : Color{255, 200, 40, 255});
     DrawModel(ball, wp[0], 0.5f, Color{60, 220, 255, 255});
-    DrawModelWires(cage, wp[0], engageRadius, Color{60, 220, 255, 90});
+    // (firmware that starts the lap from anywhere on the field: no sphere to fly into)
+    if (engageRadius < 100.0f) DrawModelWires(cage, wp[0], engageRadius, Color{60, 220, 255, 90});
   }
 };
 
 // Betaflight's DEBUG_RNN slot 4 (rnn_policy.c engagement): active + 10 settled
-// + 100 INS phase + 1000 task
+// + 100 INS phase + 1000 task (0 waypoints, 1 acro, 2 return to home)
 struct RnnState {
   int active, settled, phase, task;
   explicit RnnState(float d4) {
@@ -268,7 +269,9 @@ int main(int argc, char** argv) {
   // --rnn: the recurrent policy in the firmware runs (SimITL's RNN_POLICY=1:
   // its INS and the emulated u-blox M10); --no-gps: never a fix;
   // --course FILE: the mission to draw (sim/rl/puffer/wingsim_rnn.py)
+  // --rth M: the firmware has RNN RTH on ch8, hovering M metres above home (its rnn_rth_alt)
   bool rnn = false, noGps = false;
+  float rthAlt = 0.0f;
   std::string coursePath;
   for (int i = 1; i < argc; i++) {
     const std::string a = argv[i];
@@ -296,6 +299,7 @@ int main(int argc, char** argv) {
     else if (a == "--rnn") rnn = true;
     else if (a == "--no-gps") noGps = true;
     else if (a == "--course") coursePath = val("course");
+    else if (a == "--rth") rthAlt = std::stof(val("rth"));
     else if (a == "--view")
       startView = std::min(std::max(std::stoi(val("view")) - 1, 0), (int)VIEW_COUNT - 1);
     else if (a == "--screenshot") shotPath = val("screenshot");
@@ -494,6 +498,8 @@ int main(int argc, char** argv) {
   };
   launch();
   StateInput vs = in;   // the render thread's copy of the sim's state, per frame
+  Vector3 home{};       // where it was last armed: the FC takes home there
+  bool homeSet = false, wasArmed = false;
 
   // ---- the physics thread ------------------------------------------------------
   // SimITL steps (1 ms each) in a thread of its own, paced to the wall clock,
@@ -655,6 +661,11 @@ int main(int argc, char** argv) {
       const int dir = (i == 0) ? 1 : -1;  // right +1 / left -1 (counter-rot.)
       propAngle[i] += out.motorRpm[i] * 2.0f * (float)M_PI / 60.0f * dt * dir;
     }
+    if (out.armed && !wasArmed) {
+      home = {vs.position.x, vs.position.y, vs.position.z};
+      homeSet = true;
+    }
+    wasArmed = out.armed;
     const float groundY = terrain.heightAt(vs.position.x, vs.position.z);
 
     // ---- model transforms --------------------------------------------------------
@@ -712,6 +723,12 @@ int main(int argc, char** argv) {
     {
       const RnnState rs(out.fcDebug[4]);
       course.draw(rnn && rs.active && rs.task == 0 ? (int)lrintf(out.fcDebug[5]) : -1);
+      // home is where it was armed; the hover point is above it
+      if (rthAlt > 0.0f && homeSet) {
+        const Color hc = rs.active && rs.task == 2 ? Color{255, 60, 200, 255} : Color{255, 60, 200, 120};
+        DrawLine3D(home, {home.x, home.y + rthAlt, home.z}, hc);
+        DrawSphereWires({home.x, home.y + rthAlt, home.z}, 1.0f, 6, 8, hc);
+      }
     }
     scenery.drawTranslucent();
     EndMode3D();
@@ -783,9 +800,11 @@ int main(int argc, char** argv) {
       const RnnState rs(out.fcDebug[4]);
       static const char* phaseName[4] = {"gyro calibrating", "?", "finding heading (fly around)", "aligned"};
       const float sw = vs.rcData[5];
-      const char* want = sw > 0.4f ? "WAYPOINTS" : (sw > -0.4f ? "ACRO" : "off");
-      std::string line = TextFormat("RNN switch (ch6): %s   policy: %s   INS: %s%s%s", want,
-          rs.active ? (rs.task == 1 ? "ACRO engaged" : "WAYPOINTS engaged") : "off",
+      const bool wantRth = rthAlt > 0.0f && vs.rcData[7] > 0.4f;   // over ch6
+      const char* want = wantRth ? "RETURN HOME" : sw > 0.4f ? "WAYPOINTS" : (sw > -0.4f ? "ACRO" : "off");
+      std::string line = TextFormat("RNN switch (%s): %s   policy: %s   INS: %s%s%s",
+          rthAlt > 0.0f ? "ch6, ch8" : "ch6", want,
+          rs.active ? (rs.task == 2 ? "RETURN HOME engaged" : rs.task == 1 ? "ACRO engaged" : "WAYPOINTS engaged") : "off",
           phaseName[std::min(rs.phase, 3)], rs.phase == 3 ? (rs.settled ? ", settled" : ", settling") : "",
           noGps ? "   (no GPS)" : "");
       Color c = rs.active ? GREEN : WHITE;
@@ -794,7 +813,16 @@ int main(int argc, char** argv) {
         const float d = Vector3Distance(p, course.wp[0]);
         line += TextFormat("   start %.0f m%s", d, d <= course.engageRadius ? " (in range)" : "");
       }
-      if (!rs.active && sw > 0.4f) {
+      if (rthAlt > 0.0f && homeSet)
+        line += TextFormat("   home %.0f m away, %+.0f m up", hypotf(vs.position.x - home.x, vs.position.z - home.z),
+                           vs.position.y - home.y);
+      if (!rs.active && wantRth) {
+        c = ORANGE;
+        if (!out.armed) line += "  -- arm first";
+        else if (rs.phase != 3) line += "  -- needs the INS aligned";
+        else if (!rs.settled) line += "  -- needs the INS settled";
+        else line += "  -- refused earlier: flip ch8 low and high again";
+      } else if (!rs.active && sw > 0.4f) {
         c = ORANGE;
         if (rs.phase != 3) line += "  -- needs the INS aligned";
         else if (!rs.settled) line += "  -- needs the INS settled";

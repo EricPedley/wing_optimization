@@ -13,7 +13,9 @@ Switches (the real FC's, sim/fc/backups/fc_diff_all_20261210_slices_noosd.txt):
     ch6 (AUX2) high       RNN: the waypoint lap (INS aligned and settled, within 8 m of the start)
     ch6 (AUX2) mid        RNN ACRO: the learned acro (no GPS needed)
     ch7 (AUX3) low / high TAILSITTER ANGLE (hover) / ANGLE (forward); mid = Betaflight acro
-    ch8 (AUX4) high       INDI
+    ch8 (AUX4) high       INDI; with --rth M (firmware that has it, fm4b on): RNN RTH, M metres above home
+
+    SIMITL_ROOT=<its SITL> uv run python -m sim.rl.puffer.wingsim_rnn --rth 20 --out DIR   # sim/frontend/fly_rth.sh does it
 """
 
 import argparse
@@ -61,9 +63,19 @@ def main():
     ap.add_argument("--start", default="10,-6", help="the course's start, world x,z (m; the pilot stands at 0,0)")
     ap.add_argument("--height", type=float, default=15.0, help="the start's height above the ground there (m)")
     ap.add_argument("--out", default=OUT)
+    ap.add_argument("--rth", type=int, default=0, metavar="M", help="RNN RTH on ch8, hovering M metres above home")
     a = ap.parse_args()
+    aux = REAL_AUX
+    if a.rth:                                  # as on the FC since 12-27; home is taken at every arming
+        aux = [l.replace("aux 3 101 ", "aux 3 104 ") for l in aux] + [f"set rnn_rth_alt = {a.rth}",
+                                                                     "set gps_set_home_point_once = OFF"]
 
-    Wl, _, T = F.course(a.course)
+    if a.rth and a.course == "lap":            # the committed copy: the training data is not on every machine
+        with open(os.path.join(OUT, "lap_course.json")) as f:
+            c = json.load(f)
+        Wl, T = np.array(c["waypoints"]), c["lapSeconds"]
+    else:
+        Wl, _, T = F.course(a.course)
     sx, sz = (float(v) for v in a.start.split(","))
     ground = max(terrain_height(x, z) for x, z in (Wl - Wl[0])[:, [0, 2]] + [sx, sz])
     W = Wl - Wl[0] + np.array([sx, ground + a.height, sz])
@@ -71,14 +83,16 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     eep = os.path.join(a.out, "joint.bin")
     shutil.copy(os.path.join(ROOT, S.EEPROM), eep)
-    lines = REAL_AUX + SITL_LINES + F.waypoint_lines(W)
+    lines = aux + SITL_LINES + F.waypoint_lines(W)
+    if a.rth:                                  # a config from before rnn_rth_alt loses its value in the first save
+        load_cli.load(eep, ["set gps_set_home_point_once = OFF"])
     _, _, errors, _ = load_cli.load(eep, lines)
     problems, _ = load_cli.verify_file(eep, [l for l in lines if not l.startswith("waypoint")])
     if errors or problems:
         raise SystemExit(f"eeprom not verified: {errors[:3]} {problems[:3]}")
     course = {"_note": f"sim.rl.puffer.wingsim_rnn --course {a.course}: the mission in joint.bin, sim world "
                        "(x, y up, z), m; the firmware engages within engageRadius of waypoint 0",
-              "course": a.course, "lapSeconds": round(T, 2), "engageRadius": 8.0,
+              "course": a.course, "lapSeconds": round(T, 2), "engageRadius": 500.0 if a.rth else 8.0,
               "waypoints": [[round(float(v), 3) for v in p] for p in W]}
     with open(os.path.join(a.out, "lap_course.json"), "w") as f:
         json.dump(course, f, indent=1)

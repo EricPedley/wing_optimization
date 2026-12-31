@@ -132,6 +132,8 @@ def main():
     ap.add_argument("--plan", help="this plan, not the latest")
     ap.add_argument("--missions", default=MISSIONS)
     ap.add_argument("--out", default=OUT)
+    ap.add_argument("--joint", default=JOINT, help="the config the mission goes into")
+    ap.add_argument("--engage-radius", type=float, default=8.0, help="how far from waypoint 0 the firmware engages (m)")
     a = ap.parse_args()
 
     site = Site(a.site)
@@ -149,8 +151,8 @@ def main():
 
     os.makedirs(a.out, exist_ok=True)
     eep, course = os.path.join(a.out, "mission.bin"), os.path.join(a.out, "mission_course.json")
-    key = digest(plan, JOINT, FIRMWARE, __file__, os.path.join(site.dir, "site.json"),
-                 os.path.join(site.dir, "local.bin"), extra=a.site)
+    key = digest(plan, a.joint, FIRMWARE, __file__, os.path.join(site.dir, "site.json"),
+                 os.path.join(site.dir, "local.bin"), extra=f"{a.site} {a.engage_radius}")
     try:
         with open(course) as f:
             if json.load(f)["key"] == key and os.path.isfile(eep):
@@ -165,7 +167,7 @@ def main():
             sys.exit(f"mission: port {load_cli.WS_PORT} is in use (another simulator running?); "
                      f"close it to load {name}")
     tmp = os.path.join(a.out, "mission_new.bin")
-    shutil.copy(JOINT, tmp)
+    shutil.copy(a.joint, tmp)
     lines = cli_lines(W)
     errors = load_cli.load(tmp, lines)[2]
     want = [tuple(ln.split()[3:6]) for ln in lines[1:]]
@@ -180,7 +182,7 @@ def main():
     os.replace(tmp, eep)
     with open(course, "w") as f:
         json.dump({"_note": f"sim.qgc_mission: {plan} on {a.site}, sim world (x, y up, z), m", "key": key,
-                   "course": name, "engageRadius": 8.0,
+                   "course": name, "engageRadius": a.engage_radius,
                    "waypoints": [[round(v, 3) for v in p] for p in drawn]}, f, indent=1)
     print(f"mission: {name} ({len(W)} waypoints) loaded and read back")
 
