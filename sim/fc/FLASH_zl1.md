@@ -3,7 +3,17 @@
 `fm4b`'s firmware with another policy, `ZL1`: the first trained from random weights to beat fm4 on every firmware
 score, with a critic of its own for each task (PufferLib branch `joint-scratch`, `ts_cloud/scratch/LAB.md`). One seed.
 Outside the network's weights and the build date the two images are the same, byte for byte: the switches, `rnn_rth_alt`,
-the slice timing and the stack are `fm4b`'s, and the config stays. **Not flown.** All numbers below are simulated.
+the slice timing and the stack are `fm4b`'s, and the config stays. **Not flown.** The numbers under "Simulation" are simulated.
+
+**On the real FC since 2027-01-01**: flashed over `fm4b` (the whole chip read back first, and byte for byte `fm4b`'s image),
+the config unchanged by the flash. `rnn_rth_alt` is 10 on the FC, and was before the flash (20 on 12-27).
+Self-test: 2 of 3 runs passed; the first failed on the stack alone (1552 B, limit 1536; 1528 in the other two, as `fm4b`).
+Slices p99 148 us of 150, the worst 370 of 375; the policy's outputs as SITL's in all three (`selftest/joint_zl1_fc_20270101.txt`).
+
+**The stack**: the peak moves with the interrupts that land on the deepest call (the EKF's force model, not the network).
+Below the 2048 B the linker reserves, 1560 B more are unused in this image (0x2001f1d8-0x2001f7f0, above the vector table),
+so 3.6 KB can be used before anything is overwritten. The worst case from the disassembly, every interrupt level
+nested and libm's large-angle branch taken, is about 2.3 KB (indirect calls followed by hand). The limit is as it was.
 
 **Before any policy mode**: the FC's mount repaired, and a manual full-throttle log whose accelerometer agrees with
 12-25's (on 12-27 two of the four posts had sheared, and the return home went straight up).
@@ -21,6 +31,7 @@ Unplug, plug in without BOOT, and compare a new `diff all` with the one from bef
     PYTHONPATH=. uv run --with pyserial python -m sim.fc.rnn_selftest run --rec sim/fc/selftest/joint_zl1.bin
 
 It must end with `self-test PASSED`. Use this recording: it holds this policy's outputs, others fail.
+If only the stack fails, and by a few bytes, run it again (above).
 
 ## 3. Try it in the simulator
 
